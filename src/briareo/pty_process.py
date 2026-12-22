@@ -6,6 +6,7 @@ import errno
 import fcntl
 import os
 import pty
+import select
 import signal
 import struct
 import termios
@@ -15,6 +16,7 @@ import warnings
 from collections.abc import Callable
 
 REDRAW_PAUSE = 0.2
+WRITE_PAUSE = 0.2  # seconds between looks at whether a program that is not reading has ended
 
 
 class PtyProcess:
@@ -33,14 +35,20 @@ class PtyProcess:
             except OSError as error:
                 os.write(2, f"Could not start {argv[0]}: {error}\r\n".encode())
             os._exit(127)
+        # Writing to a program that is not reading must not leave a thread stuck for ever.
+        os.set_blocking(fd, False)
         self._fd: int | None = fd
+        self._closing = False
         self.resize(cols, rows)
         threading.Thread(target=self._read_loop, args=(fd,), daemon=True).start()
 
     def _read_loop(self, fd: int) -> None:
         while True:
             try:
+                select.select([fd], [], [])
                 data = os.read(fd, 65536)
+            except BlockingIOError:
+                continue
             except OSError as error:
                 if error.errno != errno.EIO:
                     raise
@@ -68,16 +76,28 @@ class PtyProcess:
         self.resize(cols, rows)
 
     def write(self, data: bytes) -> None:
-        fd = self._fd
-        while data and fd is not None:
+        """Returns when the program has room for all of it, or when it is being closed."""
+        while data:
+            with self._lock:  # so that the descriptor is still this terminal's
+                fd = self._fd
+                if fd is None or self._closing:
+                    return
+                try:
+                    data = data[os.write(fd, data):]
+                    continue
+                except BlockingIOError:
+                    pass
+                except OSError:
+                    return
             try:
-                data = data[os.write(fd, data):]
-            except OSError:
-                return
+                select.select([], [fd], [], WRITE_PAUSE)
+            except (OSError, ValueError):
+                pass  # closed in the meantime, which the next turn will see
 
     def terminate(self) -> None:
         """Close this process only: it is the one we started."""
         with self._lock:
+            self._closing = True
             if self._fd is not None:
                 try:
                     os.killpg(self.pid, signal.SIGHUP)
