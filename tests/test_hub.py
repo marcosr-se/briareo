@@ -374,8 +374,9 @@ def test_a_session_with_nothing_written_is_not_kept(hub, folders):
     agent = talk(hub, folders[0], ONE)
     talk(hub, folders[1], OTHER)
     append(agent.log, says("SessionStart", "a9b2a537-d0d4-4723-9f45-1e7b644b4310", source="clear"))
-    until(lambda: not agent.session)
-    assert on_disk(hub) == [(str(folders[1]), OTHER)]
+    # The list is written a moment after the agent changes.
+    until(lambda: on_disk(hub) == [(str(folders[1]), OTHER)])
+    assert not agent.session
 
 
 def test_nothing_is_resumed_without_asking(reopened, folders):
