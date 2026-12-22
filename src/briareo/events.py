@@ -39,7 +39,8 @@ def own_command(flag: str, path: Path) -> str:
     if getattr(sys, "frozen", False):
         # The packaged app carries a small console twin, so hooks never touch the Dock.
         return shlex.join([str(Path(sys.executable).with_name("briareo-hook")), flag, str(path)])
-    return shlex.join([sys.executable, "-m", "briareo", flag, str(path)])
+    # Isolated (-I), so Python loads nothing from the project the agent works in.
+    return shlex.join([sys.executable, "-I", "-m", "briareo", flag, str(path)])
 
 
 def settings_for(log: Path) -> str:

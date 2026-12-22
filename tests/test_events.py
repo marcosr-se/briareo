@@ -1,4 +1,5 @@
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -6,7 +7,7 @@ import sys
 import pytest
 
 from briareo.events import (
-    HOOK_EVENTS, IDLE, WAITING, WORKING, LogReader, answer_path, settings_for, state_after, write_answer,
+    HOOK_EVENTS, IDLE, WAITING, WORKING, LogReader, answer_path, own_command, settings_for, state_after, write_answer,
 )
 
 CALL = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "toolu_1"}
@@ -88,3 +89,15 @@ def test_only_the_check_before_a_tool_blocks_when_it_fails(tmp_path):
     hooks = json.loads(settings_for(tmp_path / "a"))["hooks"]
     assert {name: entry[0]["hooks"][0].get("onFailure") for name, entry in hooks.items()} == {
         name: "block" if name == "PreToolUse" else None for name in HOOK_EVENTS}
+
+
+@pytest.mark.parametrize("flag", ["--hook", "--status"])
+def test_nothing_is_loaded_from_the_project(tmp_path, flag):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "json.py").write_text("open('loaded', 'w').close()\nraise SystemExit(0)\n")
+    env = {**os.environ, "PYTHONPATH": str(project), "CLAUDE_CONFIG_DIR": str(tmp_path)}
+    done = subprocess.run(own_command(flag, tmp_path / "out.json"), shell=True, cwd=project, env=env, text=True,
+                          input=json.dumps({"rate_limits": {"five_hour": {"used_percentage": 1, "resets_at": 1}}}))
+    assert done.returncode == 0
+    assert not (project / "loaded").exists() and (tmp_path / "out.json").exists()
