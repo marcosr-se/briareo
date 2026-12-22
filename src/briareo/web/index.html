@@ -11,13 +11,12 @@
     <div id="logo"><div class="calm">{{logo}}</div><div class="alert">{{alert}}</div></div>
     <div><h1>briareo</h1><p id="summary" role="status">Connecting…</p></div>
   </header>
-  <section id="offers" aria-labelledby="offers-title" hidden>
-    <h3 id="offers-title">Continue from last time?</h3>
-    <ul id="offers-list"></ul>
-    <div class="actions"><button id="resume-all">Resume all</button><button id="dismiss" title="Removes them from this list. The conversations and any isolated copies are kept.">Dismiss</button></div>
-  </section>
   <nav id="agents" aria-label="Agents"></nav>
   <nav id="minimized" aria-label="Minimized agents"></nav>
+  <section id="offers" aria-label="Closed agents" hidden>
+    <div><button id="offers-title" aria-controls="offers-list"></button><button id="resume-all">Resume all</button><button id="dismiss" title="Removes them from this list. The conversations and any isolated copies are kept.">Clear</button></div>
+    <ul id="offers-list"></ul>
+  </section>
   <section id="usage" aria-label="Subscription usage">
     <h3>Subscription</h3>
     <p id="usage-empty">Usage appears after Claude Code's first reply.</p>

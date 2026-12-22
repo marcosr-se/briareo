@@ -25,20 +25,23 @@ body.danger #logo .alert { display: block; }
 h1 { font: 700 20px var(--mono); color: var(--green); }
 #summary { color: var(--muted); font-size: 13px; }
 body.danger #summary { color: var(--amber); }
-#offers { display: flex; flex-direction: column; min-height: 92px; max-height: 45%; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
-#offers h3 { font-size: 12.5px; font-weight: 500; color: var(--muted); }
+#offers { flex: none; display: flex; flex-direction: column; max-height: 40%; margin-top: 10px; padding: 8px 4px 0 12px; border-top: 1px solid var(--line); font-size: 13px; }
+#offers button { border: 0; color: var(--muted); }
+#offers > div { flex: none; display: flex; align-items: center; }
+#offers > div button { padding: 3px 8px; font-size: 12.5px; }
+#offers > div button:hover { color: var(--text); }
+#offers > div #offers-title { flex: 1; padding-left: 0; text-align: left; }
+#offers-title[aria-expanded]::before { content: "›"; display: inline-block; width: 12px; }
+#offers-title[aria-expanded="true"]::before { transform: rotate(90deg) translateX(2px); }
 #offers ul { list-style: none; padding: 0; overflow-y: auto; }
-#offers li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 6px 0; }
-#offers b { font-weight: 500; }
+#offers li { display: flex; align-items: center; }
+#offers .again { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: baseline; padding: 5px 8px; margin-left: -8px; border-radius: 6px; text-align: left; }
 #offers b, #offers small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#offers small { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
-/* In full, because it is where the agent will open. */
-#offers small { white-space: normal; overflow-wrap: anywhere; }
-#offers li button { grid-column: 2; grid-row: 1; color: var(--green); }
+#offers b { flex: 1; font-weight: 500; color: var(--text); }
+#offers small { flex: none; font-size: 12px; }
 #offers .missing small { color: var(--amber); }
-#offers button { flex: none; padding: 3px 9px; font-size: 12.5px; }
-#offers .actions { display: flex; gap: 8px; margin-top: 4px; }
-#offers #dismiss { border-color: transparent; color: var(--muted); }
+#offers .forget { flex: none; padding: 2px 8px; font-size: 16px; line-height: 20px; }
+#offers .forget:hover { color: var(--text); }
 nav { flex: 1; min-height: 56px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 nav .open { width: 100%; display: grid; grid-template-columns: 14px 1fr; column-gap: 10px; align-items: center; text-align: left; border: 0; border-radius: 10px; padding: 9px 40px 9px 12px; }
 nav .open[aria-current="true"] { background: var(--panel); }

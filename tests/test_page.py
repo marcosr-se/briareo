@@ -291,3 +291,32 @@ def test_a_danger_goes_over_all_the_panels(page):
 def test_a_narrow_window_shows_one(page):
     it = page(info("a"), info("b"), size=(720, 460))
     assert it.js(ORDER) == ["b"] and rect(it, "b") == (0, 0, 1, 1)
+
+
+def offer(id, **more):
+    return {"id": id, "name": id, "provider": "Claude Code", "folder": f"~/{id}", "copy": False, "talk": True, "available": True} | more
+
+
+def test_a_few_closed_ones_are_in_sight(page):
+    it = page(offers=[offer("a"), offer("b", available=False)])
+    assert it.js("[...document.querySelectorAll('#offers li')].map((row) => row.innerText.replaceAll('\\n', ' ').trim())") == [
+        "b Folder not found ×", "a Claude Code ×"]
+    assert it.shown("#offers-list") and it.js("$('offers-title').disabled")
+    it.click("#offers .again")
+    it.click("#offers .forget")
+    assert it.calls("resume") == [["b"]] and it.calls("forget") == [["b"]]
+
+
+def test_many_closed_ones_fold_into_a_line(page):
+    many = [offer(id) for id in "abcde"]
+    it = page(offers=many)
+    assert not it.shown("#offers-list") and it.text("#offers-title") == "Closed (5)"
+    it.click("#offers-title")
+    assert it.shown("#offers-list")
+    it.receive("offers", offers=many[:4])  # it stays open while you use it
+    assert it.shown("#offers-list")
+    it.receive("offers", offers=many[:2])
+    it.receive("offers", offers=many)
+    assert not it.shown("#offers-list")
+    it.click("#dismiss")
+    assert it.calls("dismiss") == [[]]

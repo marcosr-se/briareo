@@ -352,28 +352,44 @@ function renderUsage() {
 }
 setInterval(renderUsage, 30000);
 
-// Conversations from earlier runs. Resuming one asks for it by the number Briareo gave it.
+// What is closed, now or in earlier runs. Each one is opened by the number Briareo gave it.
+// A few are in sight. When the list grows it folds into one line, until you open it.
+const SHORT = 3;
+let unfolded = false;
 const FIRST = [$("empty-title").textContent, $("empty-text").textContent];
 function renderOffers(offers) {
   [$("empty-title").textContent, $("empty-text").textContent] = offers.length
-    ? ["Welcome back", "Your last conversations are on the left. Resume them there, or start something new."] : FIRST;
+    ? ["Welcome back", "What you closed is at the bottom left. Click it to go on, or start something new."] : FIRST;
+  const long = offers.length > SHORT;
+  if (!long) unfolded = false;
+  const title = $("offers-title");
   $("offers").hidden = !offers.length;
+  title.textContent = long ? `Closed (${offers.length})` : "Closed";
+  title.disabled = !long;
+  if (long) title.setAttribute("aria-expanded", unfolded); else title.removeAttribute("aria-expanded");
+  title.onclick = () => { unfolded = !unfolded; renderOffers(offers); };
+  $("offers-list").hidden = long && !unfolded;
   $("resume-all").hidden = offers.length < 2;
   $("resume-all").onclick = async () => { for (const { id } of offers) await call("resume", id); };
-  $("offers-list").replaceChildren(...offers.map(({ id, name, provider, folder, copy, available }) => {
+  // The last one you closed goes first.
+  $("offers-list").replaceChildren(...offers.toReversed().map(({ id, name, provider, folder, copy, talk, available }) => {
     const row = document.createElement("li");
-    const title = document.createElement("b");
+    const again = document.createElement("button");
+    again.className = "again";
+    const [title, what] = [document.createElement("b"), document.createElement("small")];
     title.textContent = name;
-    const place = document.createElement("small");
-    place.textContent = available ? (copy ? `Isolated copy in ${folder}` : folder) : `${copy ? "Copy" : "Folder"} not found: ${folder}`;
-    place.title = folder;
-    title.title = provider;
-    const resume = document.createElement("button");
-    resume.textContent = available ? "Resume" : "Retry";
-    resume.setAttribute("aria-label", `${resume.textContent} ${name}`);
-    resume.onclick = () => call("resume", id);
+    what.textContent = available ? provider : `${copy ? "Copy" : "Folder"} not found`;
+    again.title = `${talk ? "Go on with the conversation" : `Open ${provider} again: look for the conversation in it`}\n${copy ? "Isolated copy in " : ""}${folder}`;
+    again.append(title, what);
+    again.onclick = () => call("resume", id);
+    const forget = document.createElement("button");
+    forget.className = "forget";
+    forget.textContent = "×";
+    forget.title = "Remove from this list. The conversation is kept.";
+    forget.setAttribute("aria-label", `Remove ${name} from this list`);
+    forget.onclick = () => call("forget", id);
     row.classList.toggle("missing", !available);
-    row.append(title, resume, place);
+    row.append(again, forget);
     return row;
   }));
 }
