@@ -9,7 +9,7 @@ A macOS app for running several coding agents at once, from any maker, and keepi
 - Each agent works in its own terminal and its own folder. The list shows who is working, who is idle, who is waiting for you and who Briareo cannot see.
 - Each time you open a folder you choose the agent: one of those you have installed, or any other command. Briareo **watches** Claude Code, so it sees its commands and can stop them. The rest, such as OpenCode, Codex or Gemini CLI, work as in any terminal, always under a notice that they are **not watched**.
 - **−** takes an agent out of the way, to the bottom left, while it goes on working. Click it there to bring it back, or **×** to close it. Its warnings show up all the same.
-- **Terminal**, in the same list, opens your own shell without an agent. Briareo neither checks nor records what you do there.
+- **Terminal**, in the same list, opens your own shell without an agent. Briareo neither checks nor records what you do there. If you type the name of an agent, such as `claude`, that terminal becomes the agent until it ends, and it is watched if it can be. This works in zsh and bash.
 - Click the name of an agent, above its terminal, to change it. If you open Claude Code in a project where another agent is at work, Briareo offers an **isolated copy**, so that they don't overwrite each other's files.
 - The sidebar shows how much of your Claude subscription you have used, both in the current 5-hour session and in the week, and when each one resets.
 - When you open it again, it offers to resume the conversations from last time, one by one or all together. Nothing is resumed until you ask.
@@ -80,6 +80,8 @@ What Briareo stores is in `~/.local/state/briareo`, readable only by you:
 If you don't answer a warning within nine minutes, Claude Code's own permission prompt takes over. It is never approved for you.
 
 ## Limits
+
+In a terminal, an agent is only noticed when you type its name: not by its full path, nor from a script or another shell.
 
 Briareo only checks the commands of watched agents. It can neither see nor stop those of the others.
 

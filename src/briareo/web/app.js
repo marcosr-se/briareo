@@ -373,7 +373,7 @@ function renderPicker() {
       watched ? "Briareo sees its commands and can stop them" : "Briareo can't see or stop its commands",
       watched, () => call("pick", id, provider))),
     row("Other command…", "Type the program to open", false, () => { $("picker-form").hidden = false; $("picker-command").focus(); }),
-    row("Terminal", "Your own shell, without an agent. Briareo doesn't check or record it", null, () => call("pick", id, "terminal")));
+    row("Terminal", "Your own shell. Agents that you open by name are noticed", null, () => call("pick", id, "terminal")));
   $("picker-form").onsubmit = (event) => { event.preventDefault(); call("pick", id, "other", $("picker-command").value); };
   $("picker-cancel").onclick = () => call("choose", id, "cancel");
   if (visible && !editing) $("picker-list").firstChild.focus();
