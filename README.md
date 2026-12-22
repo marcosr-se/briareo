@@ -16,7 +16,7 @@ In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
 
 ## Install
 
-You need macOS, [uv](https://docs.astral.sh/uv/) and [Claude Code](https://code.claude.com/docs).
+You need macOS, [uv](https://docs.astral.sh/uv/) and [Claude Code](https://code.claude.com/docs) 2.1.295 or later.
 
 ```sh
 git clone https://github.com/marcosr-se/briareo.git
