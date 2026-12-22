@@ -7,6 +7,7 @@ A macOS app for running several Claude Code agents at once and keeping an eye on
 <img src="assets/screenshot.png" alt="Briareo stopping a dangerous command and asking what to do">
 
 - Each agent works in its own terminal and its own folder. The list shows who is working, who is idle, who is waiting for you and who Briareo cannot see.
+- Click the name of an agent, above its terminal, to change it. If you open a project where another agent is at work, Briareo offers an **isolated copy**, so that they don't overwrite each other's files.
 - The sidebar shows how much of your Claude subscription you have used, both in the current 5-hour session and in the week, and when each one resets.
 - When you open it again, it offers to resume the conversations from last time, one by one or all together. Nothing is resumed until you ask.
 - Every tool call shows up live in the activity panel.
@@ -42,6 +43,8 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 | `pty_process.py` | Runs each agent in a pseudo-terminal |
 | `events.py` | The Claude Code hooks: they log every action and wait for your answer |
 | `saved.py` | Keeps the list of conversations to offer next time, and whether Quiet is on |
+| `names.py` | Makes the names of the agents short, visible and different from each other |
+| `copies.py` | Tells when two agents would share their files, and whether there can be an isolated copy |
 | `usage.py` | Reads the subscription usage that Claude Code reports |
 | `rules.py` | The rules that classify commands |
 
@@ -53,10 +56,19 @@ Warnings do not wait for the terminals. If an agent prints more than the window 
 
 Conversations are resumed with `claude --resume`, in the same folder. Briareo offers the ones that were in the window when it ended, even if it was killed. It leaves out the agents you closed with **Close agent** and those where nothing was written, also since the last `/clear`. The offer stays, next to any new agents, until you resume or dismiss it; dismissing it does not delete the conversations from Claude Code.
 
+Two agents share their files if they are in the same git repository, also through a link or in different subfolders, or in the same folder outside git. Opening a folder like that asks you first; any other opens straight away. The isolated copy is a git worktree that Claude Code makes with `claude --worktree`, in `.claude/worktrees/briareo-…` of the repository and on its own branch, `worktree-briareo-…`:
+
+- It starts from the last commit of the folder you opened. Uncommitted changes and ignored files, such as `.env`, are not in it, unless a [`.worktreeinclude`](https://code.claude.com/docs/en/worktrees) file asks for them.
+- It needs a git repository with at least one commit, in a folder you already trust in Claude Code. If it cannot be made, the agent does not start in the same folder instead.
+- The window shows which agents are in a copy and where it is. If Claude leaves its copy to go on in the project, the window says so from its next action.
+- A conversation that was in a copy is resumed in that copy. If the copy is gone, Briareo says it was not found.
+- Briareo never deletes a copy or its branch: merge the branch and use `git worktree remove` when you are done (`git worktree unlock` first if git says it is locked). Claude Code itself does delete a copy with no changes when you leave it with `/exit`.
+- You may want `.claude/worktrees/` in your `.gitignore`, so that the copies are not listed as untracked files.
+
 What Briareo stores is in `~/.local/state/briareo`, readable only by you:
 
-- The log of each agent: its actions and the commands it ran.
-- `state.json`: the folder and the session id of each conversation to offer, and nothing of what was said. It also remembers whether Quiet is on. A conversation is removed when you close the agent or dismiss the offer; the Quiet setting stays. If two copies of Briareo are open, only the first one uses this file: the second starts with Quiet off, and forgets your choice when it ends.
+- The log of each agent: its actions, the commands it ran and the folder it was in.
+- `state.json`: the folder, the session id and the name of the agent of each conversation to offer, and nothing of what was said. In an isolated copy, the folder is that of the copy. It also remembers whether Quiet is on. A conversation is removed when you close the agent or dismiss the offer; the Quiet setting stays. If two copies of Briareo are open, only the first one uses this file: the second starts with Quiet off, and forgets your choice when it ends.
 - `usage.json`: the latest usage figures.
 
 If you don't answer a warning within nine minutes, Claude Code's own permission prompt takes over. It is never approved for you.
