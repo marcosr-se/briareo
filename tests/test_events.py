@@ -165,3 +165,13 @@ def test_only_an_isolated_copy_starts_from_the_last_commit(tmp_path):
     assert "worktree" not in json.loads(settings_for(tmp_path / "a.jsonl"))
     plain, copy = (json.loads(settings_for(tmp_path / "a.jsonl", copy)) for copy in (False, True))
     assert copy == plain | {"worktree": {"baseRef": "head"}}
+
+
+def test_a_hook_that_gives_up_says_so(tmp_path):
+    log = tmp_path / "agent.jsonl"
+    payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "1", "tool_input": {"command": "rm -rf ~"}}
+    code = f"from pathlib import Path; from briareo.agents.claude import hook_main; hook_main(Path({str(log)!r}), 0.2)"
+    done = subprocess.run([sys.executable, "-c", code], input=json.dumps(payload), capture_output=True, text=True, timeout=10)
+    assert json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
+    last = json.loads(log.read_text().splitlines()[-1])
+    assert (last["event"], last["id"]) == ("Unanswered", "1")

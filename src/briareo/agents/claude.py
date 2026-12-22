@@ -14,15 +14,15 @@ import sys
 import time
 from pathlib import Path
 
-from ..events import append, critical_reason, own_command, summarize, wait_for_answer
-from ..rules import assess
+from ..events import UNANSWERED, append, critical_reason, own_command, summarize, wait_for_answer
+from ..rules import assess, redact
 from ..usage import usage_path
 from .base import Provider
 
 HOOK_EVENTS = (
     "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
     "PostToolUseFailure", "PermissionRequest", "PermissionDenied", "Notification",
-    "Interrupt", "Stop", "SubagentStop", "SessionEnd",
+    "Interrupt", "Stop", "StopFailure", "SubagentStop", "SessionEnd",
 )
 
 # The first version that can block a command when the hook that checks it fails.
@@ -32,6 +32,19 @@ VERSION_TIMEOUT = 10
 # is why it stops waiting earlier and hands the question over to Claude Code's prompt.
 HOOK_TIMEOUT = 600
 ANSWER_TIMEOUT = 540
+MAX_ERROR = 300
+
+# What you can do about the errors that end a turn. The rest are shown as Claude Code tells them.
+FAILURES = {
+    "authentication_failed": "Claude Code is not signed in, or its session has expired. Type /login in it.",
+    "oauth_org_not_allowed": "Your organization does not allow this account. Type /login in it to use another.",
+    "account_on_hold": "Your account is on hold. Check it at https://claude.ai.",
+    "billing_error": "There is a problem with the payment of your account. Check it at https://claude.ai.",
+    "rate_limit": "You have reached a usage limit. Wait until it resets and tell it to continue.",
+    "server_error": "The service failed or is overloaded. Wait a moment and tell it to continue.",
+    "model_not_found": "That model does not exist or you cannot use it. Type /model in it to choose another.",
+    "max_output_tokens": "Its answer was too long. Tell it to continue in smaller steps.",
+}
 
 # Session ids end up among the arguments of claude, so nothing else is taken as one.
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -88,6 +101,9 @@ def build_event(payload: dict) -> dict:
         # The turn is over, but these go on, and Claude takes another turn when they end.
         event["running"] = [task.get("id") for task in payload.get("background_tasks") or []
                             if isinstance(task, dict) and (task.get("type"), task.get("status")) == ("subagent", "running")]
+    elif name == "StopFailure":
+        event |= {"error": str(payload.get("error") or ""),
+                  "detail": redact(str(payload.get("last_assistant_message") or payload.get("error_details") or ""))[:MAX_ERROR]}
     elif name == "SessionStart":
         event["source"] = payload.get("source", "")
     elif name == "Notification":
@@ -102,18 +118,18 @@ def claude_problem(env: dict[str, str]) -> str | None:
         done = subprocess.run(["claude", "--version"], env=env, cwd="/", stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, errors="replace", timeout=VERSION_TIMEOUT)
     except FileNotFoundError:
-        return "Claude Code was not found. Install it from https://code.claude.com/docs and open Briareo again."
+        return "Claude Code was not found. Install it from https://code.claude.com/docs and open it again."
     except subprocess.TimeoutExpired:
-        return "Claude Code did not answer in time when asked for its version. Open the folder again to retry."
+        return "Claude Code did not answer in time when asked for its version. Open it again to retry."
     except OSError as error:
         return f"Claude Code could not be run: {error.strerror}."
     found = re.match(r"([0-9]+)\.([0-9]+)\.([0-9]+)\b", done.stdout)
     if done.returncode or not found:
-        return 'Briareo could not read the version of Claude Code. Check what "claude --version" says in Terminal.'
+        return 'Briareo could not read the version of Claude Code. Check what "claude --version" says in a terminal.'
     if tuple(map(int, found.groups())) < MINIMUM_VERSION:
         minimum = ".".join(map(str, MINIMUM_VERSION))
         return (f"Claude Code {found[0]} is too old: Briareo needs {minimum} or later. "
-                'Run "claude update" in Terminal and open the folder again.')
+                'Run "claude update" in a terminal and open it again.')
     return None
 
 
@@ -139,6 +155,8 @@ def hook_main(log: Path, timeout: float = ANSWER_TIMEOUT) -> None:
         append(log, event)
         if reason := critical_reason(event):
             decision = wait_for_answer(log, event.get("id", ""), timeout)
+            if decision == "ask":
+                append(log, {"ts": time.time(), "event": UNANSWERED, "id": event.get("id", "")})
             if decision == "deny":
                 reason = f"The user rejected this command in Briareo. {reason}"
             _print_decision(decision, reason)
@@ -154,6 +172,9 @@ class ClaudeCode(Provider):
     copies = (".claude", "worktrees")
     # What answers a permission in its prompt: Enter, or the number of an option.
     answers = frozenset({"\r", *"123456789"})
+
+    def failure(self, error: str) -> str:
+        return FAILURES.get(error, "")
 
     def problem(self, env: dict[str, str]) -> str | None:
         return claude_problem(env)

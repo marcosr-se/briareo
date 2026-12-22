@@ -25,12 +25,16 @@ WORKING, IDLE, EXITED = "working", "idle", "exited"
 WAITING, ASKING = "dangerous command", "waiting for you"
 # How the window shows an idle agent whose last turn ended while you were not looking.
 FINISHED = "finished"
+# Its turn ended because of an error, not because it was done.
+FAILED = "stopped by an error"
 # Before its first event, and when Briareo gets none or cannot read them.
 STARTING, NOT_WATCHED = "starting", "not watched"
 # A plain terminal, where there is no agent to follow.
 OPEN = "open"
 # What a terminal says when you open an agent in it and when it is back.
 BEGIN, END = "TerminalAgentBegin", "TerminalAgentEnd"
+# What a hook says when nobody answered it in time, and the agent asks by itself.
+UNANSWERED = "Unanswered"
 
 MAX_DETAIL = 20_000
 
@@ -69,6 +73,8 @@ def state_after(event: dict, current: str) -> str:
             return WORKING
         case "Stop" | "Interrupt" | "SessionStart":
             return IDLE
+        case "StopFailure" if not event.get("subagent"):
+            return FAILED
         case "PermissionRequest":
             return ASKING
         case "Notification" if event.get("kind") == "permission_prompt":

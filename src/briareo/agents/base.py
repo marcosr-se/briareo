@@ -43,6 +43,10 @@ class Provider:
         """The command that starts it, resumes a session or works in a new copy with that name."""
         return list(self.argv)
 
+    def failure(self, error: str) -> str:
+        """What to do about an error that ended its turn, or nothing if it is not known."""
+        return ""
+
     def environment(self, log: Path, env: dict[str, str]) -> dict[str, str]:
         return env
 
