@@ -280,3 +280,16 @@ def test_a_closed_agent_stays_exited(hub, tmp_path, monkeypatch):
     append(agent.log, session("SessionStart"))
     time.sleep(1)
     assert agent.state == EXITED
+
+
+@pytest.mark.parametrize("line", ["[]", '{"event": "PreToolUse"}', "[" * 100_000])
+def test_an_event_that_cannot_be_handled_does_not_blind_briareo(hub, tmp_path, line):
+    agent, other = hub.add(tmp_path), hub.add(tmp_path)
+    append(agent.log, session("SessionStart"))
+    until(lambda: agent.state == IDLE)
+    with agent.log.open("a") as file:
+        file.write(line + "\n")
+    until(lambda: agent.state == NOT_WATCHED)
+    for one in (agent, other):
+        append(one.log, tool("rm -rf ~", "1"))
+        until(lambda: one.state == WAITING)

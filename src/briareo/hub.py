@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .events import (
-    EXITED, NOT_WATCHED, STARTING, WORKING,
+    EXITED, NOT_WATCHED, STARTING, WAITING, WORKING,
     LogReader, critical_reason, settings_for, state_after, write_answer,
 )
 from .pty_process import PtyProcess
@@ -226,7 +226,7 @@ class Hub:
                 return
             del agent.dangers[tool_use_id]
             write_answer(agent.log, tool_use_id, allow)
-            if not agent.dangers:
+            if not agent.dangers and agent.state == WAITING:
                 agent.state = WORKING
             self._changed(agent)
 
@@ -280,10 +280,20 @@ class Hub:
             time.sleep(0.15)
 
     def _follow(self, agent: Agent) -> None:
-        for event in agent.reader.read_new():
-            self._handle(agent, event)
-        if (agent.state == STARTING and agent.launched is not None
-                and time.monotonic() - agent.launched > WATCH_TIMEOUT):
+        # Whatever goes wrong with one agent, the others must still be followed.
+        lost = False
+        try:
+            events = agent.reader.read_new()
+        except Exception:
+            events, lost = [], True
+        for event in events:
+            try:
+                self._handle(agent, event)
+            except Exception:
+                lost = True
+        silent = (agent.state == STARTING and agent.launched is not None
+                  and time.monotonic() - agent.launched > WATCH_TIMEOUT)
+        if (lost or silent) and agent.state not in (NOT_WATCHED, EXITED):
             agent.state = NOT_WATCHED
             self._changed(agent)
 
