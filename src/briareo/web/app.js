@@ -1,14 +1,17 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const agents = new Map();  // id -> {info, button, box, term, fit, told}
+const agents = new Map();  // id -> {info, button, box, term, fit, calls, told}
 let active = null;
 let shown = null;  // the warning on screen: {agent, id}
 let connected = false;  // whether what the page shows is up to date
 
-// Calls run one after another so keystrokes always arrive in order.
-let chain = Promise.resolve();
-const call = (name, ...args) =>
-  (chain = chain.then(() => window.pywebview.api[name](...args)).catch((error) => console.error(name, error)));
+const call = async (name, ...args) => {
+  try { await window.pywebview.api[name](...args); } catch (error) { console.error(name, error); }
+};
+// What goes to a terminal waits for the call before it, so keystrokes always arrive in order.
+// Only that terminal waits: an answer to a warning must never be behind them.
+const callInOrder = (agent, name, ...args) =>
+  (agent.calls = agent.calls.then(() => call(name, agent.info.id, ...args)));
 
 const THEME = {
   background: "#0B1311", foreground: "#D6E2DD", cursor: "#2BD46F", cursorAccent: "#0B1311",
@@ -30,15 +33,16 @@ function add(info) {
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
 
-  agents.set(info.id, { info, button, box, term, fit });
+  const agent = { info, button, box, term, fit, calls: Promise.resolve() };
+  agents.set(info.id, agent);
   show(info.id);
   term.open(box);
   fit.fit();
-  term.onData((data) => call("write", info.id, data));
-  term.onBinary((data) => call("write", info.id, data));
-  term.onResize(({ cols, rows }) => call("resize", info.id, cols, rows));
+  term.onData((data) => callInOrder(agent, "write", data));
+  term.onBinary((data) => callInOrder(agent, "write", data));
+  term.onResize(({ cols, rows }) => callInOrder(agent, "resize", cols, rows));
   term.attachCustomKeyEventHandler((event) => !event.metaKey);
-  call("start", info.id, term.cols, term.rows);
+  callInOrder(agent, "start", term.cols, term.rows);
   update(info);
   term.focus();
 }
@@ -194,7 +198,7 @@ setInterval(renderUsage, 30000);
 function renderOffers(offers) {
   $("offers").hidden = !offers.length;
   $("resume-all").hidden = offers.length < 2;
-  $("resume-all").onclick = () => { for (const { id } of offers) call("resume", id); };
+  $("resume-all").onclick = async () => { for (const { id } of offers) await call("resume", id); };
   $("offers-list").replaceChildren(...offers.map(({ id, name, folder, available }) => {
     const row = document.createElement("li");
     const title = document.createElement("b");

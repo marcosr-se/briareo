@@ -184,6 +184,7 @@ class Hub:
         self._usage: dict = {}
         self._lock = threading.RLock()
         self._env: dict[str, str] | None = None
+        self._preparing = threading.Lock()  # to look at the shell and at claude one agent at a time
         log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._saved = Saved(log_dir)
         self.quiet = self._saved.quiet()  # whether warnings stay inside the window
@@ -285,9 +286,10 @@ class Hub:
             if agent.process:
                 agent.process.redraw(cols, rows)
             return
-        if self._env is None:
-            self._env = agent_environment()
-        problem = claude_problem(self._env) if self.command is None else None
+        with self._preparing:
+            if self._env is None:
+                self._env = agent_environment()
+            problem = claude_problem(self._env) if self.command is None else None
         with self._lock:
             if agent.id not in self.agents:
                 return  # closed in the meantime
@@ -379,7 +381,8 @@ class Hub:
         return sum(len(agent.dangers) for agent in self.agents.values())
 
     def running(self) -> int:
-        return sum(agent.process is not None and agent.state != EXITED for agent in self.agents.values())
+        with self._lock:
+            return sum(agent.process is not None and agent.state != EXITED for agent in self.agents.values())
 
     def _changed(self, agent: Agent, new: dict | None = None) -> None:
         self.send("agent", agent=agent.describe())
