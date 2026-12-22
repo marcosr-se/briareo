@@ -239,6 +239,7 @@ function render() {
   $("away").hidden = Boolean(agent) || !count;
   renderPicker();
   renderSend();
+  renderUsage();
   if (agent) {
     const { name, folder, copy, terminal } = agent.info;
     $("close").textContent = terminal ? "Close terminal" : "Close agent";
@@ -330,12 +331,28 @@ function logRow({ id, agent, ts, tool, detail, findings }) {
 }
 
 let usage = {};
+const short = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+// It is always that of the agent in front, and never that of another one.
 function renderUsage() {
+  const info = agents.get(active)?.info;
+  const kind = info ? info.usage : "plan";
+  const name = info?.provider ?? "Claude Code";
+  $("usage").hidden = Boolean(info?.terminal);
+  $("usage-title").textContent = kind === "conversation" ? `${name}, this conversation` : name;
+  const spent = kind === "conversation" && info.spent;
+  $("usage-spent").hidden = !spent;
+  if (spent) {
+    $("usage-cost").textContent = `$${spent.cost.toFixed(spent.cost > 0 && spent.cost < 1 ? 3 : 2)}`;
+    $("usage-tokens").textContent = short.format(spent.tokens);
+    $("usage-tokens").title = `${spent.cached.toLocaleString("en")} of them read from its cache`;
+  }
+  $("usage-empty").textContent = kind ? `Usage appears after ${name}'s first reply.` : `${name} doesn't tell Briareo its usage.`;
   const now = Date.now() / 1000;
   for (const name of ["session", "week"]) {
     const box = $(`usage-${name}`);
     const window = usage[name];
-    box.hidden = !window;
+    box.hidden = !window || kind !== "plan";
     if (!window) continue;
     // Past its reset time the figure is out of date: that window is over.
     const over = window.resets <= now;
@@ -350,7 +367,7 @@ function renderUsage() {
     const day = date.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
     note.textContent = over ? "Has reset since the last reply" : today ? `Resets at ${time}` : `Resets ${day}, ${time}`;
   }
-  $("usage-empty").hidden = Boolean(usage.session || usage.week);
+  $("usage-empty").hidden = Boolean(spent || (kind === "plan" && (usage.session || usage.week)));
 }
 setInterval(renderUsage, 30000);
 

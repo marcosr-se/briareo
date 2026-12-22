@@ -17,9 +17,10 @@
     <div><button id="offers-title" aria-controls="offers-list"></button><button id="resume-all">Resume all</button><button id="dismiss" title="Removes them from this list. The conversations and any isolated copies are kept.">Clear</button></div>
     <ul id="offers-list"></ul>
   </section>
-  <section id="usage" aria-label="Subscription usage">
-    <h3>Subscription</h3>
-    <p id="usage-empty">Usage appears after Claude Code's first reply.</p>
+  <section id="usage" aria-labelledby="usage-title">
+    <h3 id="usage-title"></h3>
+    <p id="usage-empty"></p>
+    <dl id="usage-spent" hidden><dt>Cost</dt><dd id="usage-cost"></dd><dt>Tokens</dt><dd id="usage-tokens"></dd></dl>
     <div class="meter" id="usage-session" hidden><span>Session</span><b></b><progress max="100" aria-label="Session usage"></progress><small></small></div>
     <div class="meter" id="usage-week" hidden><span>Week</span><b></b><progress max="100" aria-label="Weekly usage"></progress><small></small></div>
   </section>

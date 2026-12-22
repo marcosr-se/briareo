@@ -37,7 +37,7 @@ window.pywebview = { api: new Proxy({}, { get: (_, name) => answers[name] ?? (as
 
 def info(id, **more):
     return {"id": id, "name": id, "provider": "Claude Code", "watched": True, "terminal": False, "folder": f"~/{id}",
-            "state": "idle", "copy": "", "notice": None, "dangers": []} | more
+            "state": "idle", "copy": "", "notice": None, "dangers": [], "usage": "plan", "spent": None} | more
 
 
 def spin(done, seconds=10):
@@ -414,3 +414,20 @@ def test_the_text_changes_size_with_the_keyboard(page):
     for key in ("+", "-", "0"):
         it.js(f"void document.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', metaKey: true }}))")
     assert it.calls("set") == [["font", 14], ["font", 12], ["font", 13]]
+
+
+def test_the_usage_is_that_of_the_agent_in_front(page):
+    spent = {"cost": 0.0421, "tokens": 21_234, "cached": 19_456}
+    it = page(info("a"), info("b", provider="OpenCode", usage="conversation", spent=spent), info("t", terminal=True, usage=""),
+              info("c", provider="Codex", watched=False, usage=""), usage={"session": {"used": 40, "resets": 4e9}})
+    it.js("void show('a')")
+    assert it.shown("#usage-session") and not it.shown("#usage-spent") and it.text("#usage-title") == "Claude Code"
+    it.js("void show('b')")
+    assert not it.shown("#usage-session") and it.shown("#usage-spent")
+    assert [it.text(f"#usage-{what}") for what in ("title", "cost", "tokens")] == ["OpenCode, this conversation", "$0.042", "21.2K"]
+    it.receive("agent", agent=info("b", provider="OpenCode", usage="conversation", spent=None))
+    assert not it.shown("#usage-spent") and "OpenCode's first reply" in it.text("#usage-empty")
+    it.js("void show('c')")
+    assert "Codex doesn't tell" in it.text("#usage-empty") and not it.shown("#usage-session")
+    it.js("void show('t')")
+    assert not it.shown("#usage")
