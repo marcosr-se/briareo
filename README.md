@@ -38,6 +38,7 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 |---|---|
 | `window.py`, `web/` | The window, the Dock icon and the notifications, with pywebview and xterm.js |
 | `hub.py` | Starts the agents, follows their logs and passes on your answers |
+| `mailbox.py` | Holds the warnings, the activity and the terminal output until the window takes them |
 | `pty_process.py` | Runs each agent in a pseudo-terminal |
 | `events.py` | The Claude Code hooks: they log every action and wait for your answer |
 | `saved.py` | Keeps the list of conversations to offer next time, and whether Quiet is on |
@@ -47,6 +48,8 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 Hooks are passed with `claude --settings`, so your own configuration is not modified. Claude Code only runs them once you trust the folder: if no event arrives within 30 seconds, the agent is shown as **not watched** until one does. The usage figures come from Claude Code's status line and refresh with each agent's replies. Briareo never reads your credentials.
 
 Briareo does not call you about the agent you have in front, and calls once for each thing that waits, at most every 30 seconds per agent until you look at it. While a dangerous command needs an answer, the other calls are put off. An agent whose subagents are still running has not finished. Claude Code does not say when you accept a permission, only when the command ends, so Briareo takes Enter or the number of an option in that terminal as your answer.
+
+Warnings do not wait for the terminals. If an agent prints more than the window can show, Briareo skips the oldest output of that terminal, says so there and in the activity panel, and asks Claude Code to repaint its screen.
 
 Conversations are resumed with `claude --resume`, in the same folder. Briareo offers the ones that were in the window when it ended, even if it was killed. It leaves out the agents you closed with **Close agent** and those where nothing was written, also since the last `/clear`. The offer stays, next to any new agents, until you resume or dismiss it; dismissing it does not delete the conversations from Claude Code.
 

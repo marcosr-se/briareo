@@ -141,6 +141,9 @@ class Api:
         self._count()
         return messages
 
+    def output(self, page: int, agent_id: str) -> str | None:
+        return self._hub.output(page, agent_id)
+
     def choose_folder(self) -> None:
         chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=self._last_folder)
         if chosen:

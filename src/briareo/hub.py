@@ -9,7 +9,6 @@ import subprocess
 import threading
 import time
 import uuid
-from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +17,7 @@ from .events import (
     ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING,
     LogReader, conversation_after, critical_reason, settings_for, state_after, write_answer,
 )
+from .mailbox import Mailbox, Output
 from .pty_process import PtyProcess
 from .saved import Saved
 from .usage import read_usage, usage_path
@@ -32,6 +32,8 @@ WATCH_TIMEOUT = 30
 CALL_DELAY, CALL_PAUSE = 1, 30
 # What answers a permission in Claude Code's prompt: Enter, or the number of an option.
 ANSWERS = {"\r", *"123456789"}
+# A program that prints too much each time it repaints must not be asked for ever.
+MOST_REPAINTS, REPAINTS_PERIOD = 3, 60
 
 
 def default_log_dir() -> Path:
@@ -112,6 +114,8 @@ class Agent:
         self.log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.id}.jsonl"
         self.reader = LogReader(self.log)
         self.process: PtyProcess | None = None
+        self.output = Output()
+        self.repaints: list[float] = []  # when it was asked to repaint after skipping output
         self.size = (80, 24)
         self.tried = False  # an agent is launched once, whether that works or not
         self.launched: float | None = None
@@ -133,44 +137,12 @@ class Agent:
         return ASKING if self.asked else FINISHED if self.finished and self.state == IDLE else ""
 
 
-class Mailbox:
-    """The messages for one load of the page. They wait here until it asks.
-
-    A full mailbox makes the sender wait, but only while there is a page to empty it.
-    """
-
-    def __init__(self, page: int, size: int = 2000) -> None:
-        self.page, self._size = page, size
-        self._messages: deque[dict] = deque()
-        self._closed = False
-        self._change = threading.Condition()
-
-    def put(self, message: dict) -> None:
-        with self._change:
-            self._change.wait_for(lambda: self._closed or len(self._messages) < self._size)
-            if not self._closed:
-                self._messages.append(message)
-                self._change.notify_all()
-
-    def take(self, timeout: float, most: int = 200) -> list[dict]:
-        with self._change:
-            self._change.wait_for(lambda: self._closed or self._messages, timeout)
-            taken = [self._messages.popleft() for _ in range(min(most, len(self._messages)))]
-            self._change.notify_all()
-            return taken
-
-    def close(self) -> None:
-        with self._change:
-            self._closed = True
-            self._messages.clear()
-            self._change.notify_all()
-
-
 class Hub:
     """Everything the window needs: a snapshot when the page loads, then messages with each change.
 
     Every change to an agent and its message happen under the same lock as the snapshot, so
     a change is either in the snapshot or in a message that comes after it, never in both.
+    Nothing done with that lock waits for the page or for a program.
     """
 
     def __init__(self, log_dir: Path, command: list[str] | None = None,
@@ -197,15 +169,16 @@ class Hub:
     def snapshot(self) -> dict:
         """All a page needs to draw itself, and the number it must give to poll.
 
-        The page gets a new mailbox, so a call left behind by the previous page cannot
-        take its messages.
+        The page gets a new mailbox and new outputs, so a call left behind by the previous
+        page cannot take what is in them.
         """
-        # Before the lock, because a sender waiting for room may be holding it.
-        self._mailbox.close()
         with self._lock:
             self._mailbox.close()
             self._mailbox = Mailbox(self._mailbox.page + 1)
             self.viewed = None  # until the new page says so
+            for agent in self.agents.values():
+                agent.output.close()
+                agent.output = Output()
             return {"page": self._mailbox.page, "usage": self._usage, "offers": self._describe_offers(),
                     "quiet": self.quiet, "agents": [agent.describe() for agent in self.agents.values()]}
 
@@ -213,6 +186,39 @@ class Hub:
         """The next messages, or None if another page has taken over since."""
         mailbox = self._mailbox
         return mailbox.take(timeout) if mailbox.page == page else None
+
+    def output(self, page: int, agent_id: str, timeout: float = 10.0) -> str | None:
+        """The next output of an agent in base64, or None if there will be no more for this page.
+
+        It travels apart from the messages. The page asks again once its terminal has digested
+        the last piece, so what does not fit waits here, where there is a limit.
+        """
+        with self._lock:
+            agent = self.agents.get(agent_id)
+            if agent is None or self._mailbox.page != page:
+                return None
+            output = agent.output
+        if lost := output.lost():
+            self._after_a_gap(agent, lost)
+        return base64.b64encode(output.take(timeout)).decode()
+
+    def _after_a_gap(self, agent: Agent, lost: int) -> None:
+        """The output has stopped, and part of it was skipped: say so and have the screen repainted."""
+        self._mailbox.put_line(agent.id, {
+            "agent": agent.name, "ts": time.time(), "tool": "", "findings": [],
+            "detail": f"Briareo skipped {lost / 1e6:.1f} MB of terminal output: there was too much to show",
+        })
+        now = time.monotonic()
+        agent.repaints = [at for at in agent.repaints if now - at < REPAINTS_PERIOD]
+        if len(agent.repaints) < MOST_REPAINTS:
+            agent.repaints.append(now)
+            self._redraw(agent)
+
+    def _redraw(self, agent: Agent) -> None:
+        if agent.process:
+            agent.process.redraw(*agent.size)
+            with self._lock:  # the size may have changed meanwhile
+                agent.process.resize(*agent.size)
 
     def add(self, folder: Path, session: str = "") -> Agent:
         agent = Agent(folder, self.log_dir, session)
@@ -283,8 +289,7 @@ class Hub:
             agent.size = (cols, rows)
             tried, agent.tried = agent.tried, True
         if tried:
-            if agent.process:
-                agent.process.redraw(cols, rows)
+            self._redraw(agent)
             return
         with self._preparing:
             if self._env is None:
@@ -302,7 +307,7 @@ class Hub:
             agent.launched = time.monotonic()
             agent.process = PtyProcess(
                 argv, str(agent.folder), self._env, *agent.size,
-                on_output=lambda data: self.send("output", id=agent.id, data=base64.b64encode(data).decode()),
+                on_output=lambda data: agent.output.put(data),
                 on_exit=lambda code: self._exited(agent, code),
             )
 
@@ -365,6 +370,7 @@ class Hub:
                 return
             self._save()
             self._release(agent)
+            agent.output.close()
             if agent.process:
                 agent.process.terminate()
             self.send("removed", id=agent_id)
@@ -481,8 +487,9 @@ class Hub:
                     new = {"id": event.get("id", ""), "agent": agent.name, "subagent": subagent,
                            "detail": event["detail"], "why": reason}
                     agent.dangers[new["id"]] = new
-                self.send("activity", agent=agent.name, ts=event["ts"], tool=event["tool"],
-                          detail=event["detail"][:300], findings=event["findings"])
+                self._mailbox.put_line(agent.id, {
+                    "agent": agent.name, "ts": event["ts"], "tool": event["tool"],
+                    "detail": event["detail"][:300], "findings": event["findings"]})
             case "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":
                 for calls in (agent.dangers, agent.calls, agent.asked):
                     calls.pop(event.get("id", ""), None)

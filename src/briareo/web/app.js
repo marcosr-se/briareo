@@ -4,6 +4,9 @@ const agents = new Map();  // id -> {info, button, box, term, fit, calls, told}
 let active = null;
 let shown = null;  // the warning on screen: {agent, id}
 let connected = false;  // whether what the page shows is up to date
+let page = null;  // the number Briareo gave to this load of the page
+
+const pause = (time) => new Promise((resolve) => setTimeout(resolve, time));
 
 const call = async (name, ...args) => {
   try { await window.pywebview.api[name](...args); } catch (error) { console.error(name, error); }
@@ -43,8 +46,25 @@ function add(info) {
   term.onResize(({ cols, rows }) => callInOrder(agent, "resize", cols, rows));
   term.attachCustomKeyEventHandler((event) => !event.metaKey);
   callInOrder(agent, "start", term.cols, term.rows);
+  feed(agent);
   update(info);
   term.focus();
+}
+
+// Each terminal asks for its output apart from the messages, and only asks for more when it has
+// digested the last piece. That way nothing piles up here in front of a warning.
+async function feed(agent) {
+  const { id } = agent.info;
+  while (agents.get(id) === agent) {
+    try {
+      const data = await window.pywebview.api.output(page, id);
+      if (data === null) return;
+      if (data) await new Promise((digested) => agent.term.write(Uint8Array.from(atob(data), (char) => char.charCodeAt(0)), digested));
+    } catch (error) {
+      console.error("output", error);
+      await pause(1000);
+    }
+  }
 }
 
 function show(id) {
@@ -145,9 +165,17 @@ function decide(allow) {
   agents.get(active)?.term.focus();
 }
 
-function log({ agent, ts, tool, detail, findings }) {
+function log({ lines }) {
   const box = $("log");
   const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+  for (const line of lines) {
+    try { box.append(logRow(line)); } catch (error) { console.error("activity", error); }
+  }
+  while (box.children.length > 1000) box.firstChild.remove();
+  if (atEnd) box.scrollTop = box.scrollHeight;
+}
+
+function logRow({ agent, ts, tool, detail, findings }) {
   const row = document.createElement("div");
   row.className = "row";
   const time = document.createElement("time");
@@ -155,7 +183,7 @@ function log({ agent, ts, tool, detail, findings }) {
   const name = document.createElement("span");
   name.textContent = agent;
   const what = document.createElement("span");
-  what.textContent = tool === "Bash" ? detail : `${tool} ${detail}`;
+  what.textContent = tool === "Bash" || !tool ? detail : `${tool} ${detail}`;
   what.title = detail;
   row.append(time, name, what);
   for (const finding of findings) {
@@ -164,9 +192,7 @@ function log({ agent, ts, tool, detail, findings }) {
     why.textContent = finding.why;
     row.append(why);
   }
-  box.append(row);
-  while (box.children.length > 1000) box.firstChild.remove();
-  if (atEnd) box.scrollTop = box.scrollHeight;
+  return row;
 }
 
 let usage = {};
@@ -231,7 +257,6 @@ const handlers = {
   agent: ({ agent }) => update(agent),
   removed: ({ id }) => remove(id),
   activity: log,
-  output: ({ id, data }) => agents.get(id)?.term.write(Uint8Array.from(atob(data), (char) => char.charCodeAt(0))),
 };
 
 // Draw everything from a snapshot, then keep it up to date with the messages that follow it.
@@ -239,6 +264,7 @@ async function listen() {
   for (;;) {
     try {
       const snapshot = await window.pywebview.api.snapshot();
+      page = snapshot.page;
       for (const id of [...agents.keys()]) remove(id);
       for (const agent of snapshot.agents) add(agent);
       connected = true;
@@ -249,7 +275,7 @@ async function listen() {
       handlers.offers(snapshot);
       handlers.quiet(snapshot);
       let messages;
-      while ((messages = await window.pywebview.api.poll(snapshot.page))) {
+      while ((messages = await window.pywebview.api.poll(page))) {
         for (const message of messages) {
           try { handlers[message.kind](message); } catch (error) { console.error(message.kind, error); }
         }
@@ -259,7 +285,7 @@ async function listen() {
     }
     connected = false;
     render();
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await pause(1000);
   }
 }
 

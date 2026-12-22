@@ -1,16 +1,17 @@
 import base64
 import json
 import shutil
+import sys
 import threading
 import time
 
 import pytest
 
-from briareo import hub as hub_module
+from briareo import hub as hub_module, mailbox
 from briareo.events import (
     ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING, answer_path, append, build_event,
 )
-from briareo.hub import Hub, Mailbox
+from briareo.hub import Hub
 from briareo.saved import Saved
 
 
@@ -30,6 +31,19 @@ def hub(tmp_path):
     hub.close_all()
 
 
+def printed(hub, page, agent, enough, timeout=8):
+    """What the page would write in a terminal, until there is enough."""
+    output = b""
+
+    def collected():
+        nonlocal output
+        output += base64.b64decode(hub.output(page, agent.id, 0.05))
+        return enough(output)
+
+    until(collected, timeout)
+    return output
+
+
 def tool(command, id, name="PreToolUse"):
     return build_event({"hook_event_name": name, "tool_name": "Bash", "tool_use_id": id,
                         "tool_input": {"command": command}})
@@ -40,17 +54,9 @@ def test_two_agents_run_separately(hub, tmp_path):
     for agent in (first, second):
         hub.start(agent.id, 80, 24)
     hub.write(second.id, "echo $((40+2)); stty size; exit 3\n")
-    output = {first.id: b"", second.id: b""}
     page = hub.snapshot()["page"]
-
-    def collected():
-        for message in hub.poll(page, 0.05):
-            if message["kind"] == "output":
-                output[message["id"]] += base64.b64decode(message["data"])
-        return b"42" in output[second.id] and b"24 80" in output[second.id]
-
-    until(collected)
-    assert b"42" not in output[first.id]
+    printed(hub, page, second, lambda output: b"42" in output and b"24 80" in output)
+    assert b"42" not in base64.b64decode(hub.output(page, first.id, 0.3))
     until(lambda: second.state == EXITED)
     assert hub.running() == 1
 
@@ -175,21 +181,71 @@ def test_a_change_is_in_the_snapshot_or_in_a_message_but_not_in_both(hub, tmp_pa
     assert [m for m in drain(hub, taken[0]["page"]) if m["kind"] == "added"] == []
 
 
-def test_a_page_that_left_with_its_mailbox_full_blocks_nobody(hub, tmp_path):
-    hub._mailbox = Mailbox(page=0, size=3)
-    agent = hub.add(tmp_path)
-    for number in range(9):
-        append(agent.log, tool("ls", str(number)))
-    until(lambda: len(hub._mailbox._messages) == 3)
-    time.sleep(0.3)  # by now the thread that follows the logs is waiting for room
-    taken = []
-    reload = threading.Thread(target=lambda: taken.append(hub.snapshot()), daemon=True)
-    reload.start()
-    reload.join(3)
-    hub._mailbox.close()  # if it was stuck, let go, so that the test fails instead of hanging
-    assert taken and taken[0]["agents"][0]["id"] == agent.id
-    append(agent.log, session("Stop"))
-    until(lambda: agent.state == IDLE)
+def test_a_page_that_asks_for_nothing_blocks_nobody(hub, tmp_path):
+    hub.command = ["sh", "-c", "yes | head -c 6000000; touch finished; exec sleep 30"]
+    noisy, other = hub.add(tmp_path), hub.add(tmp_path)
+    page = hub.snapshot()["page"]
+    hub.start(noisy.id, 80, 24)
+    until((tmp_path / "finished").exists, 30)  # it did not have to wait for the page either
+    for number in range(3000):
+        append(noisy.log, tool("ls", str(number)))
+    append(other.log, tool("rm -rf ~", "1"))
+    until(lambda: hub.alarms and hub.alarms[-1][0] == 1)
+    hub.decide(other.id, "1", False)
+    messages = hub.poll(page, 0)
+    assert len(messages) < 10
+    # The warning is over, so it does not show up late as if it were pending.
+    assert [m["agent"]["dangers"] for m in messages if m["kind"] == "agent"] == [[], []]
+    until(lambda: noisy.reader._offset == noisy.log.stat().st_size)
+    closing = threading.Thread(target=hub.close_all, daemon=True)
+    closing.start()
+    closing.join(5)
+    assert not closing.is_alive()
+
+
+def test_a_page_does_not_take_the_output_of_the_next(hub, tmp_path):
+    hub.command = ["cat"]
+    agent, old = hub.add(tmp_path), hub.snapshot()["page"]
+    hub.start(agent.id, 80, 24)
+    left_behind = []
+    waiting = threading.Thread(target=lambda: left_behind.append(hub.output(old, agent.id)))
+    waiting.start()
+    time.sleep(0.1)
+    page = hub.snapshot()["page"]
+    waiting.join(1)
+    hub.write(agent.id, "hello\n")
+    printed(hub, page, agent, lambda output: b"hello" in output)
+    assert left_behind == [""] and hub.output(old, agent.id) is None
+    hub.close(agent.id)
+    assert hub.output(page, agent.id) is None
+
+
+def test_skipped_output_is_told_and_repainted_but_not_for_ever(hub, tmp_path, monkeypatch):
+    monkeypatch.setattr(mailbox, "MOST_OUTPUT", 100_000)
+    # A program whose repaint is always too much for the page.
+    hub.command = [sys.executable, "-c", """if True:
+        import os, signal, time
+        def paint(*_):
+            for _ in range(10):
+                os.write(1, b"x" * 60000 + b"\\n")
+        signal.signal(signal.SIGWINCH, paint)
+        paint()
+        while True:
+            time.sleep(1)"""]
+    agent, page = hub.add(tmp_path), hub.snapshot()["page"]
+    redraws = []
+    hub.start(agent.id, 80, 24)
+    redraw = agent.process.redraw
+    agent.process.redraw = lambda *size: (redraws.append(size), redraw(*size))
+    notes, output, calm = [], b"", 0
+    while calm < 3:
+        time.sleep(0.1)  # a slow page
+        output += (piece := base64.b64decode(hub.output(page, agent.id, 0.5)))
+        calm = 0 if piece else calm + 1
+        notes += [line["detail"] for m in hub.poll(page, 0) if m["kind"] == "activity" for line in m["lines"]]
+    assert 1 <= len(redraws) <= hub_module.MOST_REPAINTS and set(redraws) == {(80, 24)}
+    assert b"Briareo skipped some output here" in output
+    assert notes and all("MB of terminal output" in note for note in notes)
 
 
 def test_usage_is_in_the_snapshot(hub):
@@ -239,14 +295,11 @@ def test_a_reload_while_starting_launches_once_with_the_new_size(tmp_path, monke
 def test_a_reload_makes_the_program_repaint(hub, tmp_path):
     hub.command = ["sh", "-c", "trap 'stty size' WINCH; echo ready; while :; do sleep 0.05; done"]
     agent, page = hub.add(tmp_path), hub.snapshot()["page"]
-
-    def shown():
-        return b"".join(base64.b64decode(m["data"]) for m in drain(hub, page) if m["kind"] == "output")
-
     hub.start(agent.id, 80, 24)
-    assert b"ready" in shown()
+    printed(hub, page, agent, lambda output: b"ready" in output)
     hub.start(agent.id, 80, 24)
-    assert shown().split(b"\r\n")[:2] == [b"23 80", b"24 80"]
+    output = printed(hub, page, agent, lambda output: output.count(b"\n") >= 2)
+    assert output.split(b"\r\n")[:2] == [b"23 80", b"24 80"]
 
 
 def test_an_agent_is_starting_until_its_session_starts(hub, tmp_path):
