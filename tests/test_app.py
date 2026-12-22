@@ -1,9 +1,24 @@
 import asyncio
 
+import pytest
+
 from briareo.app import Console
+from briareo.coloso import ALERT, WATCHING
 from briareo.events import EXITED, append, build_event
 from briareo.pty_session import PtySession
 from briareo.terminal import key_bytes
+
+
+@pytest.fixture(autouse=True)
+def notices(monkeypatch):
+    sent = []
+    monkeypatch.setattr("briareo.app.notify_mac", lambda *args: sent.append(args))
+    return sent
+
+
+def test_coloso():
+    for art in (WATCHING, ALERT):
+        assert [len(line) for line in art.plain.split("\n")] == [23] * 10
 
 
 def text(agent):
@@ -32,7 +47,7 @@ def test_teclas():
     assert key_bytes("ñ", "ñ") == "ñ".encode()
 
 
-async def test_dos_agentes(tmp_path):
+async def test_dos_agentes(tmp_path, notices):
     app = Console([tmp_path, tmp_path], tmp_path / "log", ["sh"])
     async with app.run_test(size=(110, 35)) as pilot:
         first, second = app.agents
@@ -49,6 +64,10 @@ async def test_dos_agentes(tmp_path):
         append(first.log, build_event({"hook_event_name": "PreToolUse", "tool_name": "Bash",
                                        "tool_input": {"command": "echo [/x] | rm -rf ~"}}))
         await until(lambda: first.alerts == 1)
+        danger = app.query_one("#danger")
+        assert danger.display and len(notices) == 1
+        append(first.log, build_event({"hook_event_name": "Interrupt"}))
+        await until(lambda: not danger.display)
 
         await pilot.press("ctrl+c", *"exit 3", "enter")
         await until(lambda: first.state == EXITED)

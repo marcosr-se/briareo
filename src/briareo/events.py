@@ -18,7 +18,8 @@ from .rules import CRITICAL, assess, redact
 
 HOOK_EVENTS = (
     "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
-    "PermissionRequest", "Notification", "Stop", "SessionEnd",
+    "PostToolUseFailure", "PermissionRequest", "PermissionDenied", "Notification",
+    "Interrupt", "Stop", "SessionEnd",
 )
 
 WORKING, WAITING, IDLE, EXITED = "trabajando", "te espera", "en reposo", "cerrado"
@@ -41,6 +42,8 @@ def summarize(tool: str, tool_input: dict) -> str:
 def build_event(payload: dict) -> dict:
     name = payload.get("hook_event_name", "")
     event = {"ts": time.time(), "event": name}
+    if payload.get("tool_use_id"):
+        event["id"] = payload["tool_use_id"]
     if name == "PreToolUse":
         tool, tool_input = payload.get("tool_name", ""), payload.get("tool_input") or {}
         event |= {
@@ -55,9 +58,9 @@ def build_event(payload: dict) -> dict:
 
 def state_after(event: dict, current: str) -> str:
     match event.get("event"):
-        case "UserPromptSubmit" | "PreToolUse" | "PostToolUse":
+        case "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":
             return WORKING
-        case "Stop" | "SessionStart":
+        case "Stop" | "Interrupt" | "SessionStart":
             return IDLE
         case "PermissionRequest":
             return WAITING
@@ -66,6 +69,21 @@ def state_after(event: dict, current: str) -> str:
         case "SessionEnd":
             return EXITED
     return current
+
+
+def update_dangers(event: dict, dangers: dict[str, str]) -> bool:
+    """Apunta los comandos críticos sin resolver. Devuelve True si hay uno nuevo."""
+    match event.get("event"):
+        case "PreToolUse":
+            for finding in event.get("findings", []):
+                if finding["level"] == CRITICAL:
+                    dangers[event.get("id", "")] = finding["why"]
+                    return True
+        case "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":
+            dangers.pop(event.get("id", ""), None)
+        case "UserPromptSubmit" | "Interrupt" | "Stop" | "SessionStart" | "SessionEnd":
+            dangers.clear()
+    return False
 
 
 def append(log: Path, event: dict) -> None:

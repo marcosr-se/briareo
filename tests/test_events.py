@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 from briareo.events import (
-    HOOK_EVENTS, IDLE, WAITING, WORKING, LogReader, settings_for, state_after,
+    HOOK_EVENTS, IDLE, WAITING, WORKING, LogReader, settings_for, state_after, update_dangers,
 )
 
 
@@ -43,3 +43,18 @@ def test_estados():
 
 def test_ajustes_validos(tmp_path):
     assert set(json.loads(settings_for(tmp_path / "a b"))["hooks"]) == set(HOOK_EVENTS)
+
+
+def test_peligro_hasta_que_se_resuelve():
+    risky = {"event": "PreToolUse", "id": "1", "findings": [{"level": "critico", "why": "x"}]}
+    dangers = {}
+    assert update_dangers(risky, dangers)
+    # Otro comando en paralelo no apaga el aviso.
+    assert not update_dangers({"event": "PreToolUse", "id": "2", "findings": []}, dangers)
+    update_dangers({"event": "PostToolUse", "id": "2"}, dangers)
+    assert dangers == {"1": "x"}
+    for end in ({"event": "PostToolUse", "id": "1"}, {"event": "PostToolUseFailure", "id": "1"},
+                {"event": "Interrupt"}, {"event": "Stop"}):
+        update_dangers(risky, dangers)
+        update_dangers(end, dangers)
+        assert dangers == {}
