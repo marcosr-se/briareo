@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import base64
 import os
-import queue
 import re
 import subprocess
 import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
@@ -80,67 +80,126 @@ class Agent:
         self.log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.id}.jsonl"
         self.reader = LogReader(self.log)
         self.process: PtyProcess | None = None
+        self.size = (80, 24)
+        self.tried = False  # an agent is launched once, whether that works or not
+        self.problem = ""  # why it could not start
         self.dangers: dict[str, dict] = {}
 
     def describe(self) -> dict:
         home = Path.home()
         folder = f"~/{self.folder.relative_to(home)}" if self.folder.is_relative_to(home) else str(self.folder)
         return {"id": self.id, "name": self.name, "folder": folder, "state": self.state,
-                "dangers": list(self.dangers.values())}
+                "problem": self.problem, "dangers": list(self.dangers.values())}
+
+
+class Mailbox:
+    """The messages for one load of the page. They wait here until it asks.
+
+    A full mailbox makes the sender wait, but only while there is a page to empty it.
+    """
+
+    def __init__(self, page: int, size: int = 2000) -> None:
+        self.page, self._size = page, size
+        self._messages: deque[dict] = deque()
+        self._closed = False
+        self._change = threading.Condition()
+
+    def put(self, message: dict) -> None:
+        with self._change:
+            self._change.wait_for(lambda: self._closed or len(self._messages) < self._size)
+            if not self._closed:
+                self._messages.append(message)
+                self._change.notify_all()
+
+    def take(self, timeout: float, most: int = 200) -> list[dict]:
+        with self._change:
+            self._change.wait_for(lambda: self._closed or self._messages, timeout)
+            taken = [self._messages.popleft() for _ in range(min(most, len(self._messages)))]
+            self._change.notify_all()
+            return taken
+
+    def close(self) -> None:
+        with self._change:
+            self._closed = True
+            self._messages.clear()
+            self._change.notify_all()
 
 
 class Hub:
-    """Everything the window needs. Messages for it wait in a queue until it asks."""
+    """Everything the window needs: a snapshot when the page loads, then messages with each change.
+
+    Every change to an agent and its message happen under the same lock as the snapshot, so
+    a change is either in the snapshot or in a message that comes after it, never in both.
+    """
 
     def __init__(self, log_dir: Path, command: list[str] | None = None,
                  on_alarm: Callable[[int, dict | None], None] = lambda pending, new: None) -> None:
         self.log_dir, self.command, self.on_alarm = log_dir, command, on_alarm
         self.agents: dict[str, Agent] = {}
-        self._messages: queue.Queue[dict] = queue.Queue(maxsize=2000)
+        self._mailbox = Mailbox(page=0)
+        self._usage: dict = {}
         self._lock = threading.RLock()
         self._env: dict[str, str] | None = None
         log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         threading.Thread(target=self._follow_logs, daemon=True).start()
 
     def send(self, kind: str, **data) -> None:
-        self._messages.put({"kind": kind, **data})
+        self._mailbox.put({"kind": kind, **data})
 
-    def poll(self, timeout: float = 1.0) -> list[dict]:
-        try:
-            messages = [self._messages.get(timeout=timeout)]
-        except queue.Empty:
-            return []
-        while len(messages) < 200:
-            try:
-                messages.append(self._messages.get_nowait())
-            except queue.Empty:
-                break
-        return messages
+    def snapshot(self) -> dict:
+        """All a page needs to draw itself, and the number it must give to poll.
+
+        The page gets a new mailbox, so a call left behind by the previous page cannot
+        take its messages.
+        """
+        # Before the lock, because a sender waiting for room may be holding it.
+        self._mailbox.close()
+        with self._lock:
+            self._mailbox.close()
+            self._mailbox = Mailbox(self._mailbox.page + 1)
+            return {"page": self._mailbox.page, "usage": self._usage,
+                    "agents": [agent.describe() for agent in self.agents.values()]}
+
+    def poll(self, page: int, timeout: float = 1.0) -> list[dict] | None:
+        """The next messages, or None if another page has taken over since."""
+        mailbox = self._mailbox
+        return mailbox.take(timeout) if mailbox.page == page else None
 
     def add(self, folder: Path) -> Agent:
         agent = Agent(folder, self.log_dir)
         with self._lock:
             self.agents[agent.id] = agent
-        self.send("added", agent=agent.describe())
+            self.send("added", agent=agent.describe())
         return agent
 
     def start(self, agent_id: str, cols: int, rows: int) -> None:
-        agent = self.agents.get(agent_id)
-        if agent is None or agent.process:
+        """The page has a terminal ready. After a reload the agent is only asked to repaint it."""
+        with self._lock:
+            agent = self.agents.get(agent_id)
+            if agent is None:
+                return
+            agent.size = (cols, rows)
+            tried, agent.tried = agent.tried, True
+        if tried:
+            if agent.process:
+                agent.process.redraw(cols, rows)
             return
         if self._env is None:
             self._env = agent_environment()
-        if self.command is None and (problem := claude_problem(self._env)):
-            text = f"Agent not started. {problem}\r\n"
-            self.send("output", id=agent.id, data=base64.b64encode(text.encode()).decode())
-            self._exited(agent, 1)
-            return
-        argv = self.command or ["claude", "--settings", settings_for(agent.log)]
-        agent.process = PtyProcess(
-            argv, str(agent.folder), self._env, cols, rows,
-            on_output=lambda data: self.send("output", id=agent.id, data=base64.b64encode(data).decode()),
-            on_exit=lambda code: self._exited(agent, code),
-        )
+        problem = claude_problem(self._env) if self.command is None else None
+        with self._lock:
+            if agent.id not in self.agents:
+                return  # closed in the meantime
+            if problem:
+                agent.problem = f"Agent not started. {problem}"
+                self._exited(agent, 1)
+                return
+            argv = self.command or ["claude", "--settings", settings_for(agent.log)]
+            agent.process = PtyProcess(
+                argv, str(agent.folder), self._env, *agent.size,
+                on_output=lambda data: self.send("output", id=agent.id, data=base64.b64encode(data).decode()),
+                on_exit=lambda code: self._exited(agent, code),
+            )
 
     def write(self, agent_id: str, text: str) -> None:
         agent = self.agents.get(agent_id)
@@ -148,9 +207,12 @@ class Hub:
             agent.process.write(text.encode())
 
     def resize(self, agent_id: str, cols: int, rows: int) -> None:
-        agent = self.agents.get(agent_id)
-        if agent and agent.process and cols > 1 and rows > 1:
-            agent.process.resize(cols, rows)
+        with self._lock:
+            agent = self.agents.get(agent_id)
+            if agent and cols > 1 and rows > 1:
+                agent.size = (cols, rows)
+                if agent.process:
+                    agent.process.resize(cols, rows)
 
     def decide(self, agent_id: str, tool_use_id: str, allow: bool) -> None:
         with self._lock:
@@ -202,16 +264,15 @@ class Hub:
                 self._changed(agent)
 
     def _follow_logs(self) -> None:
-        usage: dict = {}
         while True:
+            latest = read_usage(usage_path(self.log_dir))
             with self._lock:
                 for agent in self.agents.values():
                     for event in agent.reader.read_new():
                         self._handle(agent, event)
-            latest = read_usage(usage_path(self.log_dir))
-            if latest and latest != usage:
-                usage = latest
-                self.send("usage", usage=usage)
+                if latest and latest != self._usage:
+                    self._usage = latest
+                    self.send("usage", usage=latest)
             time.sleep(0.15)
 
     def _handle(self, agent: Agent, event: dict) -> None:

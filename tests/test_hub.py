@@ -1,11 +1,13 @@
 import base64
+import json
+import threading
 import time
 
 import pytest
 
 from briareo import hub as hub_module
-from briareo.events import EXITED, WAITING, WORKING, answer_path, append, build_event
-from briareo.hub import Hub
+from briareo.events import EXITED, IDLE, WAITING, WORKING, answer_path, append, build_event
+from briareo.hub import Hub, Mailbox
 
 
 def until(condition, timeout=8):
@@ -35,9 +37,10 @@ def test_two_agents_run_separately(hub, tmp_path):
         hub.start(agent.id, 80, 24)
     hub.write(second.id, "echo $((40+2)); stty size; exit 3\n")
     output = {first.id: b"", second.id: b""}
+    page = hub.snapshot()["page"]
 
     def collected():
-        for message in hub.poll(0.05):
+        for message in hub.poll(page, 0.05):
             if message["kind"] == "output":
                 output[message["id"]] += base64.b64decode(message["data"])
         return b"42" in output[second.id] and b"24 80" in output[second.id]
@@ -74,7 +77,7 @@ def test_interrupting_rejects_what_was_pending(hub, tmp_path):
 
 
 def start_with(tmp_path, script):
-    """Start an agent with a stand-in for Claude Code. Returns the agent and what its terminal shows."""
+    """Start an agent with a stand-in for Claude Code. Returns its hub and the agent."""
     programs, folder = tmp_path / "bin", tmp_path / "project"
     programs.mkdir()
     folder.mkdir()
@@ -87,13 +90,12 @@ def start_with(tmp_path, script):
     agent = hub.add(folder)
     hub.start(agent.id, 80, 24)
     until(lambda: agent.state == EXITED)
-    shown = b"".join(base64.b64decode(m["data"]) for m in hub.poll() if m["kind"] == "output")
-    return agent, shown.decode()
+    return hub, agent
 
 
 @pytest.mark.parametrize("version", ["2.1.295", "2.1.1000", "2.2.0", "10.0.0"])
 def test_starts_with_a_recent_claude_code(tmp_path, version):
-    agent, _ = start_with(tmp_path, f'pwd > "$WITNESS/where"; echo "{version} (Claude Code)"')
+    _, agent = start_with(tmp_path, f'pwd > "$WITNESS/where"; echo "{version} (Claude Code)"')
     assert (agent.folder / "started").exists()
     # The version is asked for outside the project.
     assert (tmp_path / "where").read_text() == "/\n"
@@ -112,6 +114,132 @@ def test_starts_with_a_recent_claude_code(tmp_path, version):
 def test_does_not_start_without_a_recent_claude_code(tmp_path, monkeypatch, script, message):
     if message == "did not answer in time":
         monkeypatch.setattr(hub_module, "VERSION_TIMEOUT", 0.5)
-    agent, shown = start_with(tmp_path, script)
-    assert message in shown
+    hub, agent = start_with(tmp_path, script)
+    assert message in hub.snapshot()["agents"][0]["problem"]
     assert agent.process is None and not (agent.folder / "started").exists()
+
+
+def session(name):
+    return build_event({"hook_event_name": name})
+
+
+def drain(hub, page):
+    messages = []
+    while batch := hub.poll(page, 0.3):
+        messages += batch
+    return messages
+
+
+def test_a_new_page_starts_from_the_snapshot(hub, tmp_path):
+    old = hub.snapshot()["page"]
+    agent = hub.add(tmp_path)
+    append(agent.log, tool("rm -rf ~", "1"))
+    until(lambda: agent.dangers)
+    left_behind = []
+    waiting = threading.Thread(target=lambda: left_behind.extend(hub.poll(old, 5) or hub.poll(old, 5) or []))
+    drain(hub, old)
+    waiting.start()
+    time.sleep(0.1)
+
+    snapshot = hub.snapshot()
+    assert [a["id"] for a in snapshot["agents"]] == [agent.id]
+    assert [d["id"] for d in snapshot["agents"][0]["dangers"]] == ["1"]
+    append(agent.log, tool("rm -rf /", "2"))
+    until(lambda: len(agent.dangers) == 2)
+    waiting.join(1)
+    assert not waiting.is_alive() and left_behind == []
+    assert hub.poll(old) is None
+    changes = [m for m in drain(hub, snapshot["page"]) if m["kind"] == "agent"]
+    assert [d["id"] for d in changes[-1]["agent"]["dangers"]] == ["1", "2"]
+
+
+def test_a_change_is_in_the_snapshot_or_in_a_message_but_not_in_both(hub, tmp_path):
+    taken = []
+    reload = threading.Thread(target=lambda: taken.append(hub.snapshot()))
+    send = hub.send
+
+    def send_during_a_reload(kind, **data):
+        if not reload.ident:
+            reload.start()
+            reload.join(0.2)
+        send(kind, **data)
+
+    hub.send = send_during_a_reload
+    agent = hub.add(tmp_path)
+    reload.join(5)
+    assert [a["id"] for a in taken[0]["agents"]] == [agent.id]
+    assert [m for m in drain(hub, taken[0]["page"]) if m["kind"] == "added"] == []
+
+
+def test_a_page_that_left_with_its_mailbox_full_blocks_nobody(hub, tmp_path):
+    hub._mailbox = Mailbox(page=0, size=3)
+    agent = hub.add(tmp_path)
+    for number in range(9):
+        append(agent.log, tool("ls", str(number)))
+    until(lambda: len(hub._mailbox._messages) == 3)
+    time.sleep(0.3)  # by now the thread that follows the logs is waiting for room
+    taken = []
+    reload = threading.Thread(target=lambda: taken.append(hub.snapshot()), daemon=True)
+    reload.start()
+    reload.join(3)
+    hub._mailbox.close()  # if it was stuck, let go, so that the test fails instead of hanging
+    assert taken and taken[0]["agents"][0]["id"] == agent.id
+    append(agent.log, session("Stop"))
+    until(lambda: agent.state == IDLE)
+
+
+def test_usage_is_in_the_snapshot(hub):
+    usage = {"session": {"used": 12, "resets": 1}}
+    (hub.log_dir / "usage.json").write_text(json.dumps(usage))
+    until(lambda: hub.snapshot()["usage"] == usage)
+
+
+def test_a_reload_does_not_launch_again(hub, tmp_path):
+    hub.command = ["sh", "-c", "echo x >> launches; exit 3"]
+    agent = hub.add(tmp_path)
+    for _ in range(2):
+        hub.start(agent.id, 80, 24)
+        until(lambda: agent.state == EXITED)
+    assert (tmp_path / "launches").read_text() == "x\n"
+
+
+def test_a_reload_does_not_retry_an_agent_that_could_not_start(tmp_path):
+    hub, agent = start_with(tmp_path, 'echo x >> "$WITNESS/checks"; echo "1.0.0"')
+    hub.start(agent.id, 80, 24)
+    assert (tmp_path / "checks").read_text() == "x\n"
+    assert agent.state == EXITED and agent.process is None
+
+
+def test_a_reload_while_starting_launches_once_with_the_new_size(tmp_path, monkeypatch):
+    checking, go_on = threading.Event(), threading.Event()
+    monkeypatch.setattr(hub_module, "claude_problem", lambda env: (checking.set(), go_on.wait(5)) and None)
+    launches = []
+    monkeypatch.setattr(hub_module, "PtyProcess", lambda *args, **options: launches.append(args[3:5]))
+    hub = Hub(tmp_path / "log")
+    hub._env = {}
+    agent, closed = hub.add(tmp_path), hub.add(tmp_path)
+    threads = [threading.Thread(target=hub.start, args=(a.id, 80, 24)) for a in (agent, closed)]
+    for thread in threads:
+        thread.start()
+    checking.wait(5)
+    hub.start(agent.id, 100, 30)
+    hub.resize(agent.id, 120, 40)
+    until(lambda: closed.tried)
+    hub.close(closed.id)
+    go_on.set()
+    for thread in threads:
+        thread.join(5)
+    assert launches == [(120, 40)]  # and nothing for the one closed in the meantime
+
+
+def test_a_reload_makes_the_program_repaint(hub, tmp_path):
+    hub.command = ["sh", "-c", "trap 'stty size' WINCH; echo ready; while :; do sleep 0.05; done"]
+    agent, page = hub.add(tmp_path), hub.snapshot()["page"]
+
+    def shown():
+        return b"".join(base64.b64decode(m["data"]) for m in drain(hub, page) if m["kind"] == "output")
+
+    hub.start(agent.id, 80, 24)
+    assert b"ready" in shown()
+    hub.start(agent.id, 80, 24)
+    assert shown().split(b"\r\n")[:2] == [b"23 80", b"24 80"]

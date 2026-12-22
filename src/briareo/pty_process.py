@@ -10,8 +10,11 @@ import signal
 import struct
 import termios
 import threading
+import time
 import warnings
 from collections.abc import Callable
+
+REDRAW_PAUSE = 0.2
 
 
 class PtyProcess:
@@ -55,6 +58,14 @@ class PtyProcess:
         with self._lock:
             if self._fd is not None:
                 fcntl.ioctl(self._fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+    def redraw(self, cols: int, rows: int) -> None:
+        """Make the program paint its screen again, for a terminal that has just been created."""
+        # Programs only repaint if the size is different when they look at it, so the
+        # change has to last long enough for them to see it.
+        self.resize(cols, max(rows - 1, 1))
+        time.sleep(REDRAW_PAUSE)
+        self.resize(cols, rows)
 
     def write(self, data: bytes) -> None:
         fd = self._fd

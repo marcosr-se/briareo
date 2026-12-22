@@ -9,7 +9,7 @@
 <aside>
   <header>
     <div id="logo"><div class="calm">{{logo}}</div><div class="alert">{{alert}}</div></div>
-    <div><h1>briareo</h1><p id="summary" role="status">No agents yet</p></div>
+    <div><h1>briareo</h1><p id="summary" role="status">Connecting…</p></div>
   </header>
   <nav id="agents" aria-label="Agents"></nav>
   <section id="usage" aria-label="Subscription usage">
@@ -21,7 +21,7 @@
   <button id="new" title="New agent (⌘T)"><span aria-hidden="true">+</span> New agent</button>
 </aside>
 <main>
-  <section id="empty">
+  <section id="empty" hidden>
     <div class="art">{{logo}}</div>
     <h2>Start your first agent</h2>
     <p>Pick a project folder. Claude Code opens there, and Briareo watches what it runs.</p>

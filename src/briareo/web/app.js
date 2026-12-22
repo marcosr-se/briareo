@@ -1,8 +1,9 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const agents = new Map();  // id -> {info, button, box, term, fit}
+const agents = new Map();  // id -> {info, button, box, term, fit, told}
 let active = null;
 let shown = null;  // the warning on screen: {agent, id}
+let connected = false;  // whether what the page shows is up to date
 
 // Calls run one after another so keystrokes always arrive in order.
 let chain = Promise.resolve();
@@ -56,6 +57,7 @@ function show(id) {
 function update(info) {
   const agent = agents.get(info.id);
   if (!agent) return;
+  if (info.problem && !agent.told) { agent.told = true; agent.term.write(`${info.problem}\r\n`); }
   agent.info = info;
   const [, name, state] = agent.button.children;
   name.textContent = info.name;
@@ -81,8 +83,8 @@ function render() {
   document.body.classList.toggle("danger", pending.length > 0);
   const count = agents.size;
   $("summary").textContent = pending.length ? `${pending.length} warning${pending.length > 1 ? "s" : ""}`
-    : count ? `${count} agent${count > 1 ? "s" : ""}, all good` : "No agents yet";
-  $("empty").hidden = count > 0;
+    : !connected ? "Connecting…" : count ? `${count} agent${count > 1 ? "s" : ""}, all good` : "No agents yet";
+  $("empty").hidden = count > 0 || !connected;
   $("work").hidden = count === 0;
   const agent = agents.get(active);
   if (agent) { $("name").textContent = agent.info.name; $("folder").textContent = agent.info.folder; }
@@ -167,11 +169,28 @@ const handlers = {
   output: ({ id, data }) => agents.get(id)?.term.write(Uint8Array.from(atob(data), (char) => char.charCodeAt(0))),
 };
 
+// Draw everything from a snapshot, then keep it up to date with the messages that follow it.
 async function listen() {
   for (;;) {
-    for (const message of await window.pywebview.api.poll()) {
-      try { handlers[message.kind](message); } catch (error) { console.error(message.kind, error); }
+    try {
+      const snapshot = await window.pywebview.api.snapshot();
+      for (const id of [...agents.keys()]) remove(id);
+      for (const agent of snapshot.agents) add(agent);
+      connected = true;
+      render();
+      handlers.usage(snapshot);
+      let messages;
+      while ((messages = await window.pywebview.api.poll(snapshot.page))) {
+        for (const message of messages) {
+          try { handlers[message.kind](message); } catch (error) { console.error(message.kind, error); }
+        }
+      }
+    } catch (error) {
+      console.error("listen", error);
     }
+    connected = false;
+    render();
+    await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 }
 
@@ -188,4 +207,4 @@ document.addEventListener("keydown", (event) => {
   if (agent) { event.preventDefault(); show(agent); }
 });
 new ResizeObserver(() => agents.get(active)?.fit.fit()).observe($("terminals"));
-window.addEventListener("pywebviewready", listen);
+window.addEventListener("pywebviewready", listen, { once: true });

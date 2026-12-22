@@ -79,11 +79,14 @@ class Api:
         # Ask before quitting only if that would stop an agent.
         self._window.confirm_close = self._hub.running() > 0
 
-    def poll(self) -> list[dict]:
+    def snapshot(self) -> dict:
         folders, self._folders = self._folders, []
         for folder in folders:
             self._hub.add(folder)
-        messages = self._hub.poll()
+        return self._hub.snapshot()
+
+    def poll(self, page: int) -> list[dict] | None:
+        messages = self._hub.poll(page)
         self._count()
         return messages
 
