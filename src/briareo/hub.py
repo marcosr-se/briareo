@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .events import (
-    EXITED, NOT_WATCHED, STARTING, WAITING, WORKING,
+    ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING,
     LogReader, conversation_after, critical_reason, settings_for, state_after, write_answer,
 )
 from .pty_process import PtyProcess
@@ -27,6 +27,11 @@ MINIMUM_VERSION = (2, 1, 295)
 VERSION_TIMEOUT = 10
 # Seconds from launch without hearing from an agent until the window says it is not watched.
 WATCH_TIMEOUT = 30
+# Seconds until an agent that waits calls you, in case it stops waiting by itself, and
+# between calls for the same reason while you have not looked at it.
+CALL_DELAY, CALL_PAUSE = 1, 30
+# What answers a permission in Claude Code's prompt: Enter, or the number of an option.
+ANSWERS = {"\r", *"123456789"}
 
 
 def default_log_dir() -> Path:
@@ -112,10 +117,20 @@ class Agent:
         self.launched: float | None = None
         self.problem = ""  # why it could not start
         self.dangers: dict[str, dict] = {}
+        self.calls: dict[str, dict] = {}  # the tool calls that have not ended, by id
+        self.asked: dict[str, dict] = {}  # those Claude Code is asking you about in the terminal
+        self.finished = False  # its last turn ended and you have not seen it
+        self.reason = ""  # why it waits for you, apart from the dangers: ASKING, FINISHED or nothing
+        self.due: float | None = None  # when to call you about it, if that is still to be done
+        self.called: dict[str, float] = {}  # when it last did for each reason, since you looked
 
     def describe(self) -> dict:
-        return {"id": self.id, **label(self.folder), "state": self.state,
+        state = FINISHED if self.finished and self.state == IDLE else self.state
+        return {"id": self.id, **label(self.folder), "state": state,
                 "problem": self.problem, "dangers": list(self.dangers.values())}
+
+    def why_waiting(self) -> str:
+        return ASKING if self.asked else FINISHED if self.finished and self.state == IDLE else ""
 
 
 class Mailbox:
@@ -159,8 +174,11 @@ class Hub:
     """
 
     def __init__(self, log_dir: Path, command: list[str] | None = None,
-                 on_alarm: Callable[[int, dict | None], None] = lambda pending, new: None) -> None:
-        self.log_dir, self.command, self.on_alarm = log_dir, command, on_alarm
+                 on_alarm: Callable[[int, dict | None], None] = lambda pending, new: None,
+                 on_waiting: Callable[[str, str], None] = lambda agent, reason: None) -> None:
+        self.log_dir, self.command = log_dir, command
+        self.on_alarm, self.on_waiting = on_alarm, on_waiting
+        self.viewed: str | None = None  # the agent you have in front, as far as the page has said
         self.agents: dict[str, Agent] = {}
         self._mailbox = Mailbox(page=0)
         self._usage: dict = {}
@@ -186,6 +204,7 @@ class Hub:
         with self._lock:
             self._mailbox.close()
             self._mailbox = Mailbox(self._mailbox.page + 1)
+            self.viewed = None  # until the new page says so
             return {"page": self._mailbox.page, "usage": self._usage, "offers": self._describe_offers(),
                     "quiet": self.quiet, "agents": [agent.describe() for agent in self.agents.values()]}
 
@@ -289,6 +308,34 @@ class Hub:
         agent = self.agents.get(agent_id)
         if agent and agent.process:
             agent.process.write(text.encode())
+            if agent.asked and text in ANSWERS:
+                self._answered(agent)
+
+    def _answered(self, agent: Agent) -> None:
+        """You have probably answered a permission in the terminal.
+
+        No event says so until the command ends, which can take long. The rest is left to
+        the events: a question may be followed by another, and it ends as soon as you answer.
+        """
+        with self._lock:
+            first = next(iter(agent.asked), None)
+            if first is not None and agent.asked[first].get("tool") not in ("AskUserQuestion", ""):
+                del agent.asked[first]
+                self._settle(agent, WORKING if agent.state == ASKING else agent.state)
+                self._changed(agent)
+
+    def look(self, agent_id: str | None) -> None:
+        """You have this agent in front, or none. It only says what not to call you about."""
+        with self._lock:
+            self.viewed = agent_id
+            agent = self.agents.get(agent_id)
+            if agent is None:
+                return
+            agent.due = None
+            agent.called.clear()
+            if agent.finished:
+                agent.finished = False
+                self._changed(agent)
 
     def resize(self, agent_id: str, cols: int, rows: int) -> None:
         with self._lock:
@@ -305,8 +352,8 @@ class Hub:
                 return
             del agent.dangers[tool_use_id]
             write_answer(agent.log, tool_use_id, allow)
-            if not agent.dangers and agent.state == WAITING:
-                agent.state = WORKING
+            if agent.state == WAITING:
+                self._settle(agent, WORKING)
             self._changed(agent)
 
     def close(self, agent_id: str) -> None:
@@ -337,25 +384,50 @@ class Hub:
     def _changed(self, agent: Agent, new: dict | None = None) -> None:
         self.send("agent", agent=agent.describe())
         self.on_alarm(self.pending(), new)
+        if (reason := agent.why_waiting()) != agent.reason:
+            agent.reason, agent.due = reason, None
+            if reason and agent.id != self.viewed:
+                agent.due = max(time.monotonic() + CALL_DELAY, agent.called.get(reason, float("-inf")) + CALL_PAUSE)
+
+    def _call(self, agent: Agent) -> None:
+        """Say once that an agent waits for you, but never over a dangerous command."""
+        if agent.due is None or time.monotonic() < agent.due or self.pending():
+            return
+        agent.due, agent.called[agent.reason] = None, time.monotonic()
+        self.on_waiting(agent.name, agent.reason)
+
+    def _settle(self, agent: Agent, state: str) -> None:
+        """Set the state, unless something still needs an answer. A danger goes first."""
+        agent.state = WAITING if agent.dangers else ASKING if agent.asked else state
 
     def _release(self, agent: Agent, over: Callable[[str], bool] = lambda subagent: True) -> None:
-        """Who asked is no longer there: any hook still waiting gets a no.
+        """Who asked is no longer there: its questions go, and any hook still waiting gets a no.
 
         Subagents outlive the turn that launched them, so over says which ones are gone.
         The agent itself is "".
         """
-        gone = [id for id, danger in agent.dangers.items() if over(danger["subagent"])]
-        for tool_use_id in gone:
+        for tool_use_id in [id for id, danger in agent.dangers.items() if over(danger["subagent"])]:
             write_answer(agent.log, tool_use_id, False)
             del agent.dangers[tool_use_id]
-        if gone and not agent.dangers and agent.state == WAITING:
-            agent.state = WORKING
+        for calls in (agent.calls, agent.asked):
+            for tool_use_id in [id for id, call in calls.items() if over(call["subagent"])]:
+                del calls[tool_use_id]
+
+    def _ask(self, agent: Agent, event: dict) -> None:
+        """Note what Claude Code asks, under the id of its call, so that others do not hide it."""
+        asked = {"subagent": event.get("subagent", ""), "tool": event.get("tool", ""), "detail": event.get("detail", "")}
+        same = [id for id, call in agent.calls.items() if id not in agent.asked
+                and (call["subagent"], call["tool"]) == (asked["subagent"], asked["tool"])]
+        # The contents may differ, because another hook can change them on the way.
+        same.sort(key=lambda id: agent.calls[id]["detail"] == asked["detail"])
+        # Without its call, it lasts until the next event of any other.
+        agent.asked[same[-1] if same else ""] = asked
 
     def _exited(self, agent: Agent, code: int) -> None:
         with self._lock:
             if agent.id in self.agents:
                 self._release(agent)
-                agent.state = EXITED
+                agent.state, agent.finished = EXITED, False
                 self._changed(agent)
 
     def _follow_logs(self) -> None:
@@ -367,6 +439,11 @@ class Hub:
                 if latest and latest != self._usage:
                     self._usage = latest
                     self.send("usage", usage=latest)
+                for agent in self.agents.values():
+                    try:
+                        self._call(agent)
+                    except Exception:
+                        pass  # the window shows it anyway, and the logs must still be followed
             time.sleep(0.15)
 
     def _follow(self, agent: Agent) -> None:
@@ -391,9 +468,12 @@ class Hub:
         self._follow_conversation(agent, event)
         if agent.state == EXITED:
             return
-        new, subagent = None, event.get("subagent", "")
-        match event.get("event"):
+        new, subagent, name = None, event.get("subagent", ""), event.get("event")
+        if name in ("PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"):
+            agent.asked.pop("", None)
+        match name:
             case "PreToolUse":
+                agent.calls[event.get("id", "")] = {"subagent": subagent, "tool": event["tool"], "detail": event["detail"]}
                 if reason := critical_reason(event):
                     new = {"id": event.get("id", ""), "agent": agent.name, "subagent": subagent,
                            "detail": event["detail"], "why": reason}
@@ -401,7 +481,12 @@ class Hub:
                 self.send("activity", agent=agent.name, ts=event["ts"], tool=event["tool"],
                           detail=event["detail"][:300], findings=event["findings"])
             case "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":
-                agent.dangers.pop(event.get("id", ""), None)
+                for calls in (agent.dangers, agent.calls, agent.asked):
+                    calls.pop(event.get("id", ""), None)
+            case "PermissionRequest":
+                self._ask(agent, event)
+            case "Notification" if event.get("kind") == "permission_prompt" and not agent.asked:
+                self._ask(agent, {})  # the request itself did not reach us
             case "UserPromptSubmit":  # also sent when a subagent reports back, with others still at work
                 self._release(agent, lambda asker: not asker)
             case "Stop":
@@ -411,8 +496,11 @@ class Hub:
                 self._release(agent, lambda asker: asker == subagent)
             case "Interrupt" | "SessionStart" | "SessionEnd":
                 self._release(agent)
-        state = state_after(event, agent.state)
-        # A command running in parallel must not hide one that still needs an answer.
-        if not agent.dangers or new:
-            agent.state = state
+        # What was pending has its own place, so that its state does not outlive it.
+        before = WORKING if agent.state in (WAITING, ASKING) else agent.state
+        self._settle(agent, state_after(event, before))
+        if name == "Stop":
+            agent.finished = agent.state == IDLE and agent.id != self.viewed
+        elif name == "Interrupt" or agent.state != IDLE:
+            agent.finished = False
         self._changed(agent, new)

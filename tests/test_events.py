@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from briareo.events import (
-    HOOK_EVENTS, IDLE, WAITING, WORKING, LogReader, answer_path, build_event, conversation_after, own_command,
+    ASKING, HOOK_EVENTS, IDLE, WORKING, LogReader, answer_path, build_event, conversation_after, own_command,
     settings_for, state_after, write_answer,
 )
 
@@ -73,9 +73,21 @@ def test_reader_waits_for_complete_lines(tmp_path):
 
 def test_states():
     assert state_after({"event": "UserPromptSubmit"}, IDLE) == WORKING
-    assert state_after({"event": "PermissionRequest"}, WORKING) == WAITING
+    assert state_after({"event": "PermissionRequest"}, WORKING) == ASKING
+    assert state_after({"event": "Notification", "kind": "permission_prompt"}, WORKING) == ASKING
     assert state_after({"event": "Notification", "kind": "idle_prompt"}, IDLE) == IDLE
     assert state_after({"event": "Stop"}, WORKING) == IDLE
+
+
+@pytest.mark.parametrize("tasks, expected", [
+    (None, IDLE), ([], IDLE), ("odd", IDLE), ([None, {}, {"id": "a", "type": "subagent"}], IDLE),
+    ([{"id": "a", "type": "shell", "status": "running"}], IDLE),  # such as a server, which never ends
+    ([{"id": "a", "type": "subagent", "status": "completed"}], IDLE),
+    ([{"id": "a", "type": "subagent", "status": "running"}], WORKING),
+])
+def test_a_turn_with_subagents_still_running_is_not_the_end(tasks, expected):
+    event = build_event({"hook_event_name": "Stop"} | ({"background_tasks": tasks} if tasks is not None else {}))
+    assert state_after(event, WORKING) == expected
 
 
 def test_settings_cover_every_event(tmp_path):

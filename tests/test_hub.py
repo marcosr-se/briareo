@@ -8,7 +8,7 @@ import pytest
 
 from briareo import hub as hub_module
 from briareo.events import (
-    EXITED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING, answer_path, append, build_event,
+    ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING, answer_path, append, build_event,
 )
 from briareo.hub import Hub, Mailbox
 from briareo.saved import Saved
@@ -510,3 +510,217 @@ def test_a_subagent_that_is_gone_leaves_no_warning(hub, tmp_path, end):
     append(agent.log, end)
     until(lambda: not agent.dangers)
     assert answer_path(agent.log, "1").read_text() == "deny" and agent.state != WAITING
+
+
+def asks(command, name="Bash"):
+    return build_event({"hook_event_name": "PermissionRequest", "tool_name": name, "tool_input": {"command": command}})
+
+
+REMINDER = build_event({"hook_event_name": "Notification", "notification_type": "permission_prompt"})
+
+
+@pytest.fixture
+def calls(hub, monkeypatch):
+    """The reasons why agents have called you, without the wait before each call."""
+    monkeypatch.setattr(hub_module, "CALL_DELAY", 0)
+    calls = []
+    hub.on_waiting = lambda agent, reason: calls.append(reason)
+    return calls
+
+
+def shown(hub, agent):
+    return next(a["state"] for a in hub.snapshot()["agents"] if a["id"] == agent.id)
+
+
+def waits(hub, agent, state):
+    until(lambda: agent.describe()["state"] == state)
+
+
+def asking(hub, folder):
+    agent = hub.add(folder)
+    append(agent.log, tool("make", "1"))
+    append(agent.log, asks("make"))
+    waits(hub, agent, ASKING)
+    return agent
+
+
+def test_a_permission_calls_once(hub, tmp_path, calls):
+    agent = asking(hub, tmp_path)
+    until(lambda: calls == [ASKING])
+    append(agent.log, REMINDER)
+    append(agent.log, tool("make", "2"))
+    append(agent.log, asks("make"))
+    hub.snapshot()  # the page is loaded again
+    time.sleep(0.5)
+    assert calls == [ASKING] and shown(hub, agent) == ASKING
+    assert hub.alarms and all(alarm == (0, False) for alarm in hub.alarms)
+    assert not agent.log.with_suffix(".answers").exists()  # Briareo does not answer it
+
+
+@pytest.mark.parametrize("end, state", [
+    (tool("make", "1", "PostToolUse"), WORKING), (tool("make", "1", "PostToolUseFailure"), WORKING),
+    (tool("make", "1", "PermissionDenied"), WORKING), (session("UserPromptSubmit"), WORKING),
+    (session("Interrupt"), IDLE), (session("Stop"), FINISHED)])
+def test_a_permission_is_over_however_it_ends(hub, tmp_path, end, state):
+    agent = asking(hub, tmp_path)
+    append(agent.log, end)
+    waits(hub, agent, state)
+    assert agent.asked == {}
+
+
+def test_a_permission_ends_with_the_agent(hub, tmp_path):
+    hub.command = ["true"]
+    agent = asking(hub, tmp_path)
+    hub.start(agent.id, 80, 24)
+    waits(hub, agent, EXITED)
+    assert agent.asked == {} and agent.why_waiting() == ""
+
+
+def test_other_work_does_not_hide_a_permission(hub, tmp_path):
+    agent = hub.add(tmp_path)
+    append(agent.log, sub(tool("make", "1")))
+    append(agent.log, sub(asks("make")))
+    append(agent.log, stop("s1"))
+    append(agent.log, sub(tool("ls", "2"), "s2"))
+    append(agent.log, sub(tool("ls", "2", "PostToolUse"), "s2"))
+    append(agent.log, session("UserPromptSubmit"))
+    append(agent.log, stop("s1"))
+    time.sleep(0.5)
+    assert agent.state == ASKING
+    append(agent.log, sub(session("SubagentStop")))
+    append(agent.log, stop())
+    waits(hub, agent, FINISHED)
+
+
+def test_a_permission_changed_by_another_hook_is_found(hub, tmp_path):
+    agent = hub.add(tmp_path)
+    append(agent.log, tool("make", "1"))
+    append(agent.log, asks("nice make"))
+    append(agent.log, tool("ls", "2"))
+    until(lambda: "2" in agent.calls)
+    assert agent.state == ASKING and list(agent.asked) == ["1"]
+
+
+def test_only_the_reminder_of_a_permission_is_enough(hub, tmp_path, calls):
+    agent = hub.add(tmp_path)
+    append(agent.log, REMINDER)
+    until(lambda: calls == [ASKING])
+    append(agent.log, tool("ls", "2"))
+    waits(hub, agent, WORKING)
+
+
+@pytest.mark.parametrize("name, typed, state", [
+    ("Bash", "\r", WORKING), ("Bash", "1", WORKING), ("Bash", "\x1b[A", ASKING), ("Bash", "\x1b[?1;2c", ASKING),
+    ("AskUserQuestion", "\r", ASKING)])
+def test_answering_in_the_terminal_ends_a_permission(hub, tmp_path, name, typed, state):
+    hub.command = ["cat"]
+    agent = hub.add(tmp_path)
+    hub.start(agent.id, 80, 24)
+    append(agent.log, build_event({"hook_event_name": "PreToolUse", "tool_name": name, "tool_use_id": "1"}))
+    append(agent.log, build_event({"hook_event_name": "PermissionRequest", "tool_name": name}))
+    waits(hub, agent, ASKING)
+    hub.write(agent.id, typed)
+    assert agent.state == state
+
+
+def test_finished_lasts_until_you_look_or_it_works_again(hub, tmp_path, calls):
+    agent = hub.add(tmp_path)
+    append(agent.log, session("Stop"))
+    until(lambda: calls == [FINISHED])
+    assert shown(hub, agent) == FINISHED
+    hub.look(None)
+    assert shown(hub, agent) == FINISHED
+    hub.look(agent.id)
+    assert shown(hub, agent) == IDLE
+    hub.look(None)
+    append(agent.log, session("Stop"))
+    waits(hub, agent, FINISHED)
+    append(agent.log, session("UserPromptSubmit"))
+    waits(hub, agent, WORKING)
+
+
+@pytest.mark.parametrize("name", ["SessionStart", "Interrupt", "SessionEnd"])
+def test_only_a_turn_that_ends_is_finished(hub, tmp_path, calls, name):
+    agent = hub.add(tmp_path)
+    append(agent.log, session("UserPromptSubmit"))
+    append(agent.log, session(name))
+    time.sleep(0.5)
+    assert agent.describe()["state"] != FINISHED and calls == []
+
+
+def test_the_agent_in_front_does_not_call(hub, tmp_path, calls):
+    front, other = hub.add(tmp_path), hub.add(tmp_path)
+    hub.look(front.id)
+    for agent in (front, other):
+        append(agent.log, session("Stop"))
+    until(lambda: calls == [FINISHED])
+    append(front.log, tool("make", "1"))
+    append(front.log, asks("make"))
+    waits(hub, front, ASKING)
+    time.sleep(0.4)
+    assert calls == [FINISHED] and other.describe()["state"] == FINISHED
+    hub.snapshot()  # nothing is known about the new page yet, so it calls
+    append(front.log, session("Stop"))
+    until(lambda: calls == [FINISHED, FINISHED])
+
+
+def test_a_burst_calls_once_until_you_look(hub, tmp_path, calls, monkeypatch):
+    agent = hub.add(tmp_path)
+
+    def burst():
+        for number in range(3):
+            append(agent.log, tool("make", str(number)))
+            append(agent.log, asks("make"))
+            waits(hub, agent, ASKING)
+            time.sleep(0.3)
+            append(agent.log, tool("make", str(number), "PostToolUse"))
+            waits(hub, agent, WORKING)
+
+    burst()
+    assert calls == [ASKING]
+    hub.look(agent.id)
+    hub.look(None)
+    burst()
+    assert calls == [ASKING, ASKING]
+    # One that is still waiting when the pause ends does call.
+    monkeypatch.setattr(hub_module, "CALL_PAUSE", 1)
+    append(agent.log, tool("make", "9"))
+    append(agent.log, asks("make"))
+    until(lambda: calls == [ASKING] * 3)
+
+
+def test_what_stops_waiting_by_itself_does_not_call(hub, tmp_path, calls, monkeypatch):
+    monkeypatch.setattr(hub_module, "CALL_DELAY", 0.6)
+    agent = asking(hub, tmp_path)
+    append(agent.log, tool("make", "1", "PostToolUse"))
+    time.sleep(1)
+    assert calls == []
+
+
+def test_a_danger_goes_before_whatever_else_waits(hub, tmp_path, calls):
+    agent, other = hub.add(tmp_path), hub.add(tmp_path)
+    append(agent.log, sub(tool("rm -rf ~", "1")))
+    until(lambda: agent.dangers)
+    append(agent.log, sub(tool("make", "2"), "s2"))
+    append(agent.log, sub(asks("make"), "s2"))
+    append(other.log, session("Stop"))
+    waits(hub, other, FINISHED)
+    time.sleep(0.5)
+    assert agent.state == WAITING and calls == [] and hub.pending() == 1
+    append(agent.log, tool("rm -rf /", "3"))
+    until(lambda: hub.alarms[-1] == (2, True))  # at once, whatever else is going on
+    for id in ("1", "3"):
+        hub.decide(agent.id, id, False)
+    assert agent.state == ASKING
+    until(lambda: sorted(calls) == sorted([ASKING, FINISHED]))
+
+
+def test_a_call_that_fails_does_not_blind_briareo(hub, tmp_path, calls):
+    def fail(agent, reason):
+        calls.append(reason)
+        raise OSError
+    hub.on_waiting = fail
+    agent = asking(hub, tmp_path)
+    until(lambda: calls)
+    append(agent.log, tool("rm -rf ~", "2"))
+    until(lambda: agent.state == WAITING)

@@ -50,9 +50,23 @@ function show(id) {
     agent.button.setAttribute("aria-current", key === id);
   }
   render();
+  look();
   const agent = agents.get(id);
   if (agent?.term.element) { agent.fit.fit(); agent.term.focus(); }
 }
+
+// Tells Briareo which agent you have in front, so that it does not call you about that one.
+// It does not wait behind other calls: saying late that you have left would lose a call.
+let looking;
+let looks = Promise.resolve();
+function look() {
+  const now = connected && document.hasFocus() && !document.hidden ? active : null;
+  if (now === looking) return;
+  looking = now;
+  looks = looks.then(() => window.pywebview.api.look(now)).catch((error) => console.error("look", error));
+}
+for (const event of ["focus", "blur"]) window.addEventListener(event, look);
+document.addEventListener("visibilitychange", look);
 
 function update(info) {
   const agent = agents.get(info.id);
@@ -62,8 +76,8 @@ function update(info) {
   const [, name, state] = agent.button.children;
   name.textContent = info.name;
   state.textContent = info.state;
-  const current = { "needs you": "waiting", "not watched": "unwatched" }[info.state] ?? info.state;
-  for (const kind of ["starting", "working", "waiting", "idle", "unwatched", "exited"]) agent.button.classList.toggle(kind, kind === current);
+  const current = { "dangerous command": "waiting", "waiting for you": "asking", "not watched": "unwatched" }[info.state] ?? info.state;
+  for (const kind of ["starting", "working", "waiting", "asking", "idle", "finished", "unwatched", "exited"]) agent.button.classList.toggle(kind, kind === current);
   render();
 }
 
@@ -78,8 +92,8 @@ function remove(id) {
   render();
 }
 
-// Only agents known to be alive and watched are good. Any other state is named.
-const GOOD = ["working", "idle", "needs you"];
+// Only agents that are watched and need nothing from you are good. Any other state is named.
+const GOOD = ["working", "idle", "finished"];
 
 function summary(warnings) {
   if (warnings) return `${warnings} warning${warnings > 1 ? "s" : ""}`;
@@ -224,6 +238,8 @@ async function listen() {
       for (const id of [...agents.keys()]) remove(id);
       for (const agent of snapshot.agents) add(agent);
       connected = true;
+      looking = undefined;  // Briareo starts each snapshot without knowing
+      look();
       render();
       handlers.usage(snapshot);
       handlers.offers(snapshot);

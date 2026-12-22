@@ -25,7 +25,12 @@ HOOK_EVENTS = (
     "Interrupt", "Stop", "SubagentStop", "SessionEnd",
 )
 
-WORKING, WAITING, IDLE, EXITED = "working", "needs you", "idle", "exited"
+WORKING, IDLE, EXITED = "working", "idle", "exited"
+# WAITING is for the critical commands Briareo stops, and ASKING for whatever Claude Code
+# asks in the terminal: a permission, a question or a plan to approve.
+WAITING, ASKING = "dangerous command", "waiting for you"
+# How the window shows an idle agent whose last turn ended while you were not looking.
+FINISHED = "finished"
 # Before its first event, and when Briareo gets none or cannot read them.
 STARTING, NOT_WATCHED = "starting", "not watched"
 
@@ -96,6 +101,9 @@ def build_event(payload: dict) -> dict:
             "detail": summarize(tool_input),
             "findings": [vars(f) for f in assess(tool, tool_input)],
         }
+    elif name == "PermissionRequest":
+        # It comes without the id of the call, which has to be found by its contents.
+        event |= {"tool": payload.get("tool_name", ""), "detail": summarize(payload.get("tool_input") or {})}
     elif name == "Stop":
         # The turn is over, but these go on, and Claude takes another turn when they end.
         event["running"] = [task.get("id") for task in payload.get("background_tasks") or []
@@ -117,12 +125,14 @@ def state_after(event: dict, current: str) -> str:
             return WAITING
         case "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":
             return WORKING
+        case "Stop" if event.get("running"):
+            return WORKING
         case "Stop" | "Interrupt" | "SessionStart":
             return IDLE
         case "PermissionRequest":
-            return WAITING
+            return ASKING
         case "Notification" if event.get("kind") == "permission_prompt":
-            return WAITING
+            return ASKING
     return current
 
 
