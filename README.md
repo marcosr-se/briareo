@@ -7,21 +7,21 @@ A macOS app for running several coding agents at once, from any maker, and keepi
 <img src="assets/screenshot.png" alt="Briareo stopping a dangerous command and asking what to do">
 
 - Each agent works in its own terminal and its own folder. The list shows who is working, who is idle, who is waiting for you and who Briareo cannot see.
-- Each time you open a folder you choose the agent: one of those you have installed, or any other command. Briareo **watches** Claude Code, so it sees its commands and can stop them. The rest, such as OpenCode, Codex or Gemini CLI, work as in any terminal, always under a notice that they are **not watched**.
+- Each time you open a folder you choose the agent: one of those you have installed, or any other command. Briareo **watches** Claude Code and OpenCode, so it sees their commands and can stop them. The rest, such as Codex or Gemini CLI, work as in any terminal, always under a notice that they are **not watched**.
 - Select text in a terminal and **Send to…** takes it to another agent, with a message of yours if you want. You see all of it first. If Briareo doesn't watch that agent, it leaves the text there and you press Enter. In programs that use the mouse, such as OpenCode, hold ⌥ to select.
 - **−** takes an agent out of the way, to the bottom left, while it goes on working. Click it there to bring it back, or **×** to close it. Its warnings show up all the same.
 - **New terminal** opens your own shell in your home folder, without an agent. **Terminal**, in the list of agents, opens it in the folder you chose. Briareo neither checks nor records what you do there. If you type the name of an agent, such as `claude`, that terminal becomes the agent until it ends, and it is watched if it can be. This works in zsh and bash.
 - Up to four agents are in sight at once: a big one on the left and the rest on its right. Drag the title of a panel onto another to swap them, or the space between them to change their size. **Reset layout** lets Briareo place them again, and **One** shows only the agent you are using.
 - Click the name of an agent, above its terminal, to change it. If you open an agent in a project where another one is at work, Briareo offers an **isolated copy**, so that they don't overwrite each other's files.
-- The sidebar shows how much of your Claude subscription you have used, both in the current 5-hour session and in the week, and when each one resets.
+- The sidebar shows the usage of the agent in front of you. With Claude Code, how much of your subscription is used in the current 5-hour session and in the week, and when each one resets. With OpenCode, the cost and the tokens of its conversation.
 - When an agent can't start, closes or stops because of an error, it says what happened and what to do, with a button to open it again.
 - The red button only closes the window: the agents go on, their warnings still reach you, and the Dock icon brings everything back as it was. `⌘Q` stops them and quits.
 - What you close stays at the bottom left, also the next time you open Briareo. Click it to go on with its conversation, or **×** to take it off the list. Nothing is resumed until you ask.
 - Every tool call of a watched agent shows up live in the activity panel.
 - Risky commands come with a short explanation of why they are risky.
 - Critical ones, such as `curl … | bash` or `rm -rf ~`, stop until you press **Reject** or **Allow**. One of the colossus's heads turns orange, in the window and in the Dock, and you get a notification.
-- You can tell who is waiting without reading the terminals. `!` is a dangerous command. `?` is Claude Code asking for permission or asking you a question, which you answer in the terminal: the Dock icon jumps once and you get a notification. `✓` is a turn that ended while you were not looking, with only a notification.
-- Briareo tells you once when 80% of the session or the week is used, and once more at 95%. While an agent works it keeps the Mac from sleeping by itself, only if it is plugged in. Both can be turned off in **Settings**, next to the size of the text.
+- You can tell who is waiting without reading the terminals. `!` is a dangerous command. `?` is the agent asking for permission or asking you a question, which you answer in the terminal: the Dock icon jumps once and you get a notification. `✓` is a turn that ended while you were not looking, with only a notification.
+- Briareo tells you once when 80% of the Claude session or week is used, and once more at 95%. While an agent works it keeps the Mac from sleeping by itself, only if it is plugged in. Both can be turned off in **Settings**, next to the size of the text.
 - **Quiet** keeps all of that from interrupting you: no sound, no bouncing and no notifications. Dangerous commands still turn the icon and the window orange, and they still wait for your answer.
 
 In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
@@ -49,18 +49,23 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 | `hub.py` | Starts the agents, follows their logs and passes on your answers |
 | `mailbox.py` | Holds the warnings, the activity and the terminal output until the window takes them |
 | `pty_process.py` | Runs each agent in a pseudo-terminal |
-| `agents/` | The agents it can open. `claude.py` launches Claude Code and has its hooks, which log every action and wait for your answer |
+| `agents/` | The agents it can open. `claude.py` and `opencode.py` launch each one and have its hooks, which log every action and wait for your answer |
+| `opencode/` | The plugin that OpenCode loads to be watched |
 | `events.py` | The log of each agent, what its events mean and your answers, the same for any agent |
 | `saved.py` | Keeps the list of conversations to offer next time and your settings |
 | `awake.py` | Keeps the Mac from sleeping while an agent works |
 | `names.py` | Makes the names of the agents short, visible and different from each other |
 | `copies.py` | Tells when two agents would share their files, and makes the isolated copies |
-| `usage.py` | Reads the subscription usage that Claude Code reports |
+| `usage.py` | Reads the usage that the agents report |
 | `rules.py` | The rules that classify commands |
 
 An agent that is not watched is only a program in a terminal: Briareo doesn't read what it does, doesn't know which conversation it was in, so when you open it again you have to look for it there, and never counts it as "all good". A command that you type is not read by a shell, and its program is never looked for in the folder you open.
 
 The hooks of Claude Code are passed with `claude --settings`, so your own configuration is not modified. Claude Code only runs them once you trust the folder: if no event arrives within 30 seconds, the agent is shown as **not watched** until one does. The usage figures come from Claude Code's status line and refresh with each agent's replies. Briareo never reads your credentials.
+
+OpenCode is watched by a small plugin, named in an environment variable, so your configuration is not modified either. It needs OpenCode 2.6.7 or later. Each one that Briareo opens has a server of its own (`opencode --standalone`), apart from the one that your other OpenCode windows share, and the same list of conversations. Before each tool the plugin asks Briareo, and whatever is not a clear yes, also nobody answering in nine minutes, means that it does not run. The commands are checked again at the last moment, in case another plugin has changed them.
+
+OpenCode does not ask whether you trust a folder: it loads the plugins that a project has as soon as you open it, and they run inside OpenCode, next to Briareo's. A project cannot turn off Briareo's from its configuration, but a malicious plugin could get around it. **Do not open with OpenCode a project that you do not trust.**
 
 Briareo does not call you about the agent you have in front, and calls once for each thing that waits, at most every 30 seconds per agent until you look at it. While a dangerous command needs an answer, the other calls are put off. An agent whose subagents are still running has not finished. Claude Code does not say when you accept a permission, only when the command ends, so Briareo takes Enter or the number of an option in that terminal as your answer.
 
