@@ -7,7 +7,8 @@ import sys
 import pytest
 
 from briareo.events import (
-    HOOK_EVENTS, IDLE, WAITING, WORKING, LogReader, answer_path, own_command, settings_for, state_after, write_answer,
+    HOOK_EVENTS, IDLE, WAITING, WORKING, LogReader, answer_path, build_event, conversation_after, own_command,
+    settings_for, state_after, write_answer,
 )
 
 CALL = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "toolu_1"}
@@ -101,3 +102,41 @@ def test_nothing_is_loaded_from_the_project(tmp_path, flag):
                           input=json.dumps({"rate_limits": {"five_hour": {"used_percentage": 1, "resets_at": 1}}}))
     assert done.returncode == 0
     assert not (project / "loaded").exists() and (tmp_path / "out.json").exists()
+
+
+ONE, OTHER = "4db4d884-e94b-42f7-a7cd-391796363d31", "df03ed71-85b8-4a5c-bcfe-e723281df2ab"
+
+
+def conversation(*steps):
+    current = ""
+    for name, session, *source in steps:
+        payload = {"hook_event_name": name, "session_id": session} | ({"source": source[0]} if source else {})
+        current = conversation_after(build_event(payload), current)
+    return current
+
+
+@pytest.mark.parametrize("steps, expected", [
+    # Claude Code keeps nothing of a session until something is written in it.
+    ([("SessionStart", ONE, "startup")], ""),
+    ([("SessionStart", ONE, "startup"), ("Notification", ONE), ("SessionEnd", ONE)], ""),
+    ([("SessionStart", ONE, "startup"), ("UserPromptSubmit", ONE)], ONE),
+    ([("SessionStart", ONE, "startup"), ("Stop", ONE)], ONE),  # all that a "!" command sends
+    ([("SessionStart", ONE, "resume")], ONE),
+    ([("UserPromptSubmit", ONE), ("SessionEnd", ONE), ("SessionStart", OTHER, "clear")], ""),
+    ([("UserPromptSubmit", ONE), ("SessionStart", OTHER, "clear"), ("UserPromptSubmit", OTHER)], OTHER),
+    ([("UserPromptSubmit", ONE), ("SessionStart", OTHER, "resume")], OTHER),
+    ([("UserPromptSubmit", ONE), ("SessionStart", ONE, "compact")], ONE),
+])
+def test_the_conversation_to_resume_is_the_last_one(steps, expected):
+    assert conversation(*steps) == expected
+
+
+@pytest.mark.parametrize("bad", [
+    "--dangerously-skip-permissions", "-" + ONE[1:], f"{ONE}\n", f" {ONE}", f"{ONE} --model x", ONE.upper(),
+    ONE.replace("-", ""), f"../{ONE}", ONE.replace("4", "\u0664"), "", None, 7, [ONE], {"a": 1},
+])
+def test_only_a_session_id_is_taken_as_one(bad):
+    assert "session" not in build_event({"hook_event_name": "Stop", "session_id": bad})
+    # The log is checked again when it is read.
+    for name in ("Stop", "SessionStart", "UserPromptSubmit"):
+        assert conversation_after({"event": name, "session": bad}, ONE) == ONE

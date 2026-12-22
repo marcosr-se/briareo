@@ -35,6 +35,14 @@ HOOK_TIMEOUT = 600
 ANSWER_TIMEOUT = 540
 MAX_DETAIL = 20_000
 
+# Session ids end up among the arguments of claude, so nothing else is taken as one.
+SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def valid_session(value: object) -> str:
+    """The session id, or an empty string if it does not look exactly like one."""
+    return value if isinstance(value, str) and SESSION_ID.fullmatch(value) else ""
+
 
 def own_command(flag: str, path: Path) -> str:
     """The shell command that makes Claude Code call Briareo back."""
@@ -77,6 +85,8 @@ def build_event(payload: dict) -> dict:
     event = {"ts": time.time(), "event": name}
     if payload.get("tool_use_id"):
         event["id"] = payload["tool_use_id"]
+    if session := valid_session(payload.get("session_id")):
+        event["session"] = session
     if name == "PreToolUse":
         tool, tool_input = payload.get("tool_name", ""), payload.get("tool_input") or {}
         event |= {
@@ -84,6 +94,8 @@ def build_event(payload: dict) -> dict:
             "detail": summarize(tool_input),
             "findings": [vars(f) for f in assess(tool, tool_input)],
         }
+    elif name == "SessionStart":
+        event["source"] = payload.get("source", "")
     elif name == "Notification":
         event |= {"kind": payload.get("notification_type", ""), "detail": payload.get("message", "")}
     return event
@@ -105,6 +117,22 @@ def state_after(event: dict, current: str) -> str:
             return WAITING
         case "Notification" if event.get("kind") == "permission_prompt":
             return WAITING
+    return current
+
+
+def conversation_after(event: dict, current: str) -> str:
+    """The session that could be resumed after an event, or an empty string if there is none.
+
+    It changes when you use /clear or /resume, and the last one counts.
+    """
+    if not (session := valid_session(event.get("session"))):
+        return current
+    match event.get("event"):
+        case "SessionStart" if event.get("source") in ("startup", "clear"):
+            # Claude Code keeps nothing of a session until something is written in it.
+            return ""
+        case "SessionStart" | "UserPromptSubmit" | "PreToolUse" | "Stop":
+            return session
     return current
 
 
