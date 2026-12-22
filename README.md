@@ -15,7 +15,7 @@ A macOS app for running several coding agents at once, from any maker, and keepi
 - The sidebar shows how much of your Claude subscription you have used, both in the current 5-hour session and in the week, and when each one resets.
 - When an agent can't start, closes or stops because of an error, it says what happened and what to do, with a button to open it again.
 - The red button only closes the window: the agents go on, their warnings still reach you, and the Dock icon brings everything back as it was. `⌘Q` stops them and quits.
-- When you open it again, it offers to resume the conversations from last time, one by one or all together. Nothing is resumed until you ask.
+- What you close stays at the bottom left, also the next time you open Briareo. Click it to go on with its conversation, or **×** to take it off the list. Nothing is resumed until you ask.
 - Every tool call of a watched agent shows up live in the activity panel.
 - Risky commands come with a short explanation of why they are risky.
 - Critical ones, such as `curl … | bash` or `rm -rf ~`, stop until you press **Reject** or **Allow**. One of the colossus's heads turns orange, in the window and in the Dock, and you get a notification.
@@ -55,7 +55,7 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 | `usage.py` | Reads the subscription usage that Claude Code reports |
 | `rules.py` | The rules that classify commands |
 
-An agent that is not watched is only a program in a terminal: Briareo doesn't read what it does, doesn't keep its conversations to resume them and never counts it as "all good". A command that you type is not read by a shell, and its program is never looked for in the folder you open.
+An agent that is not watched is only a program in a terminal: Briareo doesn't read what it does, doesn't know which conversation it was in, so when you open it again you have to look for it there, and never counts it as "all good". A command that you type is not read by a shell, and its program is never looked for in the folder you open.
 
 The hooks of Claude Code are passed with `claude --settings`, so your own configuration is not modified. Claude Code only runs them once you trust the folder: if no event arrives within 30 seconds, the agent is shown as **not watched** until one does. The usage figures come from Claude Code's status line and refresh with each agent's replies. Briareo never reads your credentials.
 
@@ -63,7 +63,7 @@ Briareo does not call you about the agent you have in front, and calls once for 
 
 Warnings do not wait for the terminals. If an agent prints more than the window can show, Briareo skips the oldest output of that terminal, says so there and in the activity panel, and asks Claude Code to repaint its screen.
 
-Conversations are resumed with `claude --resume`, in the same folder. Briareo offers the ones that were in the window when it ended, even if it was killed. It leaves out the agents you closed with **Close agent** and those where nothing was written, also since the last `/clear`. The offer stays, next to any new agents, until you resume or dismiss it; dismissing it does not delete the conversations from Claude Code.
+Conversations are resumed with `claude --resume`, in the same folder. Briareo offers the ones you closed and those that were in the window when it ended, even if it was killed. It leaves out terminals and the agents where nothing was written, also since the last `/clear`. They stay in the list until you resume or remove them; removing them does not delete the conversations from Claude Code. An agent opened with a command that you typed is only in the list until Briareo ends.
 
 Two agents share their files if they are in the same git repository, also through a link or in different subfolders, or in the same folder outside git. Opening a folder like that asks you first; any other opens straight away. The isolated copy is a git worktree that Claude Code makes with `claude --worktree`, in `.claude/worktrees/briareo-…` of the repository and on its own branch, `worktree-briareo-…`:
 
@@ -77,7 +77,7 @@ Two agents share their files if they are in the same git repository, also throug
 What Briareo stores is in `~/.local/state/briareo`, readable only by you:
 
 - The log of each agent: its actions, the commands it ran and the folder it was in.
-- `state.json`: the folder, the session id and the name of the agent of each conversation to offer, and nothing of what was said. In an isolated copy, the folder is that of the copy. It also remembers whether Quiet is on. A conversation is removed when you close the agent or dismiss the offer; the Quiet setting stays. If two copies of Briareo are open, only the first one uses this file: the second starts with Quiet off, and forgets your choice when it ends.
+- `state.json`: the folder, the session id and the name of the agent of each conversation to offer, and nothing of what was said. In an isolated copy, the folder is that of the copy. It also remembers whether Quiet is on. A conversation is removed when you take it off the list, and only the last 50 are kept; the Quiet setting stays. If two copies of Briareo are open, only the first one uses this file: the second starts with Quiet off, and forgets your choice when it ends.
 - `usage.json`: the latest usage figures.
 
 If you don't answer a warning within nine minutes, Claude Code's own permission prompt takes over. It is never approved for you.
