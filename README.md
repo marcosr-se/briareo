@@ -21,6 +21,7 @@ A macOS app for running several coding agents at once, from any maker, and keepi
 - Risky commands come with a short explanation of why they are risky.
 - Critical ones, such as `curl … | bash` or `rm -rf ~`, stop until you press **Reject** or **Allow**. One of the colossus's heads turns orange, in the window and in the Dock, and you get a notification.
 - You can tell who is waiting without reading the terminals. `!` is a dangerous command. `?` is Claude Code asking for permission or asking you a question, which you answer in the terminal: the Dock icon jumps once and you get a notification. `✓` is a turn that ended while you were not looking, with only a notification.
+- Briareo tells you once when 80% of the session or the week is used, and once more at 95%. While an agent works it keeps the Mac from sleeping by itself, only if it is plugged in. Both can be turned off in **Settings**, next to the size of the text.
 - **Quiet** keeps all of that from interrupting you: no sound, no bouncing and no notifications. Dangerous commands still turn the icon and the window orange, and they still wait for your answer.
 
 In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
@@ -38,7 +39,7 @@ cp -R dist/Briareo.app /Applications/
 
 To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 
-`⌘T` starts an agent, `⇧⌘T` opens a terminal, `⌘1` to `⌘9` switch between them, and `⌘D` turns Quiet on or off.
+`⌘T` starts an agent, `⇧⌘T` opens a terminal, `⌘1` to `⌘9` switch between them, `⌘D` turns Quiet on or off, and `⌘,` opens the settings.
 
 ## How it works
 
@@ -50,7 +51,8 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 | `pty_process.py` | Runs each agent in a pseudo-terminal |
 | `agents/` | The agents it can open. `claude.py` launches Claude Code and has its hooks, which log every action and wait for your answer |
 | `events.py` | The log of each agent, what its events mean and your answers, the same for any agent |
-| `saved.py` | Keeps the list of conversations to offer next time, and whether Quiet is on |
+| `saved.py` | Keeps the list of conversations to offer next time and your settings |
+| `awake.py` | Keeps the Mac from sleeping while an agent works |
 | `names.py` | Makes the names of the agents short, visible and different from each other |
 | `copies.py` | Tells when two agents would share their files, and makes the isolated copies |
 | `usage.py` | Reads the subscription usage that Claude Code reports |
@@ -79,7 +81,7 @@ Two agents share their files if they are in the same git repository, also throug
 What Briareo stores is in `~/.local/state/briareo`, readable only by you:
 
 - The log of each agent: its actions, the commands it ran and the folder it was in.
-- `state.json`: the folder, the session id and the name of the agent of each conversation to offer, and nothing of what was said. In an isolated copy, the folder is that of the copy. It also remembers whether Quiet is on. A conversation is removed when you take it off the list, and only the last 50 are kept; the Quiet setting stays. If two copies of Briareo are open, only the first one uses this file: the second starts with Quiet off, and forgets your choice when it ends.
+- `state.json`: the folder, the session id and the name of the agent of each conversation to offer, and nothing of what was said. In an isolated copy, the folder is that of the copy. It also remembers your settings and which usage warnings you have had. A conversation is removed when you take it off the list, and only the last 50 are kept; the settings stay. If two copies of Briareo are open, only the first one uses this file: the second starts with the initial settings, and forgets your choices when it ends.
 - `usage.json`: the latest usage figures.
 
 If you don't answer a warning within nine minutes, Claude Code's own permission prompt takes over. It is never approved for you.
