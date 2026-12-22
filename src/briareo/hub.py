@@ -21,7 +21,7 @@ from .events import (
 from .mailbox import Mailbox, Output
 from .names import clean, unique, visible
 from .pty_process import PtyProcess
-from .saved import Conversation, Saved
+from .saved import MAX_CONVERSATIONS, Conversation, Saved
 from .usage import read_usage, usage_path
 
 # Seconds from launch without hearing from an agent until the window says it is not watched.
@@ -74,7 +74,11 @@ def default_name(folder: Path) -> str:
 
 @dataclass
 class Offer:
-    """A conversation from an earlier run. Nothing is launched until you ask for it."""
+    """An agent that is closed, now or in an earlier run. Nothing is launched until you ask for it.
+
+    It goes on with its conversation. If the agent is not watched Briareo does not know which
+    one it was, and there is no session: the agent is opened again and you look for it there.
+    """
 
     folder: Path
     session: str
@@ -242,6 +246,8 @@ class Hub:
             agent.name = self._free(name or agent.name)
             self.agents[agent.id] = agent
             self.send("added", agent=agent.describe())
+            if not provider.watched:
+                self._save()  # no event will say that there is something to keep
         return agent
 
     def _free(self, name: str) -> str:
@@ -331,6 +337,10 @@ class Hub:
         if offer is None:
             return
         offer.look()  # without the lock, so that no warning waits for it
+        if not offer.provider.watched and not os.path.isabs(offer.provider.argv[0]):
+            offer.provider = next((one for one in installed(self._environment()) if one.id == offer.provider.id), offer.provider)
+        if not offer.provider.watched and not os.path.isabs(offer.provider.argv[0]):
+            offer.provider = next((one for one in installed(self._environment()) if one.id == offer.provider.id), offer.provider)
         with self._lock:
             if offer_id not in self.offers:
                 return  # taken or dismissed in the meantime
@@ -339,8 +349,27 @@ class Hub:
                 self.add(offer.folder, offer.session, offer.name, provider=offer.provider)
             self.send("offers", offers=self._describe_offers())
 
+    def forget(self, offer_id: str) -> None:
+        """Take one off the list. The agent still has the conversation."""
+        with self._lock:
+            if self.offers.pop(offer_id, None):
+                self._save()
+                self.send("offers", offers=self._describe_offers())
+
+    def _offer(self, agent: Agent) -> None:
+        """You are closing it, so that you can go back to it."""
+        if not agent.session and (agent.shell or agent.provider.watched):
+            return  # your terminal, or an agent in which nothing was written
+        place = (agent.folder, agent.provider.id, agent.session)
+        for id in [id for id, offer in self.offers.items() if (offer.folder, offer.provider.id, offer.session) == place]:
+            del self.offers[id]
+        self.offers[uuid.uuid4().hex[:8]] = Offer(agent.folder, agent.session, agent.name, agent.provider)
+        for id in list(self.offers)[:-MAX_CONVERSATIONS]:
+            del self.offers[id]
+        self.send("offers", offers=self._describe_offers())
+
     def dismiss(self) -> None:
-        """Forget the conversations on offer. The agents still have them."""
+        """Forget all that is closed. The agents still have their conversations."""
         with self._lock:
             self.offers.clear()
             self._save()
@@ -355,7 +384,8 @@ class Hub:
 
     def _describe_offers(self) -> list[dict]:
         return [{"id": id, "name": offer.name, "folder": shown_path(offer.folder), "copy": bool(project_of(offer.folder)),
-                 "provider": offer.provider.name, "available": offer.available} for id, offer in self.offers.items()]
+                 "provider": offer.provider.name, "talk": bool(offer.session),
+                 "available": offer.available} for id, offer in self.offers.items()]
 
     def _describe_choices(self) -> list[dict]:
         return [{"id": id, "folder": shown_path(choice.folder), "others": choice.others, "problem": choice.problem,
@@ -366,11 +396,14 @@ class Hub:
     def _save(self) -> None:
         """Keep what would be offered if Briareo ended now, however that happens.
 
-        That is what was on the window: the offers not taken yet and the agents not closed,
+        That is what was on the window: the offers not taken yet and all the agents,
         including those that ended on their own, because it may not have been your doing.
         """
-        found = [*self.offers.values(), *(agent for agent in self.agents.values() if agent.session)]
-        found = {(one.folder, one.session): Conversation(one.folder, one.session, one.name, one.provider.id) for one in found}
+        found = [*self.offers.values(), *(agent for agent in self.agents.values()
+                                          if agent.session or not agent.shell and not agent.provider.watched)]
+        # A command that you typed is not kept: whoever changed the file could choose what you open.
+        found = {(one.folder, one.provider.id, one.session): Conversation(one.folder, one.session, one.name, one.provider.id)
+                 for one in found if find(one.provider.id)}
         self._saved.save(list(found.values()))
 
     def _follow_place(self, agent: Agent, event: dict) -> None:
@@ -395,7 +428,7 @@ class Hub:
         if session == agent.session:
             return
         agent.session = session
-        taken = [id for id, offer in self.offers.items() if (offer.folder, offer.session) == (agent.folder, session)]
+        taken = [id for id, offer in self.offers.items() if session and (offer.folder, offer.session) == (agent.folder, session)]
         for id in taken:  # you got there on your own, with /resume
             del self.offers[id]
         self._save()
@@ -494,11 +527,14 @@ class Hub:
                 self._settle(agent, WORKING)
             self._changed(agent)
 
-    def close(self, agent_id: str) -> None:
+    def close(self, agent_id: str, keep: bool = True) -> None:
+        """Stop an agent. It is kept in the list of what is closed, unless something else takes its place."""
         with self._lock:
             agent = self.agents.pop(agent_id, None)
             if agent is None:
                 return
+            if keep:
+                self._offer(agent)
             self._save()
             self._release(agent)
             agent.output.close()
@@ -512,7 +548,7 @@ class Hub:
         with self._lock:
             self._saved.close()
         for agent_id in list(self.agents):
-            self.close(agent_id)
+            self.close(agent_id, keep=False)
 
     def pending(self) -> int:
         return sum(len(agent.dangers) for agent in self.agents.values())
@@ -588,7 +624,7 @@ class Hub:
                 return
             if old.stale:
                 self._env = None
-            self.close(agent_id)
+            self.close(agent_id, keep=False)
             # Without its copy if that is what failed. One that never got to run keeps asking for it.
             copy = old.copying and old.process is None
             new = self.add(old.folder, "" if old.shell else old.session, old.name, copy, old.shell or old.provider)

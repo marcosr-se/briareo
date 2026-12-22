@@ -31,8 +31,8 @@ def shell(env: dict[str, str]) -> Provider:
 
 
 def find(provider_id: object) -> Provider | None:
-    """A watched agent by its id. The others keep nothing between runs, so nobody looks for them."""
-    return next((one for one in WATCHED if one.id == provider_id), None)
+    """An agent by its id. Those that are not watched still have to be looked for among the installed."""
+    return next((one for one in WATCHED if one.id == provider_id), None) or named(provider_id)
 
 
 def installed(env: dict[str, str]) -> list[Provider]:

@@ -37,6 +37,12 @@ class Provider:
 
     def problem(self, env: dict[str, str]) -> str | None:
         """Why it cannot start, or None if it can."""
+        if not os.path.isabs(self.argv[0]):
+            # Looking for it from the folder of the project could find one of the project's.
+            return f"{self.name} was not found. Install it and open it again."
+        if not os.path.isabs(self.argv[0]):
+            # Looking for it from the folder of the project could find one of the project's.
+            return f"{self.name} was not found. Install it and open it again."
         return None if os.path.isfile(self.argv[0]) else f"{self.name} is no longer in {self.argv[0]}."
 
     def launch(self, log: Path, session: str = "", copy: str = "") -> list[str]:

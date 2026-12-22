@@ -169,6 +169,9 @@ class Api:
     def resume(self, offer_id: str) -> None:
         self._hub.resume(offer_id)
 
+    def forget(self, offer_id: str) -> None:
+        self._hub.forget(offer_id)
+
     def dismiss(self) -> None:
         self._hub.dismiss()
 

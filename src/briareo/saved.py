@@ -22,7 +22,7 @@ MAX_CONVERSATIONS = 50
 
 class Conversation(NamedTuple):
     folder: Path  # where it goes on, which is the copy if it was in an isolated one
-    session: str
+    session: str  # nothing if the agent is not watched: then only the agent can be opened again
     name: str = ""  # the name of its agent, or nothing if it is not known
     provider: str = CLAUDE.id  # who makes the agent. Until 0.3 it could only be this one
 
@@ -33,8 +33,8 @@ def _conversations(agents: object) -> list[Conversation]:
         if isinstance(entry, dict):
             folder, provider = entry.get("folder"), find(entry.get("provider", CLAUDE.id))
             session = provider.valid_session(entry.get("session")) if provider else ""
-            if session and isinstance(folder, str) and os.path.isabs(folder):
-                found[folder, session] = Conversation(Path(folder), session, clean(entry.get("name")), provider.id)
+            if (session or provider and not provider.watched) and isinstance(folder, str) and os.path.isabs(folder):
+                found[folder, provider.id, session] = Conversation(Path(folder), session, clean(entry.get("name")), provider.id)
     return list(found.values())[-MAX_CONVERSATIONS:]
 
 

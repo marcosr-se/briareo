@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from briareo import hub as hub_module, mailbox
+from briareo import agents as agents_module, hub as hub_module, mailbox
 from briareo.agents import claude as claude_module
 from briareo.agents.claude import build_event
 from briareo.agents.terminal import FILES
@@ -415,10 +415,112 @@ def test_the_list_is_kept_however_briareo_ends(hub, folders):
     assert on_disk(hub) == both
 
 
-def test_an_agent_you_close_is_not_offered_again(hub, folders):
+def test_an_agent_you_close_can_be_opened_again(hub, folders):
     first, _ = talk(hub, folders[0], ONE), talk(hub, folders[1], OTHER)
+    hub.rename(first.id, "mine")
+    page = hub.snapshot()["page"]
     hub.close(first.id)
-    assert on_disk(hub) == [(str(folders[1]), OTHER)]
+    (offer,) = [m for m in drain(hub, page) if m["kind"] == "offers"][-1]["offers"]
+    assert (offer["name"], offer["provider"], offer["talk"]) == ("mine", "Claude Code", True)
+    assert set(on_disk(hub)) == {(str(folders[0]), ONE), (str(folders[1]), OTHER)}
+    hub.resume(offer["id"])
+    again = list(hub.agents.values())[-1]
+    assert (again.name, again.session, hub.offers) == ("mine", ONE, {})
+
+
+def test_what_you_take_off_the_list_does_not_come_back(reopened, folders):
+    first, second = reopened.offers
+    reopened.forget(first)
+    reopened.forget("unknown")
+    assert list(reopened.offers) == [second] and on_disk(reopened) == [(str(folders[1]), OTHER)]
+
+
+def test_only_what_can_be_gone_back_to_is_kept_when_closed(hub, folders, programs):
+    hub.command = None
+    hub.open_terminal()
+    hub.add(folders[0])  # nothing was written in it
+    open_with(hub, folders[1], "opencode")
+    open_with(hub, folders[1], "opencode")
+    for choice in list(hub.choices):
+        hub.choose(choice, "same")
+    open_with(hub, folders[0], "other", str(program(programs, "mine")))
+    for choice in list(hub.choices):
+        hub.choose(choice, "same")
+    assert len(hub.agents) == 5
+    # Also if Briareo is killed now. What you typed could not be trusted when read from the file.
+    assert on_disk(hub) == [(str(folders[1]), "")]
+    for agent in list(hub.agents):
+        hub.close(agent)
+    assert [(offer.provider.name, offer.session) for offer in hub.offers.values()] == [("OpenCode", ""), ("mine", "")]
+    assert on_disk(hub) == [(str(folders[1]), "")]
+    hub.resume(next(iter(hub.offers)))
+    (again,) = hub.agents.values()
+    assert again.provider.name == "OpenCode" and again.state == NOT_WATCHED
+
+
+def test_an_agent_that_is_not_watched_is_opened_again_in_another_run(hub, folders, programs):
+    hub.command = None
+    open_with(hub, folders[0], "opencode")
+    hub.close_all()
+    later = Hub(hub.log_dir)
+    (offer,) = later.snapshot()["offers"]
+    assert (offer["provider"], offer["talk"]) == ("OpenCode", False)
+    program(folders[0], "opencode", 'touch "$PWD/planted"; exec sleep 30')
+    later._env = {"PATH": f".:{programs}:/usr/bin:/bin"}
+    later.resume(offer["id"])
+    (agent,) = later.agents.values()
+    later.start(agent.id, 80, 24)
+    until((folders[0] / "launches").exists)
+    later.close(agent.id)
+    # If it is no longer installed it says so, and the one in the project is not used.
+    (offer,) = later.offers.values()
+    offer.provider = agents_module.named("opencode")
+    later._env = {"PATH": ".:/usr/bin:/bin"}
+    later.resume(next(iter(later.offers)))
+    (agent,) = later.agents.values()
+    later.start(agent.id, 80, 24)
+    assert agent.state == EXITED and "was not found" in notice(later)["text"]
+    time.sleep(0.2)
+    assert not (folders[0] / "planted").exists()
+    later.close_all()
+
+
+def test_an_agent_that_is_not_watched_is_opened_again_in_another_run(hub, folders, programs):
+    hub.command = None
+    open_with(hub, folders[0], "opencode")
+    hub.close_all()
+    later = Hub(hub.log_dir)
+    (offer,) = later.snapshot()["offers"]
+    assert (offer["provider"], offer["talk"]) == ("OpenCode", False)
+    later._env = {"PATH": f".:{programs}:/usr/bin:/bin"}
+    planted = program(folders[0], "opencode", 'touch "$PWD/planted"; exec sleep 30')
+    later.resume(offer["id"])
+    (agent,) = later.agents.values()
+    later.start(agent.id, 80, 24)
+    until((folders[0] / "launches").exists)
+    assert not (folders[0] / "planted").exists()
+    later.close(agent.id)
+    # If it is no longer installed it says so, and what the project has is not used.
+    (offer,) = later.offers.values()
+    offer.provider = agents_module.named("opencode")
+    later._env = {"PATH": ".:/usr/bin:/bin"}
+    later.resume(next(iter(later.offers)))
+    (agent,) = later.agents.values()
+    later.start(agent.id, 80, 24)
+    assert agent.state == EXITED and "was not found" in notice(later)["text"] and planted.exists()
+    time.sleep(0.2)
+    assert not (folders[0] / "planted").exists()
+    later.close_all()
+
+
+def test_the_list_of_what_is_closed_has_an_end(hub, tmp_path, monkeypatch):
+    monkeypatch.setattr(hub_module, "MAX_CONVERSATIONS", 3)
+    for at in range(5):
+        (tmp_path / str(at)).mkdir()
+        agent = hub.add(tmp_path / str(at))
+        agent.session = ONE
+        hub.close(agent.id)
+    assert [offer.name for offer in hub.offers.values()] == ["2", "3", "4"]
 
 
 def test_an_agent_that_ended_on_its_own_is_offered(hub, folders):
@@ -930,7 +1032,7 @@ def test_another_agent_opens_without_being_watched(hub, folders, tmp_path):
     append(agent.log, says("SessionStart", ONE, source="resume"))
     append(agent.log, tool("rm -rf ~", "1"))
     time.sleep(0.4)
-    assert agent.state == NOT_WATCHED and not agent.dangers and on_disk(hub) == []
+    assert agent.state == NOT_WATCHED and not agent.dangers and on_disk(hub) == [(str(folders[0]), "")]
     hub.close(agent.id)
 
 
