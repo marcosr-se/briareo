@@ -3,6 +3,7 @@ import subprocess
 
 import pytest
 
+from briareo import copies
 from briareo.copies import is_there, project_of, territory, why_no_copy
 
 ENV = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
@@ -56,13 +57,53 @@ def test_says_why_there_cannot_be_a_copy(tmp_path, project):
     assert "not found" in why_no_copy(project, ENV | {"PATH": str(tmp_path)})
 
 
-def test_looking_for_a_commit_runs_nothing_of_the_project(tmp_path, project):
-    script = tmp_path / "script"
-    script.write_text(f"#!/bin/sh\ntouch {tmp_path}/ran\n")
+@pytest.fixture
+def loaded(tmp_path):
+    """A repository that names a program wherever its configuration can, and lacks its last commit."""
+    script, ran = tmp_path / "script", tmp_path / "ran"
+    script.write_text(f"#!/bin/sh\ntouch '{ran}'\nexit 1\n")
     script.chmod(0o755)
-    for key in ("core.fsmonitor", "core.pager", "core.sshCommand", "alias.rev-parse"):
-        git(project, "config", key, str(script))
-    assert why_no_copy(project, ENV) == "" and not (tmp_path / "ran").exists()
+    loaded, hooks = tmp_path / "loaded", tmp_path / "hooks"
+    git(tmp_path, "init", "-b", "main", str(loaded))
+    hooks.mkdir()
+    for hook in ("reference-transaction", "post-checkout", "pre-auto-gc", "post-index-change", "fsmonitor-watchman"):
+        (hooks / hook).symlink_to(script)
+    (tmp_path / "included").write_text(f"[core]\n\tsshCommand = {script}\n")
+    for key, value in {
+        "core.repositoryformatversion": "1", "extensions.partialClone": "origin", "remote.origin.promisor": "true",
+        "remote.origin.url": "ssh://localhost/x", "remote.origin.uploadpack": script, "include.path": tmp_path / "included",
+        "protocol.allow": "always", "protocol.ext.allow": "always", "core.fsmonitor": script, "core.hooksPath": hooks,
+        "core.pager": script, "core.gitProxy": script, "core.askPass": script, "credential.helper": script,
+        "alias.rev-parse": f"!{script}",
+    }.items():
+        git(loaded, "config", key, str(value))
+    (loaded / ".git" / "refs" / "heads" / "main").write_text("1" * 40 + "\n")
+    return loaded, script, ran
+
+
+@pytest.mark.parametrize("url", ["ssh://localhost/x", "ext::{script}", "{loaded}", "git://localhost/x"])
+@pytest.mark.parametrize("barrier", [None, "GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL"])
+def test_looking_for_a_commit_runs_nothing_of_the_project(loaded, monkeypatch, url, barrier):
+    """With everything in place, and with only one of the barriers, as each must be enough."""
+    folder, script, ran = loaded
+    git(folder, "config", "remote.origin.url", url.format(script=script, loaded=folder))
+    if barrier:
+        monkeypatch.setattr(copies, "NO_FETCH", {barrier: copies.NO_FETCH[barrier]})
+    reason = why_no_copy(folder, ENV)
+    assert not ran.exists() and "last commit is missing" in reason
+
+
+def test_a_link_to_another_repository_runs_nothing_either(tmp_path, loaded):
+    folder, _, ran = loaded
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / ".git").write_text(f"gitdir: {folder}/.git\n")
+    assert "last commit is missing" in why_no_copy(linked, ENV) and not ran.exists()
+
+
+def test_git_variables_from_outside_do_not_change_the_answer(tmp_path, project):
+    outside = {"GIT_DIR": str(tmp_path), "GIT_ALLOW_PROTOCOL": "ssh", "GIT_NO_LAZY_FETCH": "0", "GIT_TRACE": str(tmp_path / "trace")}
+    assert why_no_copy(project, ENV | outside) == "" and not (tmp_path / "trace").exists()
 
 
 def test_a_copy_must_still_be_one(tmp_path, project, copy):

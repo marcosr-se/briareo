@@ -11,6 +11,10 @@ import subprocess
 from pathlib import Path
 
 GIT_TIMEOUT = 5
+# Git may download what a repository lacks, with programs that the repository chooses. The
+# first tells it not to, but old versions ignore it. The second leaves it without any way to
+# connect, whatever the configuration says.
+NO_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 
 
 def project_of(folder: Path) -> Path | None:
@@ -59,17 +63,26 @@ def territory(folder: Path) -> object:
 
 
 def why_no_copy(folder: Path, env: dict[str, str]) -> str:
-    """Why there cannot be an isolated copy of this folder, or an empty string if there can."""
+    """Why there cannot be an isolated copy of this folder, or an empty string if there can.
+
+    You may not trust the project yet, so nothing that it configures can run here.
+    """
     if _root(Path(os.path.realpath(folder))) is None:
         return "this folder is not in a git repository"
+    # Without the variables of git, which could make it look at another repository.
+    env = {name: value for name, value in env.items() if not name.startswith("GIT_")} | NO_FETCH
+
+    def fails(what: str) -> int:
+        return subprocess.run(["git", "-C", os.path.abspath(folder), "rev-parse", "--quiet", "--verify", what],
+                              env=env, cwd="/", stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT).returncode
+
     try:
-        # It only looks up a commit, which runs nothing that the project may have configured.
-        done = subprocess.run(["git", "-C", os.path.abspath(folder), "rev-parse", "--quiet", "--verify", "HEAD^{commit}"],
-                              env=env, cwd="/", stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT)
+        # The first looks for the commit itself, and the second only for a mention of it.
+        found = fails("HEAD^{commit}")
+        if found == 1:
+            return "this repository has no commits yet" if fails("HEAD") else "its last commit is missing from the repository"
     except FileNotFoundError:
         return "git was not found"
     except (OSError, subprocess.TimeoutExpired):
         return "git did not answer"
-    if done.returncode == 1:
-        return "this repository has no commits yet"
-    return "git could not read this repository" if done.returncode else ""
+    return "git could not read this repository" if found else ""
