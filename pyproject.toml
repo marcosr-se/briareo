@@ -1,0 +1,30 @@
+[project]
+name = "briareo"
+version = "0.1.0"
+description = "Consola para manejar varios agentes a la vez y vigilar lo que ejecutan"
+readme = "README.md"
+authors = [
+    { name = "Marcos Raboso Castañeda", email = "218122818+marcosr-se@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "pyte>=0.8.2",
+    "textual>=8.2.8",
+]
+
+[project.scripts]
+briareo = "briareo:main"
+
+[build-system]
+requires = ["uv_build>=0.10.11,<0.11.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
