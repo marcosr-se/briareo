@@ -1,0 +1,92 @@
+import json
+import os
+import stat
+from pathlib import Path
+
+import pytest
+
+from briareo.saved import MAX_CONVERSATIONS, MAX_SIZE, Saved
+
+ONE, OTHER = "4db4d884-e94b-42f7-a7cd-391796363d31", "df03ed71-85b8-4a5c-bcfe-e723281df2ab"
+GOOD = {"folder": "/a", "session": ONE}
+
+
+def reopen(saved):
+    saved.close()
+    return Saved(saved.path.parent)
+
+
+def test_keeps_the_conversations_for_the_next_run(tmp_path):
+    saved = Saved(tmp_path)
+    assert saved.conversations() == []
+    saved.save([(Path("/a"), ONE), (Path("/ñ b"), OTHER)])
+    assert stat.S_IMODE(saved.path.stat().st_mode) == 0o600
+    assert os.listdir(tmp_path) == ["state.json"]
+    assert reopen(saved).conversations() == [(Path("/a"), ONE), (Path("/ñ b"), OTHER)]
+
+
+def test_is_private_even_if_something_was_left_in_its_place(tmp_path):
+    outside = tmp_path / "outside"
+    outside.write_text("mine")
+    folder = tmp_path / "state"
+    folder.mkdir()
+    (folder / "state.tmp").symlink_to(outside)
+    (folder / "state.json").write_text("{}")
+    saved = Saved(folder)
+    saved.save([(Path("/a"), ONE)])
+    assert outside.read_text() == "mine"
+    assert stat.S_IMODE(saved.path.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("text", [
+    "", "{", "[]", "null", "7", '"x"', "{}", '{"agents": 7}', '{"agents": {"a": 1}}', "[" * 100_000, "\udcff",
+    json.dumps({"agents": [GOOD], "padding": "x" * MAX_SIZE}),
+])
+def test_a_broken_file_is_ignored(tmp_path, text):
+    (tmp_path / "state.json").write_text(text, errors="surrogateescape")
+    saved = Saved(tmp_path)
+    assert saved.conversations() == []
+    saved.save([(Path("/a"), ONE)])
+    assert reopen(saved).conversations() == [(Path("/a"), ONE)]
+
+
+def test_only_the_entries_that_are_right_are_used(tmp_path):
+    bad = [7, None, [], {}, {"folder": "/a"}, {"session": ONE}, GOOD | {"folder": "relative"}, GOOD | {"folder": 7},
+           GOOD | {"folder": ["/a"]}, GOOD | {"session": "--dangerously-skip-permissions"}, GOOD | {"session": f"{ONE}\n"},
+           GOOD | {"session": [ONE]}]
+    data = {"agents": [*bad, GOOD | {"unknown": {"x": 1}}, GOOD], "unknown": [1]}
+    (tmp_path / "state.json").write_text(json.dumps(data))
+    assert Saved(tmp_path).conversations() == [(Path("/a"), ONE)]
+
+
+def test_a_very_long_list_is_cut(tmp_path):
+    agents = [{"folder": f"/{number}", "session": ONE} for number in range(MAX_CONVERSATIONS + 5)]
+    (tmp_path / "state.json").write_text(json.dumps({"agents": agents}))
+    found = Saved(tmp_path).conversations()
+    assert len(found) == MAX_CONVERSATIONS and found[-1][0] == Path(agents[-1]["folder"])
+
+
+def test_does_not_wait_for_something_that_is_not_a_file(tmp_path):
+    os.mkfifo(tmp_path / "state.json")
+    assert Saved(tmp_path).conversations() == []
+
+
+def test_a_second_briareo_leaves_the_file_to_the_first(tmp_path):
+    first = Saved(tmp_path)
+    first.save([(Path("/a"), ONE)])
+    second = Saved(tmp_path)
+    assert second.conversations() == []
+    second.save([(Path("/b"), OTHER)])
+    second.close()
+    assert reopen(first).conversations() == [(Path("/a"), ONE)]
+
+
+def test_a_failed_save_is_tried_again(tmp_path):
+    saved = Saved(tmp_path)
+    blocked = tmp_path / "state.tmp"
+    blocked.mkdir()
+    saved.save([(Path("/a"), ONE)])
+    assert not saved.path.exists()
+    blocked.rmdir()
+    saved.save([(Path("/a"), ONE)])
+    assert reopen(saved).conversations() == [(Path("/a"), ONE)]
