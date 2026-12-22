@@ -53,7 +53,7 @@ def test_a_broken_file_is_ignored(tmp_path, text):
 def test_only_the_entries_that_are_right_are_used(tmp_path):
     bad = [7, None, [], {}, {"folder": "/a"}, {"session": ONE}, GOOD | {"folder": "relative"}, GOOD | {"folder": 7},
            GOOD | {"folder": ["/a"]}, GOOD | {"session": "--dangerously-skip-permissions"}, GOOD | {"session": f"{ONE}\n"},
-           GOOD | {"session": [ONE]}]
+           GOOD | {"session": [ONE]}, GOOD | {"provider": "unknown"}, GOOD | {"provider": ["claude"]}, GOOD | {"provider": None}]
     data = {"agents": [*bad, GOOD | {"unknown": {"x": 1}}, GOOD], "unknown": [1]}
     (tmp_path / "state.json").write_text(json.dumps(data))
     assert Saved(tmp_path).conversations() == [Conversation(Path("/a"), ONE)]

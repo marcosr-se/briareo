@@ -1,7 +1,7 @@
 [project]
 name = "briareo"
 version = "0.3.1"
-description = "Run several Claude Code agents at once and keep an eye on what they execute"
+description = "Run several coding agents at once and keep an eye on what they execute"
 readme = "README.md"
 authors = [
     { name = "Marcos Raboso Castañeda", email = "218122818+marcosr-se@users.noreply.github.com" }

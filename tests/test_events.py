@@ -6,9 +6,9 @@ import sys
 
 import pytest
 
+from briareo.agents.claude import HOOK_EVENTS, build_event, settings_for, valid_session
 from briareo.events import (
-    ASKING, HOOK_EVENTS, IDLE, WORKING, LogReader, answer_path, build_event, conversation_after, own_command,
-    settings_for, state_after, write_answer,
+    ASKING, IDLE, WORKING, LogReader, answer_path, conversation_after, own_command, state_after, write_answer,
 )
 
 CALL = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "toolu_1"}
@@ -16,7 +16,7 @@ RISKY = CALL | {"tool_input": {"command": "rm -rf ~"}}
 
 
 def hook_process(log, text, timeout=540):
-    code = f"from pathlib import Path; from briareo.events import hook_main; hook_main(Path({str(log)!r}), {timeout})"
+    code = f"from pathlib import Path; from briareo.agents.claude import hook_main; hook_main(Path({str(log)!r}), {timeout})"
     return subprocess.run([sys.executable, "-c", code], input=text, text=True, capture_output=True)
 
 
@@ -104,13 +104,13 @@ def test_only_the_check_before_a_tool_blocks_when_it_fails(tmp_path):
         name: "block" if name == "PreToolUse" else None for name in HOOK_EVENTS}
 
 
-@pytest.mark.parametrize("flag", ["--hook", "--status"])
-def test_nothing_is_loaded_from_the_project(tmp_path, flag):
+@pytest.mark.parametrize("flags", [["--hook", "claude"], ["--status"]])
+def test_nothing_is_loaded_from_the_project(tmp_path, flags):
     project = tmp_path / "project"
     project.mkdir()
     (project / "json.py").write_text("open('loaded', 'w').close()\nraise SystemExit(0)\n")
     env = {**os.environ, "PYTHONPATH": str(project), "CLAUDE_CONFIG_DIR": str(tmp_path)}
-    done = subprocess.run(own_command(flag, tmp_path / "out.json"), shell=True, cwd=project, env=env, text=True,
+    done = subprocess.run(own_command(*flags, tmp_path / "out.json"), shell=True, cwd=project, env=env, text=True,
                           input=json.dumps({"rate_limits": {"five_hour": {"used_percentage": 1, "resets_at": 1}}}))
     assert done.returncode == 0
     assert not (project / "loaded").exists() and (tmp_path / "out.json").exists()
@@ -123,7 +123,7 @@ def conversation(*steps):
     current = ""
     for name, session, *source in steps:
         payload = {"hook_event_name": name, "session_id": session} | ({"source": source[0]} if source else {})
-        current = conversation_after(build_event(payload), current)
+        current = conversation_after(build_event(payload), current, valid_session)
     return current
 
 
@@ -151,7 +151,7 @@ def test_only_a_session_id_is_taken_as_one(bad):
     assert "session" not in build_event({"hook_event_name": "Stop", "session_id": bad})
     # The log is checked again when it is read.
     for name in ("Stop", "SessionStart", "UserPromptSubmit"):
-        assert conversation_after({"event": name, "session": bad}, ONE) == ONE
+        assert conversation_after({"event": name, "session": bad}, ONE, valid_session) == ONE
 
 
 def test_the_folder_of_an_event_is_that_of_the_agent():

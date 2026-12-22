@@ -1,6 +1,6 @@
-"""Isolated copies: the git worktrees that ``claude --worktree`` makes for one agent.
+"""Isolated copies: the git worktrees that some agents can make for themselves.
 
-Claude Code creates them in ``.claude/worktrees`` of the repository, each on its own branch.
+Each kind of agent has its place for them in the repository, and each copy its own branch.
 Briareo only asks for them and looks at them. It never deletes a copy or a branch.
 """
 
@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+
+from .agents import WATCHED
 
 GIT_TIMEOUT = 5
 # Git may download what a repository lacks, with programs that the repository chooses. The
@@ -19,7 +21,10 @@ NO_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 
 def project_of(folder: Path) -> Path | None:
     """The project that a copy belongs to, or None if the path is not that of a copy."""
-    return folder.parents[2] if folder.parts[-3:-1] == (".claude", "worktrees") else None
+    for place in (one.copies for one in WATCHED if one.copies):
+        if folder.parts[-1 - len(place):-1] == place:
+            return folder.parents[len(place)]
+    return None
 
 
 def is_there(folder: Path) -> bool:
@@ -31,7 +36,7 @@ def is_there(folder: Path) -> bool:
     project = project_of(folder)
     if project is None or not os.path.isdir(folder):
         return os.path.isdir(folder)
-    if os.path.realpath(folder) != os.path.join(os.path.realpath(project), *folder.parts[-3:]):
+    if os.path.realpath(folder) != os.path.join(os.path.realpath(project), folder.relative_to(project)):
         return False
     try:
         with (folder / ".git").open("rb") as file:

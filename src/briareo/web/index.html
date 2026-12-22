@@ -19,7 +19,7 @@
   <nav id="agents" aria-label="Agents"></nav>
   <section id="usage" aria-label="Subscription usage">
     <h3>Subscription</h3>
-    <p id="usage-empty">Usage appears after an agent's first reply.</p>
+    <p id="usage-empty">Usage appears after Claude Code's first reply.</p>
     <div class="meter" id="usage-session" hidden><span>Session</span><b></b><progress max="100" aria-label="Session usage"></progress><small></small></div>
     <div class="meter" id="usage-week" hidden><span>Week</span><b></b><progress max="100" aria-label="Weekly usage"></progress><small></small></div>
   </section>
@@ -30,6 +30,16 @@
   </div>
 </aside>
 <main>
+  <section id="picker" role="dialog" aria-labelledby="picker-title" aria-describedby="picker-folder" hidden>
+    <div>
+      <h2 id="picker-title">Which agent?</h2>
+      <p id="picker-folder"></p>
+      <div id="picker-list"></div>
+      <form id="picker-form" hidden><input id="picker-command" maxlength="1000" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Command to open" aria-describedby="picker-error" placeholder="program --option"><button class="primary">Open</button></form>
+      <p id="picker-error" role="alert"></p>
+      <div class="actions"><button id="picker-cancel">Cancel</button></div>
+    </div>
+  </section>
   <section id="choice" role="alertdialog" aria-labelledby="choice-title" aria-describedby="choice-text" hidden>
     <h2 id="choice-title"></h2>
     <p id="choice-folder"></p>
@@ -39,12 +49,12 @@
   <section id="empty" hidden>
     <div class="art">{{logo}}</div>
     <h2>Start your first agent</h2>
-    <p>Pick a project folder. Claude Code opens there, and Briareo watches what it runs.</p>
+    <p>Pick a project folder, and then the agent that will work in it.</p>
     <button id="first" class="primary">Choose folder…</button>
   </section>
   <section id="work" hidden>
     <div id="bar"><input id="name" maxlength="80" spellcheck="false" autocomplete="off" aria-label="Agent name" title="Click to rename"><span id="copy" hidden></span><span id="folder"><bdi dir="ltr"></bdi></span><button id="close">Close agent</button></div>
-    <p id="unwatched" role="status" hidden><b>Briareo can't see this agent.</b> Its commands are not checked or shown here. If Claude is asking whether you trust this folder, answer in the terminal: Briareo can only watch after that.</p>
+    <p id="unwatched" role="status" hidden><b>Not watched.</b> <span></span></p>
     <div id="danger" role="alertdialog" aria-labelledby="danger-title" hidden>
       <div class="art">{{alert}}</div>
       <div class="body">

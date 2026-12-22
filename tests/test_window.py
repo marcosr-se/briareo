@@ -131,10 +131,22 @@ def test_the_app_ends_whatever_was_left_waiting(monkeypatch, tmp_path):
     assert done == ["window closed", "agents closed", 0]
 
 
+def open_both(api):
+    """Pick an agent for each of the two folders given at the start."""
+    places = api._folders[0] / "bin"
+    places.mkdir()
+    (places / "claude").touch(0o755)
+    api._hub._env = {"PATH": f"{places}:/usr/bin:/bin"}
+    for choice in api.snapshot()["choices"]:
+        assert api._hub.agents == {} or choice["others"] is None
+        api.pick(choice["id"], "claude")
+    return api.snapshot()
+
+
 def test_a_folder_given_twice_is_not_opened_twice_without_asking(noted_api, tmp_path):
     api, _ = noted_api
     api._folders = [tmp_path, tmp_path]
-    snapshot = api.snapshot()
+    snapshot = open_both(api)
     assert len(snapshot["agents"]) == 1 and len(snapshot["choices"]) == 1
     assert api.snapshot()["choices"] == snapshot["choices"]
 
@@ -143,6 +155,6 @@ def test_a_folder_given_twice_is_not_opened_twice_without_asking(noted_api, tmp_
 def test_only_a_known_answer_opens_a_folder(noted_api, tmp_path, how):
     api, _ = noted_api
     api._folders = [tmp_path, tmp_path]
-    api.choose(api.snapshot()["choices"][0]["id"], how)
+    api.choose(open_both(api)["choices"][0]["id"], how)
     snapshot = api.snapshot()
     assert len(snapshot["agents"]) == 1 and len(snapshot["choices"]) == 1

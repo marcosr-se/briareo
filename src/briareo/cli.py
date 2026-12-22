@@ -6,11 +6,11 @@ from pathlib import Path
 
 
 def main() -> None:
-    # Claude Code calls this on every event, so it skips loading the window.
-    if len(sys.argv) == 3 and sys.argv[1] == "--hook":
-        from .events import hook_main
+    # The agents call this on every event, so it skips loading the window.
+    if len(sys.argv) == 4 and sys.argv[1] == "--hook":
+        from .agents import find
 
-        hook_main(Path(sys.argv[2]))
+        find(sys.argv[2]).hook(Path(sys.argv[3]))
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--status":
         from .usage import status_main
@@ -18,7 +18,7 @@ def main() -> None:
         status_main(Path(sys.argv[2]))
         return
 
-    parser = argparse.ArgumentParser(prog="briareo", description="Run several Claude Code agents at once.")
+    parser = argparse.ArgumentParser(prog="briareo", description="Run several coding agents at once.")
     parser.add_argument("folders", nargs="*", type=Path, help="one folder per agent")
     folders = [folder.expanduser().resolve() for folder in parser.parse_args().folders]
     for folder in folders:

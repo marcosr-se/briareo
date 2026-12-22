@@ -1,0 +1,50 @@
+"""An agent of any maker, as Briareo needs to know it.
+
+This one is not watched: Briareo opens its program in a terminal and nothing else. An agent
+that can be watched is a subclass, in its own file, and nothing outside this folder has to
+know which one it is.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def find_program(name: str, env: dict[str, str]) -> str | None:
+    """Where a program is. Never in the folder of a project, so relative places are skipped."""
+    places = [place for place in env.get("PATH", "").split(os.pathsep) if os.path.isabs(place)]
+    return shutil.which(name, path=os.pathsep.join(places)) if places else None
+
+
+@dataclass(frozen=True)
+class Provider:
+    id: str
+    name: str
+    argv: tuple[str, ...]  # the program and what you may have written after it
+
+    # These belong to each kind of agent, so they are not fields.
+    # Whether Briareo sees what it runs and can stop it.
+    watched = False
+    # Where it keeps its isolated copies inside a project, if it can make them.
+    copies = ()
+    # What you type in its terminal to answer when it asks for permission.
+    answers = frozenset()
+
+    def problem(self, env: dict[str, str]) -> str | None:
+        """Why it cannot start, or None if it can."""
+        return None if os.path.isfile(self.argv[0]) else f"{self.name} is no longer in {self.argv[0]}."
+
+    def launch(self, log: Path, session: str = "", copy: str = "") -> list[str]:
+        """The command that starts it, resumes a session or works in a new copy with that name."""
+        return list(self.argv)
+
+    def valid_session(self, value: object) -> str:
+        """The session id, or an empty string if it does not look exactly like one."""
+        return ""
+
+    def hook(self, log: Path) -> None:
+        """Runs inside the agent each time something happens in it."""
+        raise NotImplementedError

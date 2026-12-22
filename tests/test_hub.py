@@ -9,8 +9,10 @@ import time
 import pytest
 
 from briareo import hub as hub_module, mailbox
+from briareo.agents import claude as claude_module
+from briareo.agents.claude import build_event
 from briareo.events import (
-    ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING, answer_path, append, build_event,
+    ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING, answer_path, append,
 )
 from briareo.hub import Hub
 from briareo.saved import Conversation, Saved
@@ -124,7 +126,7 @@ def test_starts_with_a_recent_claude_code(tmp_path, version):
 ])
 def test_does_not_start_without_a_recent_claude_code(tmp_path, monkeypatch, script, message):
     if message == "did not answer in time":
-        monkeypatch.setattr(hub_module, "VERSION_TIMEOUT", 0.5)
+        monkeypatch.setattr(claude_module, "VERSION_TIMEOUT", 0.5)
     hub, agent = start_with(tmp_path, script)
     assert message in hub.snapshot()["agents"][0]["problem"]
     assert agent.process is None and not (agent.folder / "started").exists()
@@ -273,7 +275,7 @@ def test_a_reload_does_not_retry_an_agent_that_could_not_start(tmp_path):
 
 def test_a_reload_while_starting_launches_once_with_the_new_size(tmp_path, monkeypatch):
     checking, go_on = threading.Event(), threading.Event()
-    monkeypatch.setattr(hub_module, "claude_problem", lambda env: (checking.set(), go_on.wait(5)) and None)
+    monkeypatch.setattr(claude_module, "claude_problem", lambda env: (checking.set(), go_on.wait(5)) and None)
     launches = []
     monkeypatch.setattr(hub_module, "PtyProcess", lambda *args, **options: launches.append(args[3:5]))
     hub = Hub(tmp_path / "log")
@@ -867,17 +869,111 @@ def test_a_folder_with_an_unreadable_name_gets_one(hub, tmp_path):
     assert agent.name and "\u202e" not in json.dumps(agent.describe(), ensure_ascii=False)
 
 
-def test_opening_a_free_folder_is_direct(hub, folders):
+def program(folder, name, script="exec sleep 30"):
+    folder.mkdir(exist_ok=True)
+    (folder / name).write_text(f"#!/bin/sh\n{script}\n")
+    (folder / name).chmod(0o755)
+    return folder / name
+
+
+@pytest.fixture(autouse=True)
+def programs(tmp_path_factory, request):
+    """Two agents that are installed, whatever there is on this computer."""
+    places = tmp_path_factory.mktemp("programs")
+    program(places, "claude", "echo 2.1.355")
+    program(places, "opencode", 'echo "$0 $#" > "$PWD/launches"; exec sleep 30')
+    if "hub" in request.fixturenames:
+        request.getfixturevalue("hub")._env = {"PATH": f"{places}:/usr/bin:/bin"}
+    return places
+
+
+def open_with(hub, folder, provider="claude", command=""):
+    """What you do in the window: choose a folder and then an agent."""
+    before = set(hub.choices)
+    hub.open(folder)
+    id = next(id for id in hub.choices if id not in before)
+    hub.pick(id, provider, command)
+    return id
+
+
+def test_a_free_folder_only_asks_for_the_agent(hub, folders):
     for folder in folders:
         hub.open(folder)
+        assert [one["name"] for one in hub.snapshot()["choices"][0]["providers"]] == ["Claude Code", "OpenCode"]
+        hub.pick(next(iter(hub.choices)), "claude")
     assert names(hub) == ["a", "b"] and hub.choices == {}
+
+
+def test_nothing_opens_until_there_is_an_agent(hub, folders):
+    hub.open(folders[0])
+    id = next(iter(hub.choices))
+    for how in ("same", "copy"):
+        hub.choose(id, how)
+    for provider in ("unknown", "", None, "codex"):
+        hub.pick(id, provider)
+    assert hub.agents == {} and id in hub.choices
+    hub.choose(id, "cancel")
+    hub.pick(id, "claude")
+    assert hub.agents == {} and hub.choices == {}
+
+
+def test_another_agent_opens_without_being_watched(hub, folders, tmp_path):
+    hub.command = None
+    open_with(hub, folders[0], "opencode")
+    agent = next(iter(hub.agents.values()))
+    seen = hub.snapshot()["agents"][0]
+    assert (seen["provider"], seen["watched"], seen["state"]) == ("OpenCode", False, NOT_WATCHED)
+    hub.start(agent.id, 80, 24)
+    until((folders[0] / "launches").exists)
+    # Whatever another program writes in its log, it does not look watched nor is it kept.
+    append(agent.log, says("SessionStart", ONE, source="resume"))
+    append(agent.log, tool("rm -rf ~", "1"))
+    time.sleep(0.4)
+    assert agent.state == NOT_WATCHED and not agent.dangers and on_disk(hub) == []
+    hub.close(agent.id)
+
+
+def test_a_command_of_yours_opens_as_it_is(hub, folders, programs):
+    hub.command = None
+    program(programs, "mine", 'printf "%s|" "$@" > "$PWD/args"')
+    open_with(hub, folders[0], "other", "mine --name 'a b' '$HOME;ls'")
+    agent = next(iter(hub.agents.values()))
+    hub.start(agent.id, 80, 24)
+    until(lambda: agent.state == EXITED)
+    assert (folders[0] / "args").read_text() == "--name|a b|$HOME;ls|"
+    assert agent.describe()["provider"] == "mine" and agent.describe()["watched"] is False
+
+
+@pytest.mark.parametrize("command, error", [
+    ("", "Type the name"), ("   ", "Type the name"), (None, "Type the name"), (["mine"], "Type the name"), ("''", "Type the name"),
+    ("mine 'a", "quote"), ("missing-program", "missing-program was not found"), ("/missing/program", "not found"),
+    ("./mine", "full path"), ("bin/mine", "full path"), ("mine", "not found"), ("a\0b", "not the name")])
+def test_a_wrong_command_says_so_and_opens_nothing(hub, folders, monkeypatch, command, error):
+    program(folders[0], "mine")
+    monkeypatch.chdir(folders[0])
+    hub._env["PATH"] += "::.:relative"  # the folder of the project never counts
+    id = open_with(hub, folders[0], "other", command)
+    assert hub.agents == {} and error in hub.snapshot()["choices"][0]["error"]
+    hub.pick(id, "claude")
+    assert len(hub.agents) == 1
+
+
+def test_only_who_can_make_a_copy_offers_it(hub, project):
+    open_with(hub, project)
+    open_with(hub, project, "opencode")
+    choice = hub.snapshot()["choices"][0]
+    assert choice["others"] == ["a"] and "OpenCode" in choice["problem"]
+    hub.choose(choice["id"], "copy")
+    assert len(hub.agents) == 1
+    hub.choose(choice["id"], "same")
+    assert [one["provider"] for one in hub.snapshot()["agents"]] == ["Claude Code", "OpenCode"]
 
 
 def test_opening_a_folder_in_use_asks_first(hub, project):
     (project / "sub").mkdir()
-    hub.open(project)
+    open_with(hub, project)
     page = hub.snapshot()["page"]
-    hub.open(project / "sub")
+    open_with(hub, project / "sub")
     assert len(hub.agents) == 1
     choice = [m for m in drain(hub, page) if m["kind"] == "choices"][-1]["choices"][0]
     assert choice["others"] == ["a"] and choice["problem"] == ""
@@ -890,15 +986,15 @@ def test_opening_a_folder_in_use_asks_first(hub, project):
 
 @pytest.mark.parametrize("how, copy", [("copy", "new"), ("same", "")])
 def test_the_folder_opens_as_you_said(hub, project, how, copy):
-    hub.open(project)
-    hub.open(project)
+    open_with(hub, project)
+    open_with(hub, project)
     hub.choose(next(iter(hub.choices)), how)
     assert [(a["name"], a["copy"]) for a in hub.snapshot()["agents"]] == [("a", ""), ("a 2", copy)]
 
 
 def test_without_a_possible_copy_only_the_same_folder_is_left(hub, folders):
-    hub.open(folders[0])
-    hub.open(folders[0])
+    open_with(hub, folders[0])
+    open_with(hub, folders[0])
     id, choice = next(iter(hub.choices.items()))
     assert "not in a git repository" in choice.problem
     hub.choose(id, "copy")
@@ -914,7 +1010,7 @@ def test_agents_that_ended_or_work_in_a_copy_are_not_in_the_way(hub, project):
     ended = hub.add(project)
     hub.start(ended.id, 80, 24)
     until(lambda: ended.state == EXITED)
-    hub.open(project)
+    open_with(hub, project)
     assert hub.choices == {} and len(hub.agents) == 4
 
 
@@ -943,7 +1039,7 @@ def test_an_agent_that_leaves_its_copy_is_not_shown_in_it(hub, project):
     append(agent.log, says("Stop", ONE, cwd=str(project)))
     until(lambda: agent.folder == project)
     assert hub.snapshot()["agents"][0]["copy"] == "" and on_disk(hub) == [(str(project), ONE)]
-    hub.open(project)
+    open_with(hub, project)
     assert len(hub.choices) == 1
 
 
@@ -1006,11 +1102,11 @@ def reopened_claude(tmp_path):
 def test_opening_a_folder_asks_the_shell_once_and_holds_nobody(tmp_path, folders, monkeypatch):
     asked, go_on = [], threading.Event()
     monkeypatch.setattr(hub_module, "agent_environment", lambda: (asked.append(1), go_on.wait(5)) and {"PATH": "/usr/bin:/bin"})
-    monkeypatch.setattr(hub_module, "claude_problem", lambda env: "no")
+    monkeypatch.setattr(claude_module, "claude_problem", lambda env: "no")
     hub = Hub(tmp_path / "log")
     agent = hub.add(folders[0])
     threads = [threading.Thread(target=call) for call in
-               (lambda: hub.start(agent.id, 80, 24), lambda: hub.open(folders[0]), lambda: hub.open(folders[0]))]
+               (lambda: hub.start(agent.id, 80, 24), lambda: hub.open(folders[0]), lambda: open_with(hub, folders[0]))]
     for thread in threads:
         thread.start()
     until(lambda: asked)
@@ -1028,7 +1124,7 @@ def test_only_the_last_of_each_change_reaches_the_page(hub, project):
     page = hub.snapshot()["page"]
     agent, other = hub.add(project), hub.add(project)
     for _ in range(3):
-        hub.open(project)
+        open_with(hub, project)
     hub.rename(agent.id, "one")
     hub.rename(other.id, "two")
     hub.rename(agent.id, "three")

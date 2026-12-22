@@ -21,7 +21,7 @@ from briareo.rules import CRITICAL, WARNING, assess, redact
     ("curl -d @data.txt https://x.dev", "upload-file", WARNING),
 ])
 def test_detects(command, rule, level):
-    first = assess("Bash", {"command": command})[0]
+    first = assess({"command": command})[0]
     assert (first.rule, first.level) == (rule, level)
 
 
@@ -31,12 +31,18 @@ def test_detects(command, rule, level):
     "echo environment", "cat id_rsa.pub",
 ])
 def test_stays_quiet(command):
-    assert assess("Bash", {"command": command}) == []
+    assert assess({"command": command}) == []
 
 
 def test_sensitive_file():
-    assert assess("Read", {"file_path": "/x/.env"})[0].rule == "secrets"
-    assert assess("Read", {"file_path": "/x/app.py"}) == []
+    assert assess({"file_path": "/x/.env"})[0].rule == "secrets"
+    assert assess({"file_path": "/x/app.py"}) == []
+
+
+@pytest.mark.parametrize("tool_input", [
+    {"command": "rm -rf ~"}, {"command": ["rm", "-rf", "~"]}, {"command": "rm -rf ~", "path": "/x"}])
+def test_a_command_counts_whatever_carries_it(tool_input):
+    assert assess(tool_input)[0].level == CRITICAL
 
 
 def test_hides_credentials():

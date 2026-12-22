@@ -1,0 +1,172 @@
+"""Claude Code: how it is launched, watched and answered.
+
+Every agent starts with its own hooks (``claude --settings``), so your personal
+configuration is never touched. The hook appends each event to the log of its agent and,
+before a critical command, waits for your answer.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from ..events import append, critical_reason, own_command, summarize, wait_for_answer
+from ..rules import assess
+from ..usage import usage_path
+from .base import Provider
+
+HOOK_EVENTS = (
+    "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+    "PostToolUseFailure", "PermissionRequest", "PermissionDenied", "Notification",
+    "Interrupt", "Stop", "SubagentStop", "SessionEnd",
+)
+
+# The first version that can block a command when the hook that checks it fails.
+MINIMUM_VERSION = (2, 1, 295)
+VERSION_TIMEOUT = 10
+# If the hook ran out of time, Claude Code would block the command without asking. That
+# is why it stops waiting earlier and hands the question over to Claude Code's prompt.
+HOOK_TIMEOUT = 600
+ANSWER_TIMEOUT = 540
+
+# Session ids end up among the arguments of claude, so nothing else is taken as one.
+SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def valid_session(value: object) -> str:
+    """The session id, or an empty string if it does not look exactly like one."""
+    return value if isinstance(value, str) and SESSION_ID.fullmatch(value) else ""
+
+
+def settings_for(log: Path, copy: bool = False) -> str:
+    """Session settings that connect an agent to Briareo: its hooks and its usage figures."""
+    def entry(name: str) -> list:
+        hook = {"type": "command", "command": own_command("--hook", "claude", log), "timeout": 10}
+        if name == "PreToolUse":
+            # If the check itself fails, the tool does not run.
+            hook |= {"timeout": HOOK_TIMEOUT, "onFailure": "block"}
+        return [{"hooks": [hook]}]
+
+    # An isolated copy starts from what is committed here. Otherwise it would start from the
+    # main branch of the remote, which may lack your last commits.
+    base = {"worktree": {"baseRef": "head"}} if copy else {}
+    return json.dumps(base | {
+        # Stated here because these settings take precedence over the project's.
+        "disableAllHooks": False,
+        "hooks": {name: entry(name) for name in HOOK_EVENTS},
+        "statusLine": {"type": "command", "command": own_command("--status", usage_path(log.parent))},
+    })
+
+
+def build_event(payload: dict) -> dict:
+    name = payload.get("hook_event_name", "")
+    event = {"ts": time.time(), "event": name}
+    if payload.get("tool_use_id"):
+        event["id"] = payload["tool_use_id"]
+    if session := valid_session(payload.get("session_id")):
+        event["session"] = session
+    if payload.get("agent_id"):
+        event["subagent"] = payload["agent_id"]
+    elif name != "SessionEnd" and isinstance(payload.get("cwd"), str):
+        # When it ends in an isolated copy, Claude Code may have already left it.
+        event["cwd"] = payload["cwd"]
+    if name == "PreToolUse":
+        tool, tool_input = payload.get("tool_name", ""), payload.get("tool_input") or {}
+        event |= {
+            "tool": tool,
+            "detail": summarize(tool_input),
+            "findings": [vars(f) for f in assess(tool_input)],
+        }
+    elif name == "PermissionRequest":
+        # It comes without the id of the call, which has to be found by its contents.
+        event |= {"tool": payload.get("tool_name", ""), "detail": summarize(payload.get("tool_input") or {})}
+    elif name == "Stop":
+        # The turn is over, but these go on, and Claude takes another turn when they end.
+        event["running"] = [task.get("id") for task in payload.get("background_tasks") or []
+                            if isinstance(task, dict) and (task.get("type"), task.get("status")) == ("subagent", "running")]
+    elif name == "SessionStart":
+        event["source"] = payload.get("source", "")
+    elif name == "Notification":
+        event |= {"kind": payload.get("notification_type", ""), "detail": payload.get("message", "")}
+    return event
+
+
+def claude_problem(env: dict[str, str]) -> str | None:
+    """Why agents cannot start with the installed Claude Code, or None if they can."""
+    try:
+        # Outside the project, so that nothing in its folder takes part.
+        done = subprocess.run(["claude", "--version"], env=env, cwd="/", stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, errors="replace", timeout=VERSION_TIMEOUT)
+    except FileNotFoundError:
+        return "Claude Code was not found. Install it from https://code.claude.com/docs and open Briareo again."
+    except subprocess.TimeoutExpired:
+        return "Claude Code did not answer in time when asked for its version. Open the folder again to retry."
+    except OSError as error:
+        return f"Claude Code could not be run: {error.strerror}."
+    found = re.match(r"([0-9]+)\.([0-9]+)\.([0-9]+)\b", done.stdout)
+    if done.returncode or not found:
+        return 'Briareo could not read the version of Claude Code. Check what "claude --version" says in Terminal.'
+    if tuple(map(int, found.groups())) < MINIMUM_VERSION:
+        minimum = ".".join(map(str, MINIMUM_VERSION))
+        return (f"Claude Code {found[0]} is too old: Briareo needs {minimum} or later. "
+                'Run "claude update" in Terminal and open the folder again.')
+    return None
+
+
+def _print_decision(decision: str, reason: str) -> None:
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": decision,
+        "permissionDecisionReason": reason,
+    }}))
+
+
+def hook_main(log: Path, timeout: float = ANSWER_TIMEOUT) -> None:
+    try:
+        payload = json.load(sys.stdin)
+    except (ValueError, RecursionError):
+        payload = None
+    if not isinstance(payload, dict):
+        # Exit code 2 is how a hook tells Claude Code to block the action.
+        print("Briareo could not read what Claude Code sent.", file=sys.stderr)
+        sys.exit(2)
+    try:
+        event = build_event(payload)
+        append(log, event)
+        if reason := critical_reason(event):
+            decision = wait_for_answer(log, event.get("id", ""), timeout)
+            if decision == "deny":
+                reason = f"The user rejected this command in Briareo. {reason}"
+            _print_decision(decision, reason)
+    except Exception as error:
+        # Never let a failure here turn into a silent approval.
+        if payload.get("hook_event_name") != "PreToolUse":
+            raise
+        _print_decision("ask", f"Briareo could not check this command: {error}")
+
+
+class ClaudeCode(Provider):
+    watched = True
+    copies = (".claude", "worktrees")
+    # What answers a permission in its prompt: Enter, or the number of an option.
+    answers = frozenset({"\r", *"123456789"})
+
+    def problem(self, env: dict[str, str]) -> str | None:
+        return claude_problem(env)
+
+    def launch(self, log: Path, session: str = "", copy: str = "") -> list[str]:
+        return ["claude", "--settings", settings_for(log, bool(copy)),
+                *(["--worktree", copy] if copy else []), *(["--resume", session] if session else [])]
+
+    def valid_session(self, value: object) -> str:
+        return valid_session(value)
+
+    def hook(self, log: Path) -> None:
+        hook_main(log)
+
+
+CLAUDE = ClaudeCode("claude", "Claude Code", ("claude",))

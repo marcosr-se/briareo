@@ -1,0 +1,52 @@
+"""The agents that Briareo can open."""
+
+from __future__ import annotations
+
+import os
+import shlex
+
+from ..names import clean
+from .base import Provider, find_program
+from .claude import CLAUDE
+
+WATCHED: tuple[Provider, ...] = (CLAUDE,)
+# These open like any other program. Briareo only knows their names, to offer those you have.
+OTHERS = {
+    "agy": "Antigravity CLI", "aider": "Aider", "amp": "Amp", "codex": "Codex", "copilot": "GitHub Copilot CLI",
+    "cursor-agent": "Cursor CLI", "gemini": "Gemini CLI", "opencode": "OpenCode", "qwen": "Qwen Code",
+}
+
+
+def find(provider_id: object) -> Provider | None:
+    """A watched agent by its id. The others keep nothing between runs, so nobody looks for them."""
+    return next((one for one in WATCHED if one.id == provider_id), None)
+
+
+def installed(env: dict[str, str]) -> list[Provider]:
+    """The agents that are on this computer, with the watched ones first."""
+    watched = [one for one in WATCHED if find_program(one.argv[0], env)]
+    others = [Provider(program, name, (place,)) for program, name in OTHERS.items() if (place := find_program(program, env))]
+    return watched + sorted(others, key=lambda one: one.name.casefold())
+
+
+def custom(command: object, env: dict[str, str]) -> Provider:
+    """Any other program, as you typed it. No shell reads it. ValueError says what is wrong."""
+    try:
+        words = shlex.split(command) if isinstance(command, str) else []
+    except ValueError:
+        raise ValueError("There is a quote without its pair.") from None
+    if not words or not words[0]:
+        raise ValueError("Type the name of a program.")
+    if any("\0" in word for word in words):
+        raise ValueError("That is not the name of a program.")
+    program = os.path.expanduser(words[0])
+    if os.path.isabs(program):
+        place = program if os.path.isfile(program) and os.access(program, os.X_OK) else None
+    elif os.sep in program:
+        # It would depend on the folder of the project, which could put its own program there.
+        raise ValueError("Type the full path of the program, or only its name.")
+    else:
+        place = find_program(program, env)
+    if place is None:
+        raise ValueError(f"{clean(words[0]) or 'That program'} was not found.")
+    return Provider("other", clean(os.path.basename(program)) or "Other command", (place, *words[1:]))

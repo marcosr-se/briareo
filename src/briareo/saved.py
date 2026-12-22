@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 from typing import NamedTuple
 
-from .events import valid_session
+from .agents import CLAUDE, find
 from .names import clean
 
 MAX_SIZE = 1_000_000
@@ -24,15 +24,17 @@ class Conversation(NamedTuple):
     folder: Path  # where it goes on, which is the copy if it was in an isolated one
     session: str
     name: str = ""  # the name of its agent, or nothing if it is not known
+    provider: str = CLAUDE.id  # who makes the agent. Until 0.3 it could only be this one
 
 
 def _conversations(agents: object) -> list[Conversation]:
     found = {}
     for entry in agents if isinstance(agents, list) else []:
         if isinstance(entry, dict):
-            folder, session = entry.get("folder"), valid_session(entry.get("session"))
+            folder, provider = entry.get("folder"), find(entry.get("provider", CLAUDE.id))
+            session = provider.valid_session(entry.get("session")) if provider else ""
             if session and isinstance(folder, str) and os.path.isabs(folder):
-                found[folder, session] = Conversation(Path(folder), session, clean(entry.get("name")))
+                found[folder, session] = Conversation(Path(folder), session, clean(entry.get("name")), provider.id)
     return list(found.values())[-MAX_CONVERSATIONS:]
 
 

@@ -103,7 +103,7 @@ function update(info) {
     name.textContent = name.title = info.name;
     for (const row of $("log").children) if (row.dataset.agent === info.id) nameRow(row, info.name);
   }
-  state.textContent = info.copy ? `${info.state} · copy` : info.state;
+  state.textContent = [info.provider, info.state, ...(info.copy ? ["copy"] : [])].join(" · ");
   const current = { "dangerous command": "waiting", "waiting for you": "asking", "not watched": "unwatched" }[info.state] ?? info.state;
   for (const kind of ["starting", "working", "waiting", "asking", "idle", "finished", "unwatched", "exited"]) agent.button.classList.toggle(kind, kind === current);
   render();
@@ -133,6 +133,8 @@ function summary(warnings) {
     if (!GOOD.includes(info.state)) others.set(info.state, (others.get(info.state) ?? 0) + 1);
   }
   if (agents.size === 1) return `1 agent, ${[...others.keys()][0] ?? "all good"}`;
+  const unseen = others.get("not watched");
+  if (unseen && others.size === 1) return `${agents.size - unseen} watched, ${unseen} not watched`;
   const states = [...others].map(([state, count]) => `${count} ${state}`);
   return `${agents.size} agents, ${states.join(", ") || "all good"}`;
 }
@@ -146,8 +148,12 @@ function render() {
   $("work").hidden = count === 0;
   const agent = agents.get(active);
   $("unwatched").hidden = agent?.info.state !== "not watched";
+  renderPicker();
   if (agent) {
-    const { name, folder, copy } = agent.info;
+    const { name, folder, copy, provider, watched } = agent.info;
+    $("unwatched").lastElementChild.textContent = watched
+      ? `Briareo can't see this agent. If ${provider} is asking whether you trust this folder, answer in the terminal: Briareo can only watch after that.`
+      : `Briareo can't see or stop what ${provider} runs.`;
     if (!editing) $("name").value = name;
     $("folder").firstChild.textContent = $("folder").title = folder;
     $("folder").classList.toggle("tail", Boolean(copy));
@@ -265,13 +271,14 @@ function renderOffers(offers) {
   $("offers").hidden = !offers.length;
   $("resume-all").hidden = offers.length < 2;
   $("resume-all").onclick = async () => { for (const { id } of offers) await call("resume", id); };
-  $("offers-list").replaceChildren(...offers.map(({ id, name, folder, copy, available }) => {
+  $("offers-list").replaceChildren(...offers.map(({ id, name, provider, folder, copy, available }) => {
     const row = document.createElement("li");
     const title = document.createElement("b");
     title.textContent = name;
     const place = document.createElement("small");
     place.textContent = available ? (copy ? `Isolated copy in ${folder}` : folder) : `${copy ? "Copy" : "Folder"} not found: ${folder}`;
     place.title = folder;
+    title.title = provider;
     const resume = document.createElement("button");
     resume.textContent = available ? "Resume" : "Retry";
     resume.setAttribute("aria-label", `${resume.textContent} ${name}`);
@@ -282,9 +289,14 @@ function renderOffers(offers) {
   }));
 }
 
-// A folder where another agent is at work. Briareo opens nothing there until you say how.
-function renderChoices([choice]) {
+// A folder to open. First you pick the agent and then, if another one is at work there, how.
+// They are asked one at a time.
+let picking = null;  // the folder on screen that still has no agent
+function renderChoices(choices) {
+  const choice = choices.find(({ others }) => others);
+  picking = choices.find(({ others, provider }) => !others && !provider) ?? null;
   $("choice").hidden = !choice;
+  renderPicker();
   if (!choice) return;
   const { id, folder, others, problem } = choice;
   $("choice-title").textContent = `${others.join(", ")} ${others.length > 1 ? "are" : "is"} already working in this project`;
@@ -295,6 +307,48 @@ function renderChoices([choice]) {
   $("choice-copy").hidden = Boolean(problem);
   for (const how of ["copy", "same", "cancel"]) $(`choice-${how}`).onclick = () => call("choose", id, how);
 }
+
+// The list is only made again for another folder, so as not to lose what you are typing.
+let picked = null;  // the folder that the list is for
+function renderPicker() {
+  // One question at a time, and a dangerous command goes before them.
+  const open = Boolean(picking) && $("choice").hidden;
+  const visible = open && !document.body.classList.contains("danger");
+  $("picker").hidden = !open;
+  $("work").inert = visible;
+  if (!open) { picked = null; return; }
+  $("picker-error").textContent = picking.error;
+  if (picked === picking.id) return;
+  const { id, folder, providers } = picking;
+  picked = id;
+  $("picker-folder").textContent = `It will work in ${folder}`;
+  $("picker-form").hidden = true;
+  $("picker-command").value = "";
+  const row = (name, note, watched, onclick) => {
+    const button = document.createElement("button");
+    const parts = ["b", "small", "span"].map((tag) => document.createElement(tag));
+    [name, note, watched ? "Watched" : "Not watched"].forEach((text, at) => { parts[at].textContent = text; });
+    button.classList.toggle("watched", watched);
+    button.append(...parts);
+    button.onclick = onclick;
+    return button;
+  };
+  $("picker-list").replaceChildren(
+    ...providers.map(({ id: provider, name, watched }) => row(name,
+      watched ? "Briareo sees its commands and can stop them" : "Briareo can't see or stop its commands",
+      watched, () => call("pick", id, provider))),
+    row("Other command…", "Type the program to open", false, () => { $("picker-form").hidden = false; $("picker-command").focus(); }));
+  $("picker-form").onsubmit = (event) => { event.preventDefault(); call("pick", id, "other", $("picker-command").value); };
+  $("picker-cancel").onclick = () => call("choose", id, "cancel");
+  if (visible && !editing) $("picker-list").firstChild.focus();
+}
+$("picker").onkeydown = (event) => {
+  if (event.key === "Escape" && !event.isComposing) $("picker-cancel").click();
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  const rows = [...$("picker-list").children];
+  const at = rows.indexOf(document.activeElement);
+  if (step && at >= 0) { event.preventDefault(); rows[at + step]?.focus(); }
+};
 
 // Quiet is decided and remembered by Briareo. Here it is only shown and changed.
 function renderQuiet(quiet) {

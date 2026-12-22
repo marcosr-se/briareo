@@ -152,6 +152,9 @@ class Api:
             self._last_folder = str(folder.parent)
             self._hub.open(folder)
 
+    def pick(self, choice_id: str, provider_id: str, command: str = "") -> None:
+        self._hub.pick(choice_id, provider_id, command)
+
     def choose(self, choice_id: str, how: str) -> None:
         self._hub.choose(choice_id, how)
 

@@ -75,15 +75,22 @@ class Finding:
     why: str
 
 
-def assess(tool: str, tool_input: dict) -> list[Finding]:
-    """Assess a tool call, most serious finding first."""
-    if tool == "Bash":
-        text = str(tool_input.get("command", ""))
-        rules = (*COMMAND_RULES, SENSITIVE_PATH)
-    else:
-        text = str(tool_input.get("file_path") or tool_input.get("path") or "")
-        rules = (SENSITIVE_PATH,)
-    found = [Finding(r.id, r.level, r.why) for r in rules if r.pattern.search(text)]
+def command_of(tool_input: dict) -> str:
+    """The command in a tool call, if it carries one. Some tools send it already split in words."""
+    command = tool_input.get("command") or ""
+    return " ".join(map(str, command)) if isinstance(command, list) else str(command)
+
+
+def assess(tool_input: dict) -> list[Finding]:
+    """Assess a tool call, most serious finding first.
+
+    What counts is what it carries and not the name of the tool, which each agent chooses:
+    a tool nobody has heard of must not run a command unseen.
+    """
+    command, path = command_of(tool_input), str(tool_input.get("file_path") or tool_input.get("path") or "")
+    found = [Finding(r.id, r.level, r.why) for r in COMMAND_RULES if r.pattern.search(command)]
+    if SENSITIVE_PATH.pattern.search(command) or SENSITIVE_PATH.pattern.search(path):
+        found.append(Finding(SENSITIVE_PATH.id, SENSITIVE_PATH.level, SENSITIVE_PATH.why))
     if any(f.rule == "rm-root" for f in found):
         found = [f for f in found if f.rule != "rm-rf"]
     return sorted(found, key=lambda f: -_ORDER[f.level])
