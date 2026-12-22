@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import subprocess
@@ -216,6 +217,66 @@ def _dress(window: webview.Window) -> None:
     AppHelper.callAfter(change)
 
 
+def _outlive_the_window(window: webview.Window) -> None:
+    """Closing the window only puts it away, and the Dock icon brings it back. Quitting is ⌘Q.
+
+    The page goes on living in it, so it comes back as it was.
+    """
+    if sys.platform != "darwin":
+        return
+    from PyObjCTools import AppHelper
+
+    def change() -> None:
+        import AppKit
+
+        when_closed, when_reopened = _delegates()
+        app, native = AppKit.NSApplication.sharedApplication(), window.native
+        delegates = when_closed.alloc().init(), when_reopened.alloc().init()
+        for delegate in delegates:
+            delegate.page = window
+        # Without a window macOS would slow Briareo down, and the warnings with it. The Mac can still sleep.
+        awake = AppKit.NSProcessInfo.processInfo().beginActivityWithOptions_reason_(
+            AppKit.NSActivityUserInitiatedAllowingIdleSystemSleep, "Watching agents")
+        _kept.extend((*delegates, awake))
+        native.setDelegate_(delegates[0])
+        app.setDelegate_(delegates[1])
+
+    AppHelper.callAfter(change)
+
+
+_kept: list = []  # macOS does not keep its delegates alive
+
+
+@functools.cache
+def _delegates() -> tuple[type, type]:
+    import AppKit
+    import objc
+    from webview.platforms.cocoa import BrowserView
+
+    class BriareoWindowDelegate(BrowserView.WindowDelegate):
+        def windowShouldClose_(self, native):
+            self.leaving = bool(native.styleMask() & AppKit.NSWindowStyleMaskFullScreen)
+            if self.leaving:
+                native.toggleFullScreen_(None)  # hidden before it ends, it would leave an empty space
+            else:
+                self.page.hide()
+            return False
+
+        def windowDidExitFullScreen_(self, notification):
+            objc.super(BriareoWindowDelegate, self).windowDidExitFullScreen_(notification)
+            if getattr(self, "leaving", False):
+                self.leaving = False
+                self.page.hide()
+
+    class BriareoAppDelegate(BrowserView.AppDelegate):
+        def applicationShouldHandleReopen_hasVisibleWindows_(self, app, visible):
+            if not visible:
+                self.page.show()
+            return bool(visible)
+
+    return BriareoWindowDelegate, BriareoAppDelegate
+
+
 def run(folders: list[Path], after_start=None) -> None:
     api = Api(folders)
     window = webview.create_window(
@@ -225,7 +286,7 @@ def run(folders: list[Path], after_start=None) -> None:
                       "global.quit": "Quit", "global.cancel": "Cancel"},
     )
     api._window = window
-    window.events.shown += lambda: (_dress(window), api._dock.show(False))
+    window.events.shown += lambda: (_dress(window), _outlive_the_window(window), api._dock.show(False))
     window.events.closed += api._hub.close_all
     webview.start(after_start, (window, api) if after_start else None)
     # A thread that was handing something to the page never hears back from it, and Python

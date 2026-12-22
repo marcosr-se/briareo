@@ -158,3 +158,35 @@ def test_only_a_known_answer_opens_a_folder(noted_api, tmp_path, how):
     api.choose(open_both(api)["choices"][0]["id"], how)
     snapshot = api.snapshot()
     assert len(snapshot["agents"]) == 1 and len(snapshot["choices"]) == 1
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS")
+@pytest.mark.parametrize("full_screen", [False, True])
+def test_the_red_button_only_puts_the_window_away(monkeypatch, full_screen):
+    import AppKit
+    from webview.platforms.cocoa import BrowserView
+
+    done = []
+    monkeypatch.setattr(BrowserView, "should_close", lambda window: done.append("asked to quit"))
+    monkeypatch.setattr(BrowserView, "get_instance", lambda *args: None)
+    closed = window._delegates()[0].alloc().init()
+    closed.page = SimpleNamespace(hide=lambda: done.append("hidden"))
+    native = SimpleNamespace(styleMask=lambda: AppKit.NSWindowStyleMaskFullScreen if full_screen else 0,
+                             toggleFullScreen_=lambda sender: done.append("leaving full screen"))
+    assert not closed.windowShouldClose_(native)
+    assert done == (["leaving full screen"] if full_screen else ["hidden"])
+    note = AppKit.NSNotification.notificationWithName_object_("x", None)
+    closed.windowDidExitFullScreen_(note)
+    closed.windowDidExitFullScreen_(note)  # you leave it yourself another time
+    assert done.count("hidden") == 1
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS")
+def test_the_dock_icon_brings_the_window_back():
+    done = []
+    app = window._delegates()[1].alloc().init()
+    app.page = SimpleNamespace(show=lambda: done.append("shown"))
+    app.applicationShouldHandleReopen_hasVisibleWindows_(None, True)
+    assert done == []
+    app.applicationShouldHandleReopen_hasVisibleWindows_(None, False)
+    assert done == ["shown"]
