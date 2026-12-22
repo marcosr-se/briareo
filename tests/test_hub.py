@@ -307,7 +307,8 @@ def says(name, session, **more):
 def on_disk(hub):
     """What another run would find, without waiting for this one to end."""
     path = hub.log_dir / "state.json"
-    data = json.loads(path.read_text()) if path.exists() else {"agents": []}
+    with hub._lock:  # a change and its writing go together
+        data = json.loads(path.read_text()) if path.exists() else {"agents": []}
     return [(agent["folder"], agent["session"]) for agent in data["agents"]]
 
 
