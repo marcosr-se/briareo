@@ -677,6 +677,19 @@ def test_answering_in_the_terminal_ends_a_permission(hub, tmp_path, name, typed,
     assert agent.state == state
 
 
+def test_what_you_do_in_the_window_does_not_wait_for_a_noisy_terminal(hub, tmp_path):
+    hub.command = ["sh", "-c", "yes | head -c 6000000; touch printed; exec sleep 30"]
+    agent, page = asking(hub, tmp_path), hub.snapshot()["page"]
+    hub.start(agent.id, 80, 24)
+    until((tmp_path / "printed").exists, 30)
+    doing = threading.Thread(target=lambda: (hub.set_quiet(True), hub.look(agent.id), hub.write(agent.id, "\r")), daemon=True)
+    doing.start()
+    doing.join(5)
+    assert not doing.is_alive() and hub.viewed == agent.id
+    messages = {m["kind"]: m for m in hub.poll(page, 0)}
+    assert messages["quiet"]["quiet"] is True and messages["agent"]["agent"]["state"] == WORKING
+
+
 def test_finished_lasts_until_you_look_or_it_works_again(hub, tmp_path, calls):
     agent = hub.add(tmp_path)
     append(agent.log, session("Stop"))
