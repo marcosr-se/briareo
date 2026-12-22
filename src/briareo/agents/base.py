@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,6 +36,10 @@ class Provider:
     # What you type in its terminal to answer when it asks for permission.
     answers = frozenset()
 
+    # What it tells of its usage: "plan", how much of a subscription is used, "conversation",
+    # what the one it is in has spent, or nothing.
+    usage = ""
+
     def problem(self, env: dict[str, str]) -> str | None:
         """Why it cannot start, or None if it can."""
         if not os.path.isabs(self.argv[0]):
@@ -52,6 +57,10 @@ class Provider:
 
     def environment(self, log: Path, env: dict[str, str]) -> dict[str, str]:
         return env
+
+    def typed(self, args: Sequence[str]) -> bool:
+        """Whether it can be watched when you open it in a terminal with these arguments."""
+        return True
 
     def valid_session(self, value: object) -> str:
         """The session id, or an empty string if it does not look exactly like one."""

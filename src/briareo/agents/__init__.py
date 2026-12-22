@@ -8,13 +8,14 @@ import shlex
 from ..names import clean
 from .base import Provider, find_program
 from .claude import CLAUDE
+from .opencode import OPENCODE
 from .terminal import terminal
 
-WATCHED: tuple[Provider, ...] = (CLAUDE,)
+WATCHED: tuple[Provider, ...] = (CLAUDE, OPENCODE)
 # These open like any other program. Briareo only knows their names, to offer those you have.
 OTHERS = {
     "agy": "Antigravity CLI", "aider": "Aider", "amp": "Amp", "codex": "Codex", "copilot": "GitHub Copilot CLI",
-    "cursor-agent": "Cursor CLI", "gemini": "Gemini CLI", "opencode": "OpenCode", "qwen": "Qwen Code",
+    "cursor-agent": "Cursor CLI", "gemini": "Gemini CLI", "qwen": "Qwen Code",
 }
 
 

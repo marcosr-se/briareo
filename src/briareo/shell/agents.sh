@@ -5,11 +5,12 @@ __briareo_run=$BRIAREO_RUN __briareo_log=$BRIAREO_LOG __briareo_names=$BRIAREO_A
 unset BRIAREO_RUN BRIAREO_LOG BRIAREO_AGENTS
 
 __briareo_agent() {
-  # What it prints are more options for the agent, already quoted.
-  __briareo_more=$(eval "$__briareo_run --begin $1 \"\$__briareo_log\"")
-  __briareo_open=1 __briareo_name=$1
+  __briareo_name=$1
   shift
-  eval "command $__briareo_name $__briareo_more \"\$@\""
+  # What it prints is how to run the agent, already quoted, or nothing if it is as you typed it.
+  __briareo_how=$(eval "$__briareo_run --begin $__briareo_name \"\$__briareo_log\" \"\$@\"")
+  __briareo_open=1
+  eval "command ${__briareo_how:-$__briareo_name} \"\$@\""
 }
 
 # The prompt is back, however the agent ended.

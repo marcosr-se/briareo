@@ -35,6 +35,10 @@ OPEN = "open"
 BEGIN, END = "TerminalAgentBegin", "TerminalAgentEnd"
 # What a hook says when nobody answered it in time, and the agent asks by itself.
 UNANSWERED = "Unanswered"
+# You have answered in the terminal what the agent asked there. Not every agent says it.
+ANSWERED = "Answered"
+# What watched the agent is no longer in it.
+UNWATCHED = "Unwatched"
 
 MAX_DETAIL = 20_000
 
@@ -67,8 +71,10 @@ def state_after(event: dict, current: str) -> str:
     match event.get("event"):
         case "PreToolUse" if critical_reason(event):
             return WAITING
-        case "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":
+        case "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" | "Answered":
             return WORKING
+        case "Unwatched":
+            return NOT_WATCHED
         case "Stop" if event.get("running"):
             return WORKING
         case "Stop" | "Interrupt" | "SessionStart":

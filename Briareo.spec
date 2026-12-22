@@ -2,7 +2,7 @@
 analysis = Analysis(
     ["src/briareo/__main__.py"],
     pathex=["src"],
-    datas=[("src/briareo/web", "briareo/web"), ("src/briareo/shell", "briareo/shell")],
+    datas=[("src/briareo/web", "briareo/web"), ("src/briareo/shell", "briareo/shell"), ("src/briareo/opencode", "briareo/opencode")],
     hiddenimports=["briareo.window", "briareo.agents"],
 )
 pyz = PYZ(analysis.pure)

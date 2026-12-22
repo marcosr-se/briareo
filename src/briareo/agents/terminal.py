@@ -11,7 +11,7 @@ import os
 import shlex
 import sys
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from ..events import BEGIN, END, append, own_command
@@ -49,14 +49,17 @@ def terminal(env: dict[str, str], programs: Iterable[str]) -> Provider:
     return Shell("terminal", "Terminal", (shell if usable else "/bin/sh", *programs))
 
 
-def begin(provider: Provider, log: Path) -> None:
-    """An agent is about to open in a terminal. Prints the options that it needs to be watched."""
-    problem = provider.problem(dict(os.environ)) if provider.watched else None
-    append(log, {"ts": time.time(), "event": BEGIN, "provider": provider.id, "cwd": os.getcwd(), "watched": provider.watched and not problem})
+def begin(provider: Provider, log: Path, args: Sequence[str] = ()) -> None:
+    """An agent is about to open in a terminal. Prints how to run it so that it is watched, if it can be."""
+    watched = provider.watched and provider.typed(args)
+    env = dict(os.environ)
+    problem = provider.problem(env) if watched else None
+    append(log, {"ts": time.time(), "event": BEGIN, "provider": provider.id, "cwd": os.getcwd(), "watched": watched and not problem})
     if problem:
         print(f"Briareo can't watch it. {problem}", file=sys.stderr)
-    elif provider.watched:
-        print(shlex.join(provider.launch(log)[1:]))
+    elif watched:
+        more = [f"{name}={value}" for name, value in provider.environment(log, env).items() if env.get(name) != value]
+        print(shlex.join([*(["env", *more] if more else []), *provider.launch(log)]))
 
 
 def end(log: Path) -> None:

@@ -170,6 +170,7 @@ def hook_main(log: Path, timeout: float = ANSWER_TIMEOUT) -> None:
 class ClaudeCode(Provider):
     watched = True
     copies = (".claude", "worktrees")
+    usage = "plan"
     # What answers a permission in its prompt: Enter, or the number of an option.
     answers = frozenset({"\r", *"123456789"})
 
