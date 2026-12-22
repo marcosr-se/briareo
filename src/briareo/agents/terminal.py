@@ -1,0 +1,63 @@
+"""Your own terminal, and the agents that you open in it by typing their names.
+
+Briareo neither checks nor keeps what you do in it. But when you type the name of an agent
+that it knows, the shell says so in the log of that terminal, which is that agent until it
+ends. If it can be watched, it is launched with what Briareo needs for that.
+"""
+
+from __future__ import annotations
+
+import os
+import shlex
+import sys
+import time
+from collections.abc import Iterable
+from pathlib import Path
+
+from ..events import BEGIN, END, append, own_command
+from .base import Provider
+
+FILES = Path(__file__).parent.parent / "shell"
+
+
+class Shell(Provider):
+    agent = False
+
+    def launch(self, log: Path, session: str = "", copy: str = "") -> list[str]:
+        shell = self.argv[0]
+        if os.path.basename(shell) == "bash":
+            return [shell, "--init-file", str(FILES / "bashrc"), "-i"]
+        return [shell, "-l"]
+
+    def environment(self, log: Path, env: dict[str, str]) -> dict[str, str]:
+        # If Briareo was opened from another terminal, this is not that one. Apple's would keep its
+        # sessions, with your history, in the folder of these files.
+        env = {name: value for name, value in env.items()
+               if name not in ("TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TERM_SESSION_ID")}
+        shell = os.path.basename(self.argv[0])
+        if shell not in ("zsh", "bash"):
+            return env  # still a terminal, where agents are not noticed
+        env = env | {"BRIAREO_RUN": own_command(), "BRIAREO_LOG": str(log), "BRIAREO_AGENTS": " ".join(self.argv[1:])}
+        if shell == "bash":
+            return env | {"BRIAREO_SHELL": str(FILES)}
+        return env | {"BRIAREO_ZDOTDIR": env.get("ZDOTDIR", ""), "ZDOTDIR": str(FILES)}
+
+
+def terminal(env: dict[str, str], programs: Iterable[str]) -> Provider:
+    shell = env.get("SHELL", "")
+    usable = os.path.isabs(shell) and os.path.isfile(shell) and os.access(shell, os.X_OK)
+    return Shell("terminal", "Terminal", (shell if usable else "/bin/sh", *programs))
+
+
+def begin(provider: Provider, log: Path) -> None:
+    """An agent is about to open in a terminal. Prints the options that it needs to be watched."""
+    problem = provider.problem(dict(os.environ)) if provider.watched else None
+    append(log, {"ts": time.time(), "event": BEGIN, "provider": provider.id, "cwd": os.getcwd(), "watched": provider.watched and not problem})
+    if problem:
+        print(f"Briareo can't watch it. {problem}", file=sys.stderr)
+    elif provider.watched:
+        print(shlex.join(provider.launch(log)[1:]))
+
+
+def end(log: Path) -> None:
+    append(log, {"ts": time.time(), "event": END})

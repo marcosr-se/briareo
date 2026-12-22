@@ -43,6 +43,9 @@ class Provider:
         """The command that starts it, resumes a session or works in a new copy with that name."""
         return list(self.argv)
 
+    def environment(self, log: Path, env: dict[str, str]) -> dict[str, str]:
+        return env
+
     def valid_session(self, value: object) -> str:
         """The session id, or an empty string if it does not look exactly like one."""
         return ""

@@ -1,0 +1,10 @@
+# bash cannot be a login shell and read this too, so this reads what a login shell would.
+__briareo_here=$BRIAREO_SHELL
+unset BRIAREO_SHELL
+[ -r /etc/profile ] && . /etc/profile
+for __briareo_file in ~/.bash_profile ~/.bash_login ~/.profile; do
+  if [ -r "$__briareo_file" ]; then . "$__briareo_file"; break; fi
+done
+. "$__briareo_here/agents.sh"
+PROMPT_COMMAND="__briareo_prompt${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+unset __briareo_here __briareo_file

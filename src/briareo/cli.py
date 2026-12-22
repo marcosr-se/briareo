@@ -12,6 +12,17 @@ def main() -> None:
 
         find(sys.argv[2]).hook(Path(sys.argv[3]))
         return
+    if len(sys.argv) == 4 and sys.argv[1] == "--begin":
+        from .agents import named
+        from .agents.terminal import begin
+
+        begin(named(sys.argv[2]), Path(sys.argv[3]))
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--end":
+        from .agents.terminal import end
+
+        end(Path(sys.argv[2]))
+        return
     if len(sys.argv) == 3 and sys.argv[1] == "--status":
         from .usage import status_main
 

@@ -29,6 +29,8 @@ FINISHED = "finished"
 STARTING, NOT_WATCHED = "starting", "not watched"
 # A plain terminal, where there is no agent to follow.
 OPEN = "open"
+# What a terminal says when you open an agent in it and when it is back.
+BEGIN, END = "TerminalAgentBegin", "TerminalAgentEnd"
 
 MAX_DETAIL = 20_000
 
