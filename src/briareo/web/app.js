@@ -1,0 +1,165 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const agents = new Map();  // id -> {info, button, box, term, fit}
+let active = null;
+let shown = null;  // the warning on screen: {agent, id}
+
+// Calls run one after another so keystrokes always arrive in order.
+let chain = Promise.resolve();
+const call = (name, ...args) =>
+  (chain = chain.then(() => window.pywebview.api[name](...args)).catch((error) => console.error(name, error)));
+
+const THEME = {
+  background: "#0B1311", foreground: "#D6E2DD", cursor: "#2BD46F", cursorAccent: "#0B1311",
+  selectionBackground: "#2B4A3E", black: "#1E2F2A", brightBlack: "#7D918A", green: "#2BD46F", brightGreen: "#4BE087",
+  yellow: "#FFB454", brightYellow: "#FFC67C", red: "#FF6B6B", brightRed: "#FF8F8F", blue: "#6CB6FF", brightBlue: "#9CCEFF",
+  magenta: "#D2A8FF", brightMagenta: "#E2C5FF", cyan: "#56D4DD", brightCyan: "#8CE5EB", white: "#D6E2DD", brightWhite: "#FFFFFF",
+};
+
+function add(info) {
+  const button = document.createElement("button");
+  button.append(document.createElement("i"), document.createElement("b"), document.createElement("small"));
+  button.onclick = () => show(info.id);
+  $("agents").append(button);
+
+  const box = document.createElement("div");
+  box.className = "pane";
+  $("terminals").append(box);
+  const term = new Terminal({ theme: THEME, fontFamily: "Menlo, monospace", fontSize: 13, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+
+  agents.set(info.id, { info, button, box, term, fit });
+  show(info.id);
+  term.open(box);
+  fit.fit();
+  term.onData((data) => call("write", info.id, data));
+  term.onBinary((data) => call("write", info.id, data));
+  term.onResize(({ cols, rows }) => call("resize", info.id, cols, rows));
+  term.attachCustomKeyEventHandler((event) => !event.metaKey);
+  call("start", info.id, term.cols, term.rows);
+  update(info);
+  term.focus();
+}
+
+function show(id) {
+  active = id;
+  for (const [key, agent] of agents) {
+    agent.box.classList.toggle("active", key === id);
+    agent.button.setAttribute("aria-current", key === id);
+  }
+  render();
+  const agent = agents.get(id);
+  if (agent?.term.element) { agent.fit.fit(); agent.term.focus(); }
+}
+
+function update(info) {
+  const agent = agents.get(info.id);
+  if (!agent) return;
+  agent.info = info;
+  const [, name, state] = agent.button.children;
+  name.textContent = info.name;
+  state.textContent = info.state;
+  const current = info.state === "needs you" ? "waiting" : info.state;
+  for (const kind of ["working", "waiting", "idle", "exited"]) agent.button.classList.toggle(kind, kind === current);
+  render();
+}
+
+function remove(id) {
+  const agent = agents.get(id);
+  if (!agent) return;
+  agent.term.dispose();
+  agent.box.remove();
+  agent.button.remove();
+  agents.delete(id);
+  if (active === id) show(agents.keys().next().value ?? null);
+  render();
+}
+
+function render() {
+  const pending = [...agents.values()].flatMap(({ info }) => info.dangers.map((danger) => ({ ...danger, owner: info.id })));
+  document.body.classList.toggle("danger", pending.length > 0);
+  const count = agents.size;
+  $("summary").textContent = pending.length ? `${pending.length} warning${pending.length > 1 ? "s" : ""}`
+    : count ? `${count} agent${count > 1 ? "s" : ""}, all good` : "No agents yet";
+  $("empty").hidden = count > 0;
+  $("work").hidden = count === 0;
+  const agent = agents.get(active);
+  if (agent) { $("name").textContent = agent.info.name; $("folder").textContent = agent.info.folder; }
+
+  // The agent on screen goes first, then the oldest warning.
+  const next = pending.find((danger) => danger.owner === active) ?? pending[0];
+  const key = next ? `${next.owner}/${next.id}` : null;
+  if (key === (shown && `${shown.owner}/${shown.id}`)) return;
+  shown = next ?? null;
+  $("danger").hidden = !next;
+  if (next) {
+    $("danger-title").textContent = `${next.agent} wants to run something dangerous`;
+    $("danger-command").textContent = next.detail;
+    $("danger-why").textContent = next.why;
+    // A moment of pause, so a click meant for something else cannot approve it.
+    $("allow").disabled = true;
+    setTimeout(() => { $("allow").disabled = false; }, 600);
+  }
+  if (agent?.term.element) requestAnimationFrame(() => agent.fit.fit());
+}
+
+function decide(allow) {
+  if (shown) call("decide", shown.owner, shown.id, allow);
+  agents.get(active)?.term.focus();
+}
+
+function log({ agent, ts, tool, detail, findings }) {
+  const box = $("log");
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+  const row = document.createElement("div");
+  row.className = "row";
+  const time = document.createElement("time");
+  time.textContent = new Date(ts * 1000).toLocaleTimeString("en-GB");
+  const name = document.createElement("span");
+  name.textContent = agent;
+  const what = document.createElement("span");
+  what.textContent = tool === "Bash" ? detail : `${tool} ${detail}`;
+  what.title = detail;
+  row.append(time, name, what);
+  for (const finding of findings) {
+    const why = document.createElement("div");
+    why.className = "why";
+    why.textContent = finding.why;
+    row.append(why);
+  }
+  box.append(row);
+  while (box.children.length > 1000) box.firstChild.remove();
+  if (atEnd) box.scrollTop = box.scrollHeight;
+}
+
+const handlers = {
+  added: ({ agent }) => add(agent),
+  agent: ({ agent }) => update(agent),
+  removed: ({ id }) => remove(id),
+  activity: log,
+  output: ({ id, data }) => agents.get(id)?.term.write(Uint8Array.from(atob(data), (char) => char.charCodeAt(0))),
+};
+
+async function listen() {
+  for (;;) {
+    for (const message of await window.pywebview.api.poll()) {
+      try { handlers[message.kind](message); } catch (error) { console.error(message.kind, error); }
+    }
+  }
+}
+
+const create = () => window.pywebview.api.choose_folder();
+$("new").onclick = create;
+$("first").onclick = create;
+$("close").onclick = () => active && call("close", active);
+$("reject").onclick = () => decide(false);
+$("allow").onclick = () => decide(true);
+document.addEventListener("keydown", (event) => {
+  if (!event.metaKey) return;
+  if (event.key === "t") { event.preventDefault(); create(); }
+  const agent = [...agents.keys()][Number(event.key) - 1];
+  if (agent) { event.preventDefault(); show(agent); }
+});
+new ResizeObserver(() => agents.get(active)?.fit.fit()).observe($("terminals"));
+window.addEventListener("pywebviewready", listen);

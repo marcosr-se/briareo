@@ -1,48 +1,55 @@
-<img src="assets/logo.svg" alt="Coloso de muchos brazos que vigila tres terminales" width="180">
+<img src="assets/logo.svg" alt="A colossus with many arms watching three terminals" width="180">
 
 # Briareo
 
-Consola para manejar varios agentes de Claude Code a la vez y ver qué comandos ejecuta cada uno.
+A macOS app for running several Claude Code agents at once and keeping an eye on what they execute.
 
-- Cada agente corre en su propia terminal. La lista indica si trabaja, si espera tu permiso o si está en reposo.
-- Registro en vivo de las herramientas que usa cada agente.
-- Los comandos delicados se señalan con una explicación de por qué lo son. Los críticos (`curl … | bash`, `rm -rf ~`…) siempre piden confirmación.
+<img src="assets/screenshot.png" alt="Briareo stopping a dangerous command and asking what to do">
 
-<img src="assets/aviso.svg" alt="El coloso con una cabeza naranja que avisa" width="96" align="right">
+- Each agent works in its own terminal and its own folder. The list shows who is working, who is idle and who needs you.
+- Every tool call shows up live in the activity panel.
+- Risky commands come with a short explanation of why they are risky.
+- Critical ones, such as `curl … | bash` or `rm -rf ~`, stop until you press **Reject** or **Allow**. One of the colossus's heads turns orange, in the window and in the Dock, and you get a notification.
 
-Mientras todo va bien, el coloso de la aplicación está en verde. Si un agente intenta algo crítico, una de sus cabezas se pone naranja, el título de la pestaña muestra `⚠` y en macOS llega una notificación. Se apaga cuando el comando termina o lo rechazas.
+In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
 
-En la mitología griega, Briareo era un gigante de cien brazos y cincuenta cabezas: muchos trabajando a la vez.
+## Install
 
-## Uso
-
-Necesita macOS o Linux, [uv](https://docs.astral.sh/uv/) y Claude Code.
+You need macOS, [uv](https://docs.astral.sh/uv/) and [Claude Code](https://code.claude.com/docs).
 
 ```sh
-uv run briareo ~/proyecto-a ~/proyecto-b
+git clone https://github.com/marcosr-se/briareo.git
+cd briareo
+uv run pyinstaller --noconfirm Briareo.spec
+cp -R dist/Briareo.app /Applications/
 ```
 
-Pulsa `ctrl+b` y luego: `c` nuevo agente, `n`/`p` cambiar, `1-9` ir a uno, `l` registro, `x` cerrar, `q` salir.
+To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 
-## Cómo funciona
+`⌘T` starts an agent, and `⌘1` to `⌘9` switch between them.
 
-| Archivo | Qué hace |
+## How it works
+
+| File | What it does |
 |---|---|
-| `pty_session.py` | Abre la pseudoterminal y emula su pantalla con pyte |
-| `terminal.py` | Pinta esa pantalla y le envía el teclado |
-| `events.py` | Hooks de Claude Code: registran cada acción en un archivo JSONL |
-| `rules.py` | Reglas que clasifican los comandos |
-| `coloso.py` | El dibujo del coloso |
-| `app.py` | La interfaz, con Textual |
+| `window.py`, `web/` | The window, the Dock icon and the notifications, with pywebview and xterm.js |
+| `hub.py` | Starts the agents, follows their logs and passes on your answers |
+| `pty_process.py` | Runs each agent in a pseudo-terminal |
+| `events.py` | The Claude Code hooks: they log every action and wait for your answer |
+| `rules.py` | The rules that classify commands |
 
-Los hooks se pasan con `claude --settings`, sin modificar tu configuración. Los registros se guardan en `~/.local/state/briareo`.
+Hooks are passed with `claude --settings`, so your own configuration is not modified. Logs are stored in `~/.local/state/briareo`.
 
-## Límites
+If you don't answer a warning within nine minutes, Claude Code's own permission prompt takes over. It is never approved for you.
 
-Las reglas son patrones de texto: un comando ofuscado puede esquivarlas. No sustituyen a los permisos de Claude Code ni a un sandbox. El registro tapa las credenciales más reconocibles, pero no puede garantizar que las detecte todas.
+## Limits
 
-## Pruebas
+The rules are text patterns, so an obfuscated command can get past them. They do not replace Claude Code's permissions or a sandbox, and a malicious program running under your user could forge an answer. The log hides the most recognisable credentials, but it cannot catch them all.
+
+## Tests
 
 ```sh
 uv run pytest
 ```
+
+[xterm.js](https://xtermjs.org) is included under its MIT license.

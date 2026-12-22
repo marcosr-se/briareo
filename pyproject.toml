@@ -1,19 +1,18 @@
 [project]
 name = "briareo"
-version = "0.1.0"
-description = "Consola para manejar varios agentes a la vez y vigilar lo que ejecutan"
+version = "0.2.0"
+description = "Run several Claude Code agents at once and keep an eye on what they execute"
 readme = "README.md"
 authors = [
     { name = "Marcos Raboso Castañeda", email = "218122818+marcosr-se@users.noreply.github.com" }
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "pyte>=0.8.2",
-    "textual>=8.2.8",
+    "pywebview>=6.2.1",
 ]
 
 [project.scripts]
-briareo = "briareo:main"
+briareo = "briareo.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.10.11,<0.11.0"]
@@ -21,10 +20,9 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "pyinstaller>=6.22.3",
     "pytest>=9.2.0",
-    "pytest-asyncio>=1.5.0",
 ]
 
 [tool.pytest.ini_options]
-asyncio_mode = "auto"
 testpaths = ["tests"]

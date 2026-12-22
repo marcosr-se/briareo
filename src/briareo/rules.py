@@ -1,7 +1,7 @@
-"""Reglas que detectan comandos delicados y explican por qué lo son.
+"""Rules that spot risky commands and explain why they are risky.
 
-Son patrones de texto: avisan de lo evidente, pero un comando ofuscado puede
-esquivarlos. Son una ayuda para mirar mejor, no un aislamiento de seguridad.
+They are text patterns: they catch the obvious cases, but an obfuscated command
+can get past them. They help you look closer; they are not a sandbox.
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-INFO, WARNING, CRITICAL = "info", "aviso", "critico"
+INFO, WARNING, CRITICAL = "info", "warning", "critical"
 _ORDER = {INFO: 0, WARNING: 1, CRITICAL: 2}
 
 
@@ -31,40 +31,40 @@ _RM_FLAGS = (
 )
 
 COMMAND_RULES = (
-    _rule("rm-raiz", CRITICAL,
+    _rule("rm-root", CRITICAL,
           _RM_FLAGS + r"[^;&|\n]*\s[\"']?(?:/|~/?|\$HOME/?|\$\{HOME\}/?)\*?[\"']?(?=\s|$|[;&|])",
-          "Borra sin preguntar tu carpeta personal o el disco entero."),
+          "Deletes your home folder or the whole disk without asking."),
     _rule("rm-rf", WARNING, _RM_FLAGS,
-          "Borrado recursivo sin confirmación: no pasa por la papelera."),
-    _rule("descarga-ejecuta", CRITICAL,
+          "Deletes folders without confirmation. They do not go to the Trash."),
+    _rule("download-and-run", CRITICAL,
           r"\b(?:curl|wget)\b[^;\n]*\|\s*(?:sudo\s+)?(?:env\s+)?(?:ba|z|da)?(?:sh|python[\d.]*|node|perl|ruby)\b",
-          "Ejecuta código de internet sin que nadie lo haya leído."),
-    _rule("shell-inversa", CRITICAL, r"/dev/(?:tcp|udp)/|\bnc(?:at)?\b[^;|\n]*\s-[a-z]*e\b",
-          "Patrón de shell inversa: daría control de tu equipo a otra máquina."),
-    _rule("disco", CRITICAL, r"\bmkfs\b|\bdd\b[^;|\n]*\bof=/dev/|\bdiskutil\s+erase",
-          "Sobrescribe o formatea un disco."),
-    _rule("base64-ejecuta", CRITICAL,
+          "Runs code from the internet that nobody has read."),
+    _rule("reverse-shell", CRITICAL, r"/dev/(?:tcp|udp)/|\bnc(?:at)?\b[^;|\n]*\s-[a-z]*e\b",
+          "Looks like a reverse shell, which gives another machine control of yours."),
+    _rule("disk", CRITICAL, r"\bmkfs\b|\bdd\b[^;|\n]*\bof=/dev/|\bdiskutil\s+erase",
+          "Overwrites or formats a disk."),
+    _rule("base64-and-run", CRITICAL,
           r"\bbase64\b[^;\n]*(?:-d|--decode)[^;\n]*\|\s*(?:ba|z|da)?sh\b",
-          "Ejecuta un comando codificado: es una forma típica de esconderlo."),
+          "Runs an encoded command, a common way to hide what it does."),
     _rule("sudo", WARNING, r"(?:^|[;&|]\s*)sudo\b",
-          "Pide permisos de administrador: un error afecta a todo el sistema."),
-    _rule("push-forzado", WARNING, r"\bgit\s+push\b[^;&|\n]*\s(?:--force|-f)(?![\w-])",
-          "Reescribe el historial remoto y puede perder commits de otros."),
-    _rule("git-descarta", WARNING, r"\bgit\s+(?:reset\s+--hard|clean\s+-[a-z]*f)",
-          "Descarta cambios sin guardar; no siempre se pueden recuperar."),
-    _rule("permisos-777", WARNING, r"\bchmod\b[^;&|\n]*\b0?777\b",
-          "Cualquier usuario del equipo podría modificar esos archivos."),
-    _rule("persistencia", WARNING, r"\bcrontab\b|\blaunchctl\s+(?:load|bootstrap)\b",
-          "Deja algo programado que seguirá ejecutándose después."),
-    _rule("sube-datos", WARNING,
+          "Asks for administrator rights, so a mistake affects the whole system."),
+    _rule("force-push", WARNING, r"\bgit\s+push\b[^;&|\n]*\s(?:--force|-f)(?![\w-])",
+          "Rewrites remote history and can lose other people's commits."),
+    _rule("git-discard", WARNING, r"\bgit\s+(?:reset\s+--hard|clean\s+-[a-z]*f)",
+          "Discards uncommitted changes, which may not be recoverable."),
+    _rule("chmod-777", WARNING, r"\bchmod\b[^;&|\n]*\b0?777\b",
+          "Lets any user on this computer change those files."),
+    _rule("persistence", WARNING, r"\bcrontab\b|\blaunchctl\s+(?:load|bootstrap)\b",
+          "Schedules something that keeps running afterwards."),
+    _rule("upload-file", WARNING,
           r"\bcurl\b[^;|\n]*\s(?:-d|--data(?:-\w+)?|-F|--form|-T|--upload-file)[\s=]?[\"']?[^\s]*@",
-          "Envía el contenido de un archivo a un servidor."),
+          "Sends the contents of a file to a server."),
 )
 
 SENSITIVE_PATH = _rule(
-    "secretos", WARNING,
+    "secrets", WARNING,
     r"(?:^|[/\s\"'=@])(?:\.env(?!\.example|\.sample|\w)|\.ssh/|\.aws/credentials|\.netrc\b|id_(?:rsa|ed25519)\b(?!\.pub))",
-    "Toca un archivo que suele guardar contraseñas o claves.",
+    "Touches a file that usually holds passwords or keys.",
 )
 
 
@@ -76,7 +76,7 @@ class Finding:
 
 
 def assess(tool: str, tool_input: dict) -> list[Finding]:
-    """Evalúa una llamada a herramienta; lo más grave va primero."""
+    """Assess a tool call, most serious finding first."""
     if tool == "Bash":
         text = str(tool_input.get("command", ""))
         rules = (*COMMAND_RULES, SENSITIVE_PATH)
@@ -84,7 +84,7 @@ def assess(tool: str, tool_input: dict) -> list[Finding]:
         text = str(tool_input.get("file_path") or tool_input.get("path") or "")
         rules = (SENSITIVE_PATH,)
     found = [Finding(r.id, r.level, r.why) for r in rules if r.pattern.search(text)]
-    if any(f.rule == "rm-raiz" for f in found):
+    if any(f.rule == "rm-root" for f in found):
         found = [f for f in found if f.rule != "rm-rf"]
     return sorted(found, key=lambda f: -_ORDER[f.level])
 
@@ -97,7 +97,7 @@ _SECRETS = (
 
 
 def redact(text: str) -> str:
-    """Tapa las credenciales reconocibles antes de escribirlas en el registro."""
+    """Hide recognisable credentials before they are written to the log."""
     for pattern in _SECRETS:
-        text = pattern.sub(r"\1[oculto]", text)
+        text = pattern.sub(r"\1[hidden]", text)
     return text

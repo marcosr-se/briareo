@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Briareo</title>
+<style>/*{{css}}*/</style>
+</head>
+<body>
+<aside>
+  <header>
+    <div id="logo"><div class="calm">{{logo}}</div><div class="alert">{{alert}}</div></div>
+    <div><h1>briareo</h1><p id="summary" role="status">No agents yet</p></div>
+  </header>
+  <nav id="agents" aria-label="Agents"></nav>
+  <button id="new" title="New agent (⌘T)"><span aria-hidden="true">+</span> New agent</button>
+</aside>
+<main>
+  <section id="empty">
+    <div class="art">{{logo}}</div>
+    <h2>Start your first agent</h2>
+    <p>Pick a project folder. Claude Code opens there, and Briareo watches what it runs.</p>
+    <button id="first" class="primary">Choose folder…</button>
+  </section>
+  <section id="work" hidden>
+    <div id="bar"><strong id="name"></strong><span id="folder"></span><button id="close">Close agent</button></div>
+    <div id="danger" role="alertdialog" aria-labelledby="danger-title" hidden>
+      <div class="art">{{alert}}</div>
+      <div class="body">
+        <h2 id="danger-title"></h2>
+        <pre id="danger-command"></pre>
+        <p id="danger-why"></p>
+        <div class="actions"><button id="reject" class="primary">Reject</button><button id="allow">Allow</button></div>
+      </div>
+    </div>
+    <div id="terminals"></div>
+    <div id="activity"><h3>Activity</h3><div id="log"></div></div>
+  </section>
+</main>
+<script>/*{{js}}*/</script>
+</body>
+</html>

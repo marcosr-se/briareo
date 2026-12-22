@@ -1,27 +1,25 @@
 from __future__ import annotations
 
 import argparse
-import shlex
-import shutil
+import sys
 from pathlib import Path
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Maneja varios agentes a la vez y vigila lo que ejecutan.")
-    parser.add_argument("carpetas", nargs="*", type=Path, default=[Path.cwd()],
-                        help="una carpeta por agente (por defecto, la actual)")
-    parser.add_argument("--comando", help="programa que lanzar en vez de claude (sin registro de actividad)")
-    args = parser.parse_args()
+    # Claude Code calls this on every event, so it skips loading the window.
+    if len(sys.argv) == 3 and sys.argv[1] == "--hook":
+        from .events import hook_main
 
-    folders = [folder.expanduser().resolve() for folder in args.carpetas]
+        hook_main(Path(sys.argv[2]))
+        return
+
+    parser = argparse.ArgumentParser(prog="briareo", description="Run several Claude Code agents at once.")
+    parser.add_argument("folders", nargs="*", type=Path, help="one folder per agent")
+    folders = [folder.expanduser().resolve() for folder in parser.parse_args().folders]
     for folder in folders:
         if not folder.is_dir():
-            parser.error(f"no existe la carpeta {folder}")
-    command = shlex.split(args.comando) if args.comando else None
-    program = command[0] if command else "claude"
-    if shutil.which(program) is None:
-        parser.error(f"no encuentro «{program}» en el PATH")
+            parser.error(f"folder not found: {folder}")
 
-    from .app import Console, default_log_dir
+    from .window import run
 
-    Console(folders, default_log_dir(), command).run()
+    run(folders)

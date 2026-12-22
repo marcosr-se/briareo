@@ -1,5 +1,1 @@
-"""Consola para manejar varios agentes a la vez y vigilar lo que ejecutan."""
-
-from .cli import main
-
-__all__ = ["main"]
+"""Run several Claude Code agents at once and keep an eye on what they execute."""

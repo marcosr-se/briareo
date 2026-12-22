@@ -1,14 +1,16 @@
-"""Puente entre Claude Code y la consola.
+"""The bridge between Claude Code and Briareo.
 
-Cada agente arranca con sus propios hooks (``claude --settings``), así que la
-configuración personal del usuario no se toca. El hook añade una línea JSON al
-registro de ese agente y la consola la lee.
+Every agent starts with its own hooks (``claude --settings``), so your personal
+configuration is never touched. The hook appends one JSON line per event to that
+agent's log, and Briareo reads it. Before a critical command, the hook also waits
+for you to press Reject or Allow in the window.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -22,20 +24,38 @@ HOOK_EVENTS = (
     "Interrupt", "Stop", "SessionEnd",
 )
 
-WORKING, WAITING, IDLE, EXITED = "trabajando", "te espera", "en reposo", "cerrado"
+WORKING, WAITING, IDLE, EXITED = "working", "needs you", "idle", "exited"
+
+# If the hook ran out of time, Claude Code would go on without its answer. That is
+# why it stops waiting earlier and hands the question over to Claude Code's prompt.
+HOOK_TIMEOUT = 600
+ANSWER_TIMEOUT = 540
+MAX_DETAIL = 20_000
+
+
+def hook_command(log: Path) -> str:
+    if getattr(sys, "frozen", False):
+        # The packaged app carries a small console twin, so hooks never touch the Dock.
+        return shlex.join([str(Path(sys.executable).with_name("briareo-hook")), "--hook", str(log)])
+    return shlex.join([sys.executable, "-m", "briareo", "--hook", str(log)])
 
 
 def settings_for(log: Path) -> str:
-    """Ajustes de sesión que conectan los hooks de un agente con su registro."""
-    command = shlex.join([sys.executable, "-m", "briareo.events", str(log)])
-    entry = [{"hooks": [{"type": "command", "command": command, "timeout": 10}]}]
-    return json.dumps({"hooks": {name: entry for name in HOOK_EVENTS}})
+    """Session settings that connect an agent's hooks to its log."""
+    def entry(name: str) -> list:
+        timeout = HOOK_TIMEOUT if name == "PreToolUse" else 10
+        return [{"hooks": [{"type": "command", "command": hook_command(log), "timeout": timeout}]}]
+
+    return json.dumps({"hooks": {name: entry(name) for name in HOOK_EVENTS}})
 
 
-def summarize(tool: str, tool_input: dict) -> str:
+def summarize(tool_input: dict) -> str:
     for key in ("command", "file_path", "path", "url", "pattern", "query", "description"):
         if tool_input.get(key):
-            return redact(str(tool_input[key]))[:2000]
+            text = redact(str(tool_input[key]))
+            if len(text) > MAX_DETAIL:
+                text = f"{text[:MAX_DETAIL]}\n[{len(text) - MAX_DETAIL} more characters not shown]"
+            return text
     return ""
 
 
@@ -48,7 +68,7 @@ def build_event(payload: dict) -> dict:
         tool, tool_input = payload.get("tool_name", ""), payload.get("tool_input") or {}
         event |= {
             "tool": tool,
-            "detail": summarize(tool, tool_input),
+            "detail": summarize(tool_input),
             "findings": [vars(f) for f in assess(tool, tool_input)],
         }
     elif name == "Notification":
@@ -56,8 +76,14 @@ def build_event(payload: dict) -> dict:
     return event
 
 
+def critical_reason(event: dict) -> str:
+    return " ".join(f["why"] for f in event.get("findings", []) if f["level"] == CRITICAL)
+
+
 def state_after(event: dict, current: str) -> str:
     match event.get("event"):
+        case "PreToolUse" if critical_reason(event):
+            return WAITING
         case "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":
             return WORKING
         case "Stop" | "Interrupt" | "SessionStart":
@@ -66,24 +92,7 @@ def state_after(event: dict, current: str) -> str:
             return WAITING
         case "Notification" if event.get("kind") == "permission_prompt":
             return WAITING
-        case "SessionEnd":
-            return EXITED
     return current
-
-
-def update_dangers(event: dict, dangers: dict[str, str]) -> bool:
-    """Apunta los comandos críticos sin resolver. Devuelve True si hay uno nuevo."""
-    match event.get("event"):
-        case "PreToolUse":
-            for finding in event.get("findings", []):
-                if finding["level"] == CRITICAL:
-                    dangers[event.get("id", "")] = finding["why"]
-                    return True
-        case "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":
-            dangers.pop(event.get("id", ""), None)
-        case "UserPromptSubmit" | "Interrupt" | "Stop" | "SessionStart" | "SessionEnd":
-            dangers.clear()
-    return False
 
 
 def append(log: Path, event: dict) -> None:
@@ -93,7 +102,7 @@ def append(log: Path, event: dict) -> None:
 
 
 class LogReader:
-    """Lee solo las líneas nuevas y completas de un registro."""
+    """Reads only the new, complete lines of a log."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -117,19 +126,53 @@ class LogReader:
         return events
 
 
-def hook_main() -> None:
+def answer_path(log: Path, tool_use_id: str) -> Path:
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", tool_use_id) or "unknown"
+    return log.with_suffix(".answers") / safe
+
+
+def write_answer(log: Path, tool_use_id: str, allow: bool) -> None:
+    path = answer_path(log, tool_use_id)
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text("allow" if allow else "deny")
+    temporary.replace(path)
+
+
+def wait_for_answer(log: Path, tool_use_id: str, timeout: float) -> str:
+    """Returns "allow" or "deny", or "ask" when nobody answered in time."""
+    path = answer_path(log, tool_use_id)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and os.getppid() != 1:
+        try:
+            answer = path.read_text()
+            path.unlink()
+            return answer if answer in ("allow", "deny") else "ask"
+        except FileNotFoundError:
+            time.sleep(0.1)
+    return "ask"
+
+
+def _print_decision(decision: str, reason: str) -> None:
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": decision,
+        "permissionDecisionReason": reason,
+    }}))
+
+
+def hook_main(log: Path, timeout: float = ANSWER_TIMEOUT) -> None:
     payload = json.load(sys.stdin)
-    event = build_event(payload)
-    append(Path(sys.argv[1]), event)
-    critical = [f for f in event.get("findings", []) if f["level"] == CRITICAL]
-    if critical:
-        # "ask" obliga a que decida una persona; no aprueba ni bloquea por su cuenta.
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "ask",
-            "permissionDecisionReason": " ".join(f["why"] for f in critical),
-        }}, ensure_ascii=False))
-
-
-if __name__ == "__main__":
-    hook_main()
+    try:
+        event = build_event(payload)
+        append(log, event)
+        if reason := critical_reason(event):
+            decision = wait_for_answer(log, event.get("id", ""), timeout)
+            if decision == "deny":
+                reason = f"The user rejected this command in Briareo. {reason}"
+            _print_decision(decision, reason)
+    except Exception as error:
+        # Never let a failure here turn into a silent approval.
+        if payload.get("hook_event_name") != "PreToolUse":
+            raise
+        _print_decision("ask", f"Briareo could not check this command: {error}")

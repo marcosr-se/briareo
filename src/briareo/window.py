@@ -1,0 +1,138 @@
+"""The Briareo window: a web page inside a native macOS window."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import webview
+
+from .hub import Hub, default_log_dir
+
+WEB = Path(__file__).parent / "web"
+BACKGROUND = "#0B1311"
+
+
+def page() -> str:
+    def read(name: str) -> str:
+        return (WEB / name).read_text(encoding="utf-8")
+
+    html = read("index.html")
+    html = html.replace("{{logo}}", read("logo.svg")).replace("{{alert}}", read("alert.svg"))
+    html = html.replace("/*{{css}}*/", read("vendor/xterm.css") + read("style.css"))
+    scripts = ";\n".join(read(name) for name in ("vendor/xterm.js", "vendor/addon-fit.js", "app.js"))
+    return html.replace("/*{{js}}*/", scripts.replace("</script", "<\\/script"))
+
+
+def notify(title: str, message: str) -> None:
+    """A system notification. The texts travel as arguments, never as code."""
+    script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+    subprocess.Popen(["/usr/bin/osascript", "-e", script, title, message], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+class Dock:
+    """The Dock icon: the colossus, with an orange head while something needs you."""
+
+    def __init__(self) -> None:
+        self._alert: bool | None = None
+
+    def show(self, alert: bool, bounce: bool = False) -> None:
+        if sys.platform != "darwin":
+            return
+        import AppKit
+        from PyObjCTools import AppHelper
+
+        def change() -> None:
+            app = AppKit.NSApplication.sharedApplication()
+            if alert != self._alert:
+                self._alert = alert
+                path = WEB / ("dock-alert.png" if alert else "dock.png")
+                app.setApplicationIconImage_(AppKit.NSImage.alloc().initWithContentsOfFile_(str(path)))
+            if bounce:
+                app.requestUserAttention_(AppKit.NSCriticalRequest)
+
+        AppHelper.callAfter(change)
+
+
+class Api:
+    """What the page can ask for. Names starting with _ are not exposed to it."""
+
+    def __init__(self, folders: list[Path]) -> None:
+        self._folders = folders
+        self._dock = Dock()
+        self._hub = Hub(default_log_dir(), on_alarm=self._alarm)
+        self._window: webview.Window | None = None
+        self._last_folder = str(Path.home())
+
+    def _alarm(self, pending: int, new: dict | None) -> None:
+        self._dock.show(pending > 0, bounce=new is not None)
+        if new:
+            notify(f"{new['agent']} wants to run something dangerous", new["why"])
+
+    def _count(self) -> None:
+        # Ask before quitting only if that would stop an agent.
+        self._window.confirm_close = self._hub.running() > 0
+
+    def poll(self) -> list[dict]:
+        folders, self._folders = self._folders, []
+        for folder in folders:
+            self._hub.add(folder)
+        messages = self._hub.poll()
+        self._count()
+        return messages
+
+    def choose_folder(self) -> None:
+        chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=self._last_folder)
+        if chosen:
+            folder = Path(chosen[0])
+            self._last_folder = str(folder.parent)
+            self._hub.add(folder)
+
+    def start(self, agent_id: str, cols: int, rows: int) -> None:
+        self._hub.start(agent_id, int(cols), int(rows))
+        self._count()
+
+    def write(self, agent_id: str, text: str) -> None:
+        self._hub.write(agent_id, text)
+
+    def resize(self, agent_id: str, cols: int, rows: int) -> None:
+        self._hub.resize(agent_id, int(cols), int(rows))
+
+    def decide(self, agent_id: str, tool_use_id: str, allow: bool) -> None:
+        self._hub.decide(agent_id, tool_use_id, allow is True)
+
+    def close(self, agent_id: str) -> None:
+        self._hub.close(agent_id)
+
+
+def _dress(window: webview.Window) -> None:
+    """Make the title bar blend in with the page."""
+    if sys.platform != "darwin":
+        return
+    import AppKit
+    from PyObjCTools import AppHelper
+
+    def change() -> None:
+        native = window.native
+        native.setAppearance_(AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua))
+        native.setTitlebarAppearsTransparent_(True)
+        native.setTitleVisibility_(AppKit.NSWindowTitleHidden)
+        native.setBackgroundColor_(AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(11 / 255, 19 / 255, 17 / 255, 1))
+
+    AppHelper.callAfter(change)
+
+
+def run(folders: list[Path], after_start=None) -> None:
+    api = Api(folders)
+    window = webview.create_window(
+        "Briareo", html=page(), js_api=api, width=1240, height=780, min_size=(720, 460),
+        background_color=BACKGROUND, text_select=True,
+        localization={"global.quitConfirmation": "Quit Briareo? Running agents will stop.",
+                      "global.quit": "Quit", "global.cancel": "Cancel"},
+    )
+    api._window = window
+    window.events.shown += lambda: (_dress(window), api._dock.show(False))
+    window.events.closed += api._hub.close_all
+    webview.start(after_start, (window, api) if after_start else None)

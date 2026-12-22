@@ -4,26 +4,42 @@ import subprocess
 import sys
 
 from briareo.events import (
-    HOOK_EVENTS, IDLE, WAITING, WORKING, LogReader, settings_for, state_after, update_dangers,
+    HOOK_EVENTS, IDLE, WAITING, WORKING, LogReader, answer_path, settings_for, state_after, write_answer,
 )
 
-
-def run_hook(log, payload):
-    return subprocess.run([sys.executable, "-m", "briareo.events", str(log)],
-                          input=json.dumps(payload), text=True, capture_output=True, check=True)
+CALL = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "toolu_1"}
+RISKY = CALL | {"tool_input": {"command": "rm -rf ~"}}
 
 
-def test_hook_registra_y_pide_confirmacion(tmp_path):
+def run_hook(log, payload, timeout=540):
+    code = f"from pathlib import Path; from briareo.events import hook_main; hook_main(Path({str(log)!r}), {timeout})"
+    done = subprocess.run([sys.executable, "-c", code], input=json.dumps(payload), text=True,
+                          capture_output=True, check=True)
+    return json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"] if done.stdout else None
+
+
+def test_hook_logs_and_uses_your_answer(tmp_path):
     log = tmp_path / "a.jsonl"
-    call = {"hook_event_name": "PreToolUse", "tool_name": "Bash"}
-    assert run_hook(log, call | {"tool_input": {"command": "ls"}}).stdout == ""
-    out = run_hook(log, call | {"tool_input": {"command": "rm -rf ~"}}).stdout
-    assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "ask"
-    assert [e["detail"] for e in LogReader(log).read_new()] == ["ls", "rm -rf ~"]
+    assert run_hook(log, CALL | {"tool_input": {"command": "ls"}}) is None
+    for allow, decision in ((True, "allow"), (False, "deny")):
+        write_answer(log, "toolu_1", allow)
+        assert run_hook(log, RISKY) == decision
+        assert not answer_path(log, "toolu_1").exists()
+    assert [e["detail"] for e in LogReader(log).read_new()] == ["ls", "rm -rf ~", "rm -rf ~"]
     assert stat.S_IMODE(log.stat().st_mode) == 0o600
 
 
-def test_lector_espera_lineas_completas(tmp_path):
+def test_no_answer_or_a_failure_never_approves(tmp_path):
+    assert run_hook(tmp_path / "a.jsonl", RISKY, timeout=0) == "ask"
+    assert run_hook(tmp_path / "missing" / "a.jsonl", RISKY) == "ask"
+
+
+def test_answer_stays_in_its_folder(tmp_path):
+    log = tmp_path / "a.jsonl"
+    assert answer_path(log, "../../x").parent == tmp_path / "a.answers"
+
+
+def test_reader_waits_for_complete_lines(tmp_path):
     log = tmp_path / "a.jsonl"
     reader = LogReader(log)
     assert reader.read_new() == []
@@ -34,27 +50,12 @@ def test_lector_espera_lineas_completas(tmp_path):
     assert reader.read_new() == [{"a": 2}]
 
 
-def test_estados():
+def test_states():
     assert state_after({"event": "UserPromptSubmit"}, IDLE) == WORKING
-    assert state_after({"event": "Notification", "kind": "permission_prompt"}, WORKING) == WAITING
+    assert state_after({"event": "PermissionRequest"}, WORKING) == WAITING
     assert state_after({"event": "Notification", "kind": "idle_prompt"}, IDLE) == IDLE
     assert state_after({"event": "Stop"}, WORKING) == IDLE
 
 
-def test_ajustes_validos(tmp_path):
+def test_settings_cover_every_event(tmp_path):
     assert set(json.loads(settings_for(tmp_path / "a b"))["hooks"]) == set(HOOK_EVENTS)
-
-
-def test_peligro_hasta_que_se_resuelve():
-    risky = {"event": "PreToolUse", "id": "1", "findings": [{"level": "critico", "why": "x"}]}
-    dangers = {}
-    assert update_dangers(risky, dangers)
-    # Otro comando en paralelo no apaga el aviso.
-    assert not update_dangers({"event": "PreToolUse", "id": "2", "findings": []}, dangers)
-    update_dangers({"event": "PostToolUse", "id": "2"}, dangers)
-    assert dangers == {"1": "x"}
-    for end in ({"event": "PostToolUse", "id": "1"}, {"event": "PostToolUseFailure", "id": "1"},
-                {"event": "Interrupt"}, {"event": "Stop"}):
-        update_dangers(risky, dangers)
-        update_dangers(end, dangers)
-        assert dangers == {}
