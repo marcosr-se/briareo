@@ -198,7 +198,15 @@ function renderOffers(offers) {
   }));
 }
 
+// Quiet is decided and remembered by Briareo. Here it is only shown and changed.
+function renderQuiet(quiet) {
+  $("quiet").setAttribute("aria-checked", quiet);
+  $("quiet-note").hidden = !quiet;
+}
+const toggleQuiet = () => call("quiet", $("quiet").getAttribute("aria-checked") !== "true");
+
 const handlers = {
+  quiet: (message) => renderQuiet(message.quiet),
   offers: (message) => renderOffers(message.offers),
   usage: (message) => { usage = message.usage; renderUsage(); },
   added: ({ agent }) => add(agent),
@@ -219,6 +227,7 @@ async function listen() {
       render();
       handlers.usage(snapshot);
       handlers.offers(snapshot);
+      handlers.quiet(snapshot);
       let messages;
       while ((messages = await window.pywebview.api.poll(snapshot.page))) {
         for (const message of messages) {
@@ -238,12 +247,14 @@ const create = () => window.pywebview.api.choose_folder();
 $("new").onclick = create;
 $("first").onclick = create;
 $("close").onclick = () => active && call("close", active);
+$("quiet").onclick = toggleQuiet;
 $("dismiss").onclick = () => call("dismiss");
 $("reject").onclick = () => decide(false);
 $("allow").onclick = () => decide(true);
 document.addEventListener("keydown", (event) => {
   if (!event.metaKey) return;
   if (event.key === "t") { event.preventDefault(); create(); }
+  if (event.key === "d") { event.preventDefault(); if (!event.repeat) toggleQuiet(); }
   const agent = [...agents.keys()][Number(event.key) - 1];
   if (agent) { event.preventDefault(); show(agent); }
 });

@@ -61,8 +61,17 @@ nav .waiting small, nav .unwatched small { color: var(--amber); }
 .meter progress::-webkit-progress-value { background: var(--green); border-radius: 3px; }
 .meter.high b { color: var(--amber); }
 .meter.high progress::-webkit-progress-value { background: var(--amber); }
-#new { border: 0; text-align: left; color: var(--muted); padding: 9px 12px; }
-#new:hover { color: var(--text); }
+#foot { display: flex; gap: 4px; }
+#foot button { border: 0; color: var(--muted); padding: 9px 12px; white-space: nowrap; }
+#foot button:hover { color: var(--text); }
+#new { flex: 1; text-align: left; }
+#quiet { display: flex; align-items: center; gap: 8px; }
+#quiet i { width: 26px; height: 16px; padding: 3px; border-radius: 8px; background: var(--line); }
+#quiet i::before { content: ""; display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+#foot #quiet[aria-checked="true"] { background: var(--panel); color: var(--text); }
+#quiet[aria-checked="true"] i { background: var(--green); }
+#quiet[aria-checked="true"] i::before { margin-left: 10px; background: var(--bg); }
+#quiet-note { padding: 0 12px 8px; font-size: 12px; color: var(--muted); }
 
 main { flex: 1; min-width: 0; display: flex; }
 #empty { margin: auto; max-width: 400px; text-align: center; padding: 24px; }
@@ -98,5 +107,10 @@ h2 { font-size: 19px; font-weight: 600; }
 #log span { overflow: hidden; text-overflow: ellipsis; }
 #log .why { grid-column: 3; white-space: normal; font-family: -apple-system, sans-serif; color: var(--amber); }
 .xterm-viewport { background: transparent !important; }
-@media (max-width: 860px) { aside { width: 208px; } #logo { width: 48px; height: 48px; } }
-@media (max-height: 560px) { #activity { display: none; } }
+@media (max-width: 860px) { aside { width: 208px; } #logo { width: 48px; height: 48px; } #foot button { padding: 9px 8px; } }
+@media (max-height: 560px) {
+  #activity, #quiet-note, #usage h3 { display: none; }
+  header { padding-bottom: 10px; }
+  #logo { width: 48px; height: 48px; }
+  .meter { margin-bottom: 8px; }
+}

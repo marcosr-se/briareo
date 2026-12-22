@@ -12,6 +12,7 @@ A macOS app for running several Claude Code agents at once and keeping an eye on
 - Every tool call shows up live in the activity panel.
 - Risky commands come with a short explanation of why they are risky.
 - Critical ones, such as `curl … | bash` or `rm -rf ~`, stop until you press **Reject** or **Allow**. One of the colossus's heads turns orange, in the window and in the Dock, and you get a notification.
+- **Quiet** keeps the warnings from interrupting you: no sound, no bouncing and no notifications. They still turn the icon and the window orange, and they still wait for your answer.
 
 In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
 
@@ -28,7 +29,7 @@ cp -R dist/Briareo.app /Applications/
 
 To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 
-`⌘T` starts an agent, and `⌘1` to `⌘9` switch between them.
+`⌘T` starts an agent, `⌘1` to `⌘9` switch between them, and `⌘D` turns Quiet on or off.
 
 ## How it works
 
@@ -38,7 +39,7 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 | `hub.py` | Starts the agents, follows their logs and passes on your answers |
 | `pty_process.py` | Runs each agent in a pseudo-terminal |
 | `events.py` | The Claude Code hooks: they log every action and wait for your answer |
-| `saved.py` | Keeps the list of conversations to offer next time |
+| `saved.py` | Keeps the list of conversations to offer next time, and whether Quiet is on |
 | `usage.py` | Reads the subscription usage that Claude Code reports |
 | `rules.py` | The rules that classify commands |
 
@@ -49,7 +50,7 @@ Conversations are resumed with `claude --resume`, in the same folder. Briareo of
 What Briareo stores is in `~/.local/state/briareo`, readable only by you:
 
 - The log of each agent: its actions and the commands it ran.
-- `state.json`: the folder and the session id of each conversation to offer, and nothing of what was said. An entry is removed when you close the agent or dismiss the offer. If two copies of Briareo are open, only the first one uses this file.
+- `state.json`: the folder and the session id of each conversation to offer, and nothing of what was said. It also remembers whether Quiet is on. A conversation is removed when you close the agent or dismiss the offer; the Quiet setting stays. If two copies of Briareo are open, only the first one uses this file: the second starts with Quiet off, and forgets your choice when it ends.
 - `usage.json`: the latest usage figures.
 
 If you don't answer a warning within nine minutes, Claude Code's own permission prompt takes over. It is never approved for you.

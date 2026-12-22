@@ -23,7 +23,11 @@
     <div class="meter" id="usage-session" hidden><span>Session</span><b></b><progress max="100" aria-label="Session usage"></progress><small></small></div>
     <div class="meter" id="usage-week" hidden><span>Week</span><b></b><progress max="100" aria-label="Weekly usage"></progress><small></small></div>
   </section>
-  <button id="new" title="New agent (⌘T)"><span aria-hidden="true">+</span> New agent</button>
+  <p id="quiet-note" hidden>No sound, bouncing or notifications. Warnings still show here and in the Dock icon.</p>
+  <div id="foot">
+    <button id="new" title="New agent (⌘T)"><span aria-hidden="true">+</span> New agent</button>
+    <button id="quiet" role="switch" aria-checked="false" aria-describedby="quiet-note" title="Quiet (⌘D): no sound, bouncing or notifications. Warnings still show here and in the Dock icon.">Quiet<i></i></button>
+  </div>
 </aside>
 <main>
   <section id="empty" hidden>
