@@ -30,7 +30,69 @@ def test_notification_drops_control_characters(sent):
     assert sent[0][-2:] == ["a[2Jbñ 🚀", "why"]
 
 
-def test_long_agent_names_are_cut(sent):
-    api = SimpleNamespace(_dock=SimpleNamespace(show=lambda *args, **options: None))
-    window.Api._alarm(api, 1, {"agent": "x" * 300, "why": "why"})
+NEW = {"agent": "a", "why": "why"}
+
+
+@pytest.fixture
+def noted_api(tmp_path, monkeypatch):
+    """The real Api with a Dock that only notes what it is asked."""
+    dock = []
+    monkeypatch.setattr(window, "default_log_dir", lambda: tmp_path)
+    monkeypatch.setattr(window, "Dock", lambda: SimpleNamespace(
+        show=lambda alert: dock.append(("show", alert)), bounce=lambda: dock.append("bounce"),
+        settle=lambda: dock.append("settle")))
+    api = window.Api([])
+    yield api, dock
+    api._hub.close_all()
+
+
+def test_long_agent_names_are_cut(noted_api, sent):
+    api, _ = noted_api
+    api._alarm(1, NEW | {"agent": "x" * 300})
     assert sent[0][-2:] == ["x" * 80 + " wants to run something dangerous", "why"]
+
+
+def test_in_quiet_a_warning_only_changes_the_icon(noted_api, sent):
+    api, dock = noted_api
+    api.quiet(True)
+    api._alarm(1, NEW)
+    api._alarm(0, None)
+    assert dock == ["settle", ("show", True), ("show", False)] and sent == []
+
+
+def test_leaving_quiet_only_calls_you_for_what_comes_next(noted_api, sent):
+    api, dock = noted_api
+    api.quiet(True)
+    api._alarm(1, NEW)
+    dock.clear()
+    api.quiet(False)
+    api._alarm(1, None)
+    assert dock == [("show", True)] and sent == []
+    api._alarm(2, NEW)
+    assert dock == [("show", True), ("show", True), "bounce"] and len(sent) == 1
+
+
+@pytest.mark.parametrize("value", [None, 1, "true", "", [], {}])
+def test_only_true_turns_quiet_on(noted_api, value):
+    api, dock = noted_api
+    api.quiet(value)
+    assert api.snapshot()["quiet"] is False and dock == []
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="there is only a Dock on macOS")
+def test_turning_quiet_on_stops_the_icon_that_is_jumping(monkeypatch):
+    import AppKit
+    from PyObjCTools import AppHelper
+    calls, later = [], []
+    app = SimpleNamespace(requestUserAttention_=lambda kind: calls.append(kind) or len(calls),
+                          cancelUserAttentionRequest_=lambda request: calls.append(f"cancel {request}"))
+    monkeypatch.setattr(AppKit, "NSApplication", SimpleNamespace(sharedApplication=lambda: app))
+    monkeypatch.setattr(AppHelper, "callAfter", later.append)
+    dock = window.Dock()
+    dock.bounce()
+    dock.bounce()
+    dock.settle()
+    dock.settle()
+    for change in later:
+        change()
+    assert calls == [AppKit.NSCriticalRequest, AppKit.NSCriticalRequest, "cancel 2", "cancel 1"]

@@ -41,8 +41,9 @@ class Dock:
 
     def __init__(self) -> None:
         self._alert: bool | None = None
+        self._requests: list[int] = []  # the bounces asked for, only used in the main thread
 
-    def show(self, alert: bool, bounce: bool = False) -> None:
+    def show(self, alert: bool) -> None:
         if sys.platform != "darwin":
             return
         import AppKit
@@ -54,8 +55,29 @@ class Dock:
                 self._alert = alert
                 path = WEB / ("dock-alert.png" if alert else "dock.png")
                 app.setApplicationIconImage_(AppKit.NSImage.alloc().initWithContentsOfFile_(str(path)))
-            if bounce:
-                app.requestUserAttention_(AppKit.NSCriticalRequest)
+
+        AppHelper.callAfter(change)
+
+    def bounce(self) -> None:
+        """Jump until you open the window."""
+        if sys.platform != "darwin":
+            return
+        import AppKit
+        from PyObjCTools import AppHelper
+
+        AppHelper.callAfter(lambda: self._requests.append(
+            AppKit.NSApplication.sharedApplication().requestUserAttention_(AppKit.NSCriticalRequest)))
+
+    def settle(self) -> None:
+        """Stop jumping. It runs after any bounce asked for before it."""
+        if sys.platform != "darwin":
+            return
+        import AppKit
+        from PyObjCTools import AppHelper
+
+        def change() -> None:
+            while self._requests:
+                AppKit.NSApplication.sharedApplication().cancelUserAttentionRequest_(self._requests.pop())
 
         AppHelper.callAfter(change)
 
@@ -71,9 +93,20 @@ class Api:
         self._last_folder = str(Path.home())
 
     def _alarm(self, pending: int, new: dict | None) -> None:
-        self._dock.show(pending > 0, bounce=new is not None)
+        self._dock.show(pending > 0)
         if new:
-            notify(f"{new['agent'][:MAX_NAME]} wants to run something dangerous", new["why"])
+            self._interrupt(f"{new['agent'][:MAX_NAME]} wants to run something dangerous", new["why"])
+
+    def _interrupt(self, title: str, message: str) -> None:
+        """Call you from whatever you are doing. Everything that does so must go through here.
+
+        Quiet stops it here and nowhere else: the icon and the window show the warning anyway.
+        What is skipped is not kept for later.
+        """
+        if self._hub.quiet:
+            return
+        self._dock.bounce()
+        notify(title, message)
 
     def _count(self) -> None:
         # Ask before quitting only if that would stop an agent.
@@ -102,6 +135,11 @@ class Api:
 
     def dismiss(self) -> None:
         self._hub.dismiss()
+
+    def quiet(self, on: bool) -> None:
+        self._hub.set_quiet(on is True)
+        if on is True:
+            self._dock.settle()
 
     def start(self, agent_id: str, cols: int, rows: int) -> None:
         self._hub.start(agent_id, int(cols), int(rows))
