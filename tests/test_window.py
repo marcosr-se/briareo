@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from briareo import window
+from briareo.events import ASKING, FINISHED
 
 
 @pytest.fixture
@@ -39,7 +40,7 @@ def noted_api(tmp_path, monkeypatch):
     dock = []
     monkeypatch.setattr(window, "default_log_dir", lambda: tmp_path)
     monkeypatch.setattr(window, "Dock", lambda: SimpleNamespace(
-        show=lambda alert: dock.append(("show", alert)), bounce=lambda: dock.append("bounce"),
+        show=lambda alert: dock.append(("show", alert)), bounce=lambda once=False: dock.append("hop" if once else "bounce"),
         settle=lambda: dock.append("settle")))
     api = window.Api([])
     yield api, dock
@@ -96,3 +97,22 @@ def test_turning_quiet_on_stops_the_icon_that_is_jumping(monkeypatch):
     for change in later:
         change()
     assert calls == [AppKit.NSCriticalRequest, AppKit.NSCriticalRequest, "cancel 2", "cancel 1"]
+
+
+@pytest.mark.parametrize("reason, jumps, title", [
+    (ASKING, ["hop"], " is waiting for you"), (FINISHED, [], " has finished")])
+def test_an_agent_that_waits_does_not_call_like_a_warning(noted_api, sent, reason, jumps, title):
+    api, dock = noted_api
+    api._waiting("x" * 300, reason)
+    assert dock == jumps and sent[0][-2] == "x" * 80 + title
+    api.quiet(True)
+    dock.clear()
+    api._waiting("a", reason)
+    assert dock == [] and len(sent) == 1
+
+
+@pytest.mark.parametrize("value", [None, 1, True, [], {}])
+def test_only_an_id_is_an_agent_in_front(noted_api, value):
+    api, _ = noted_api
+    api.look(value)
+    assert api._hub.viewed is None

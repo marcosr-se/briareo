@@ -5,15 +5,22 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import webview
 
+from .events import ASKING, FINISHED
 from .hub import Hub, default_log_dir
 
 WEB = Path(__file__).parent / "web"
 BACKGROUND = "#0B1311"
 MAX_NAME = 80
+# What a notification says when an agent waits for you and there is no danger in it.
+WAITS = {
+    ASKING: ("{} is waiting for you", "It asks for permission or has a question. Answer in its terminal."),
+    FINISHED: ("{} has finished", "It is ready for your next message."),
+}
 
 
 def page() -> str:
@@ -58,15 +65,16 @@ class Dock:
 
         AppHelper.callAfter(change)
 
-    def bounce(self) -> None:
-        """Jump until you open the window."""
+    def bounce(self, once: bool = False) -> None:
+        """Jump until you open the window, or only once."""
         if sys.platform != "darwin":
             return
         import AppKit
         from PyObjCTools import AppHelper
 
+        kind = AppKit.NSInformationalRequest if once else AppKit.NSCriticalRequest
         AppHelper.callAfter(lambda: self._requests.append(
-            AppKit.NSApplication.sharedApplication().requestUserAttention_(AppKit.NSCriticalRequest)))
+            AppKit.NSApplication.sharedApplication().requestUserAttention_(kind)))
 
     def settle(self) -> None:
         """Stop jumping. It runs after any bounce asked for before it."""
@@ -88,16 +96,26 @@ class Api:
     def __init__(self, folders: list[Path]) -> None:
         self._folders = folders
         self._dock = Dock()
-        self._hub = Hub(default_log_dir(), on_alarm=self._alarm)
+        self._hub = Hub(default_log_dir(), on_alarm=self._alarm, on_waiting=self._waiting)
         self._window: webview.Window | None = None
         self._last_folder = str(Path.home())
 
     def _alarm(self, pending: int, new: dict | None) -> None:
         self._dock.show(pending > 0)
         if new:
-            self._interrupt(f"{new['agent'][:MAX_NAME]} wants to run something dangerous", new["why"])
+            self._interrupt(f"{new['agent'][:MAX_NAME]} wants to run something dangerous", new["why"], self._dock.bounce)
 
-    def _interrupt(self, title: str, message: str) -> None:
+    def _waiting(self, agent: str, reason: str) -> None:
+        """An agent waits for you, with no danger in it. The Dock icon only changes for dangers.
+
+        If it asks you something it is stopped, so the icon jumps once. If it has finished
+        there is no hurry, and the notification is enough.
+        """
+        title, message = WAITS[reason]
+        jump = (lambda: self._dock.bounce(once=True)) if reason == ASKING else (lambda: None)
+        self._interrupt(title.format(agent[:MAX_NAME]), message, jump)
+
+    def _interrupt(self, title: str, message: str, jump: Callable[[], None]) -> None:
         """Call you from whatever you are doing. Everything that does so must go through here.
 
         Quiet stops it here and nowhere else: the icon and the window show the warning anyway.
@@ -105,7 +123,7 @@ class Api:
         """
         if self._hub.quiet:
             return
-        self._dock.bounce()
+        jump()
         notify(title, message)
 
     def _count(self) -> None:
@@ -150,6 +168,9 @@ class Api:
 
     def resize(self, agent_id: str, cols: int, rows: int) -> None:
         self._hub.resize(agent_id, int(cols), int(rows))
+
+    def look(self, agent_id: str | None) -> None:
+        self._hub.look(agent_id if isinstance(agent_id, str) else None)
 
     def decide(self, agent_id: str, tool_use_id: str, allow: bool) -> None:
         self._hub.decide(agent_id, tool_use_id, allow is True)
