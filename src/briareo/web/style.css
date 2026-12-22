@@ -25,7 +25,19 @@ body.danger #logo .alert { display: block; }
 h1 { font: 700 20px var(--mono); color: var(--green); }
 #summary { color: var(--muted); font-size: 13px; }
 body.danger #summary { color: var(--amber); }
-nav { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+#offers { display: flex; flex-direction: column; min-height: 92px; max-height: 45%; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+#offers h3 { font-size: 12.5px; font-weight: 500; color: var(--muted); }
+#offers ul { list-style: none; padding: 0; overflow-y: auto; }
+#offers li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 6px 0; }
+#offers b { font-weight: 500; }
+#offers b, #offers small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#offers small { grid-column: 1; font-size: 12px; color: var(--muted); }
+#offers li button { grid-column: 2; grid-row: 1 / 3; color: var(--green); }
+#offers .missing small { color: var(--amber); }
+#offers button { flex: none; padding: 3px 9px; font-size: 12.5px; }
+#offers .actions { display: flex; gap: 8px; margin-top: 4px; }
+#offers #dismiss { border-color: transparent; color: var(--muted); }
+nav { flex: 1; min-height: 56px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 nav button { display: grid; grid-template-columns: 10px 1fr; column-gap: 12px; align-items: center; text-align: left; border: 0; border-radius: 10px; padding: 9px 12px; }
 nav button[aria-current="true"] { background: var(--panel); }
 nav button.waiting { background: #2A2115; }

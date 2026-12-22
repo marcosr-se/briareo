@@ -8,6 +8,7 @@ A macOS app for running several Claude Code agents at once and keeping an eye on
 
 - Each agent works in its own terminal and its own folder. The list shows who is working, who is idle, who needs you and who Briareo cannot see.
 - The sidebar shows how much of your Claude subscription you have used, both in the current 5-hour session and in the week, and when each one resets.
+- When you open it again, it offers to resume the conversations from last time, one by one or all together. Nothing is resumed until you ask.
 - Every tool call shows up live in the activity panel.
 - Risky commands come with a short explanation of why they are risky.
 - Critical ones, such as `curl … | bash` or `rm -rf ~`, stop until you press **Reject** or **Allow**. One of the colossus's heads turns orange, in the window and in the Dock, and you get a notification.
@@ -37,10 +38,19 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 | `hub.py` | Starts the agents, follows their logs and passes on your answers |
 | `pty_process.py` | Runs each agent in a pseudo-terminal |
 | `events.py` | The Claude Code hooks: they log every action and wait for your answer |
+| `saved.py` | Keeps the list of conversations to offer next time |
 | `usage.py` | Reads the subscription usage that Claude Code reports |
 | `rules.py` | The rules that classify commands |
 
-Hooks are passed with `claude --settings`, so your own configuration is not modified. Claude Code only runs them once you trust the folder: if no event arrives within 30 seconds, the agent is shown as **not watched** until one does. The usage figures come from Claude Code's status line and refresh with each agent's replies. Briareo never reads your credentials. Logs are stored in `~/.local/state/briareo`.
+Hooks are passed with `claude --settings`, so your own configuration is not modified. Claude Code only runs them once you trust the folder: if no event arrives within 30 seconds, the agent is shown as **not watched** until one does. The usage figures come from Claude Code's status line and refresh with each agent's replies. Briareo never reads your credentials.
+
+Conversations are resumed with `claude --resume`, in the same folder. Briareo offers the ones that were in the window when it ended, even if it was killed. It leaves out the agents you closed with **Close agent** and those where nothing was written, also since the last `/clear`. The offer stays, next to any new agents, until you resume or dismiss it; dismissing it does not delete the conversations from Claude Code.
+
+What Briareo stores is in `~/.local/state/briareo`, readable only by you:
+
+- The log of each agent: its actions and the commands it ran.
+- `state.json`: the folder and the session id of each conversation to offer, and nothing of what was said. An entry is removed when you close the agent or dismiss the offer. If two copies of Briareo are open, only the first one uses this file.
+- `usage.json`: the latest usage figures.
 
 If you don't answer a warning within nine minutes, Claude Code's own permission prompt takes over. It is never approved for you.
 

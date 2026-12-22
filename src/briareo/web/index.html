@@ -11,6 +11,11 @@
     <div id="logo"><div class="calm">{{logo}}</div><div class="alert">{{alert}}</div></div>
     <div><h1>briareo</h1><p id="summary" role="status">Connecting…</p></div>
   </header>
+  <section id="offers" aria-labelledby="offers-title" hidden>
+    <h3 id="offers-title">Continue from last time?</h3>
+    <ul id="offers-list"></ul>
+    <div class="actions"><button id="resume-all">Resume all</button><button id="dismiss" title="Removes them from this list. Claude Code keeps the conversations.">Dismiss</button></div>
+  </section>
   <nav id="agents" aria-label="Agents"></nav>
   <section id="usage" aria-label="Subscription usage">
     <h3>Subscription</h3>

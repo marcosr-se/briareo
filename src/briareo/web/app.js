@@ -176,7 +176,30 @@ function renderUsage() {
 }
 setInterval(renderUsage, 30000);
 
+// Conversations from earlier runs. Resuming one asks for it by the number Briareo gave it.
+function renderOffers(offers) {
+  $("offers").hidden = !offers.length;
+  $("resume-all").hidden = offers.length < 2;
+  $("resume-all").onclick = () => { for (const { id } of offers) call("resume", id); };
+  $("offers-list").replaceChildren(...offers.map(({ id, name, folder, available }) => {
+    const row = document.createElement("li");
+    const title = document.createElement("b");
+    title.textContent = name;
+    const place = document.createElement("small");
+    place.textContent = available ? folder : `Folder not found: ${folder}`;
+    place.title = folder;
+    const resume = document.createElement("button");
+    resume.textContent = available ? "Resume" : "Retry";
+    resume.setAttribute("aria-label", `${resume.textContent} ${name}`);
+    resume.onclick = () => call("resume", id);
+    row.classList.toggle("missing", !available);
+    row.append(title, resume, place);
+    return row;
+  }));
+}
+
 const handlers = {
+  offers: (message) => renderOffers(message.offers),
   usage: (message) => { usage = message.usage; renderUsage(); },
   added: ({ agent }) => add(agent),
   agent: ({ agent }) => update(agent),
@@ -195,6 +218,7 @@ async function listen() {
       connected = true;
       render();
       handlers.usage(snapshot);
+      handlers.offers(snapshot);
       let messages;
       while ((messages = await window.pywebview.api.poll(snapshot.page))) {
         for (const message of messages) {
@@ -214,6 +238,7 @@ const create = () => window.pywebview.api.choose_folder();
 $("new").onclick = create;
 $("first").onclick = create;
 $("close").onclick = () => active && call("close", active);
+$("dismiss").onclick = () => call("dismiss");
 $("reject").onclick = () => decide(false);
 $("allow").onclick = () => decide(true);
 document.addEventListener("keydown", (event) => {
