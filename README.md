@@ -12,7 +12,7 @@ A macOS app for running several coding agents at once, from any maker, and keepi
 - **−** takes an agent out of the way, to the bottom left, while it goes on working. Click it there to bring it back, or **×** to close it. Its warnings show up all the same.
 - **New terminal** opens your own shell in your home folder, without an agent. **Terminal**, in the list of agents, opens it in the folder you chose. Briareo neither checks nor records what you do there. If you type the name of an agent, such as `claude`, that terminal becomes the agent until it ends, and it is watched if it can be. This works in zsh and bash.
 - Up to four agents are in sight at once: a big one on the left and the rest on its right. Drag the title of a panel onto another to swap them, or the space between them to change their size. **Reset layout** lets Briareo place them again, and **One** shows only the agent you are using.
-- Click the name of an agent, above its terminal, to change it. If you open Claude Code in a project where another agent is at work, Briareo offers an **isolated copy**, so that they don't overwrite each other's files.
+- Click the name of an agent, above its terminal, to change it. If you open an agent in a project where another one is at work, Briareo offers an **isolated copy**, so that they don't overwrite each other's files.
 - The sidebar shows how much of your Claude subscription you have used, both in the current 5-hour session and in the week, and when each one resets.
 - When an agent can't start, closes or stops because of an error, it says what happened and what to do, with a button to open it again.
 - The red button only closes the window: the agents go on, their warnings still reach you, and the Dock icon brings everything back as it was. `⌘Q` stops them and quits.
@@ -52,7 +52,7 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 | `events.py` | The log of each agent, what its events mean and your answers, the same for any agent |
 | `saved.py` | Keeps the list of conversations to offer next time, and whether Quiet is on |
 | `names.py` | Makes the names of the agents short, visible and different from each other |
-| `copies.py` | Tells when two agents would share their files, and whether there can be an isolated copy |
+| `copies.py` | Tells when two agents would share their files, and makes the isolated copies |
 | `usage.py` | Reads the subscription usage that Claude Code reports |
 | `rules.py` | The rules that classify commands |
 
@@ -66,13 +66,14 @@ Warnings do not wait for the terminals. If an agent prints more than the window 
 
 Conversations are resumed with `claude --resume`, in the same folder. Briareo offers the ones you closed and those that were in the window when it ended, even if it was killed. It leaves out terminals and the agents where nothing was written, also since the last `/clear`. They stay in the list until you resume or remove them; removing them does not delete the conversations from Claude Code. An agent opened with a command that you typed is only in the list until Briareo ends.
 
-Two agents share their files if they are in the same git repository, also through a link or in different subfolders, or in the same folder outside git. Opening a folder like that asks you first; any other opens straight away. The isolated copy is a git worktree that Claude Code makes with `claude --worktree`, in `.claude/worktrees/briareo-…` of the repository and on its own branch, `worktree-briareo-…`:
+Two agents share their files if they are in the same git repository, also through a link or in different subfolders, or in the same folder outside git. Opening a folder like that asks you first; any other opens straight away. The isolated copy is a git worktree on its own branch. Claude Code makes its own with `claude --worktree`, in `.claude/worktrees/briareo-…` of the repository and on the branch `worktree-briareo-…`. Briareo makes those of the other agents, in `.briareo/worktrees/briareo-…` and on the branch `briareo-…`:
 
-- It starts from the last commit of the folder you opened. Uncommitted changes and ignored files, such as `.env`, are not in it, unless a [`.worktreeinclude`](https://code.claude.com/docs/en/worktrees) file asks for them.
-- It needs a git repository with at least one commit, in a folder you already trust in Claude Code. If it cannot be made, the agent does not start in the same folder instead.
+- It starts from the last commit of the folder you opened. Uncommitted changes and ignored files, such as `.env`, are not in it. With Claude Code, a [`.worktreeinclude`](https://code.claude.com/docs/en/worktrees) file can ask for them.
+- It needs a git repository with at least one commit, and, for Claude Code, a folder you already trust in it. If it cannot be made, the agent does not start in the same folder instead.
 - The window shows which agents are in a copy and where it is. If Claude leaves its copy to go on in the project, the window says so from its next action.
 - A conversation that was in a copy is resumed in that copy. If the copy is gone, Briareo says it was not found.
 - Briareo never deletes a copy or its branch: merge the branch and use `git worktree remove` when you are done (`git worktree unlock` first if git says it is locked). Claude Code itself does delete a copy with no changes when you leave it with `/exit`.
+- When Briareo makes a copy, git runs no hook or filter, so nothing of the project is executed. That is why files kept with Git LFS are only pointers in it, until you run `git lfs pull` there, and submodules are empty.
 - You may want `.claude/worktrees/` in your `.gitignore`, so that the copies are not listed as untracked files.
 
 What Briareo stores is in `~/.local/state/briareo`, readable only by you:
