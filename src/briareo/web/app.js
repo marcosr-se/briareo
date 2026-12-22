@@ -57,7 +57,7 @@ function add(info) {
   box.append(head, unwatched, notice, screen);
   box.addEventListener("focusin", () => focusOn(info.id));
   $("terminals").append(box);
-  const term = new Terminal({ theme: THEME, fontFamily: "Menlo, monospace", fontSize: 13, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false, macOptionClickForcesSelection: true });
+  const term = new Terminal({ theme: THEME, fontFamily: "Menlo, monospace", fontSize: settings.font, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false, macOptionClickForcesSelection: true });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
 
@@ -416,10 +416,11 @@ function renderChoices(choices) {
 }
 
 // The list is only made again for another folder, so as not to lose what you are typing.
+let settings = { font: 13, warn_usage: true, awake: true };  // until Briareo says what you chose
 let picked = null;  // the folder that the list is for
 // What is asked over the terminals gets the keys, unless a dangerous command has hidden it.
 function blockWork() {
-  $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden);
+  $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden && $("options").hidden);
 }
 function renderPicker() {
   // One question at a time, and a dangerous command goes before them.
@@ -466,10 +467,32 @@ $("picker").onkeydown = (event) => {
 function renderQuiet(quiet) {
   $("quiet").setAttribute("aria-checked", quiet);
   $("quiet-note").hidden = !quiet;
+  $("set-quiet").setAttribute("aria-checked", quiet);
 }
 const toggleQuiet = () => call("quiet", $("quiet").getAttribute("aria-checked") !== "true");
 
+// The settings too. The size of the text is changed in the terminals that are open.
+function renderSettings(chosen) {
+  const resized = settings.font !== chosen.font;
+  settings = chosen;
+  $("font-size").textContent = settings.font;
+  $("font-less").disabled = settings.font <= FONT[0];
+  $("font-more").disabled = settings.font >= FONT[1];
+  for (const name of ["warn_usage", "awake"]) $(`set-${name}`).setAttribute("aria-checked", settings[name]);
+  if (!resized) return;
+  for (const { term } of agents.values()) term.options.fontSize = settings.font;
+  place();
+}
+const FONT = [10, 24];
+const sizeText = (size) => { if (size >= FONT[0] && size <= FONT[1]) call("set", "font", size); };
+function openSettings(open) {
+  $("options").hidden = !open;
+  blockWork();
+  if (open) $("options-done").focus(); else agents.get(active)?.term.focus();
+}
+
 const handlers = {
+  settings: (message) => renderSettings(message.settings),
   quiet: (message) => renderQuiet(message.quiet),
   choices: (message) => renderChoices(message.choices),
   offers: (message) => renderOffers(message.offers),
@@ -487,6 +510,7 @@ async function listen() {
       const snapshot = await window.pywebview.api.snapshot();
       page = snapshot.page;
       for (const id of [...agents.keys()]) remove(id);
+      handlers.settings(snapshot);
       for (const agent of snapshot.agents) add(agent);
       connected = true;
       looking = undefined;  // Briareo starts each snapshot without knowing
@@ -522,6 +546,13 @@ $("all").onclick = () => seeAll(true);
 $("reset").onclick = () => resetPanels();
 $("close").onclick = () => active && call("close", active);
 $("quiet").onclick = toggleQuiet;
+$("set-quiet").onclick = toggleQuiet;
+$("settings").onclick = () => openSettings(true);
+$("options-done").onclick = () => openSettings(false);
+$("options").onkeydown = (event) => { if (event.key === "Escape") openSettings(false); };
+$("font-less").onclick = () => sizeText(settings.font - 1);
+$("font-more").onclick = () => sizeText(settings.font + 1);
+for (const name of ["warn_usage", "awake"]) $(`set-${name}`).onclick = () => call("set", name, !settings[name]);
 $("dismiss").onclick = () => call("dismiss");
 $("reject").onclick = () => decide(false);
 $("allow").onclick = () => decide(true);
@@ -529,6 +560,9 @@ document.addEventListener("keydown", (event) => {
   if (!event.metaKey) return;
   if (event.key.toLowerCase() === "t") { event.preventDefault(); if (event.shiftKey) openTerminal(); else create(); }
   if (event.key === "d") { event.preventDefault(); if (!event.repeat) toggleQuiet(); }
+  if (event.key === ",") { event.preventDefault(); openSettings($("options").hidden); }
+  const size = { "+": settings.font + 1, "=": settings.font + 1, "-": settings.font - 1, 0: 13 }[event.key];
+  if (size) { event.preventDefault(); sizeText(size); }
   const agent = [...agents.keys()][Number(event.key) - 1];
   if (agent) { event.preventDefault(); show(agent); }
 });

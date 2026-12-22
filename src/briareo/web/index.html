@@ -27,6 +27,7 @@
   <div id="foot">
     <button id="terminal" title="New terminal (⇧⌘T), in your home folder"><span aria-hidden="true">+</span> New terminal</button>
     <button id="new" title="New agent (⌘T)"><span aria-hidden="true">+</span> New agent</button>
+    <button id="settings" title="Settings (⌘,)">Settings</button>
     <button id="quiet" role="switch" aria-checked="false" aria-describedby="quiet-note" title="Quiet (⌘D): no sound, bouncing or notifications. Warnings still show here and in the Dock icon.">Quiet<i></i></button>
   </div>
 </aside>
@@ -46,6 +47,18 @@
     <p id="choice-folder"></p>
     <p id="choice-text"></p>
     <div class="actions"><button id="choice-copy" class="primary">Isolated copy</button><button id="choice-same">Same folder</button><button id="choice-cancel">Cancel</button></div>
+  </section>
+  <section id="options" role="dialog" aria-labelledby="options-title" hidden>
+    <div>
+      <h2 id="options-title">Settings</h2>
+      <ul>
+        <li><span><b id="font-title">Terminal text size</b><small>Also with ⌘+ and ⌘−. ⌘0 goes back to 13.</small></span><span id="font" role="group" aria-labelledby="font-title"><button id="font-less" aria-label="Smaller">−</button><output id="font-size"></output><button id="font-more" aria-label="Larger">+</button></span></li>
+        <li><span><b>Quiet</b><small>No sound, bouncing or notifications. Also with ⌘D.</small></span><button id="set-quiet" class="switch" role="switch" aria-label="Quiet"><i></i></button></li>
+        <li><span><b>Warn when little usage is left</b><small>Once at 80% and once at 95% of the session and of the week.</small></span><button id="set-warn_usage" class="switch" role="switch" aria-label="Warn when little usage is left"><i></i></button></li>
+        <li><span><b>Keep the Mac awake while an agent works</b><small>Only when it is plugged in. Closing the lid still puts it to sleep.</small></span><button id="set-awake" class="switch" role="switch" aria-label="Keep the Mac awake while an agent works"><i></i></button></li>
+      </ul>
+      <div class="actions"><button id="options-done" class="primary">Done</button></div>
+    </div>
   </section>
   <section id="send" role="dialog" aria-labelledby="send-title" hidden>
     <form id="send-form">

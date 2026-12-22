@@ -49,7 +49,8 @@ def spin(done, seconds=10):
 
 class Page:
     def __init__(self, *agents, size=(1240, 780), **start):
-        start = {"page": 1, "agents": agents, "usage": {}, "offers": [], "choices": [], "quiet": False} | start
+        start = {"page": 1, "agents": agents, "usage": {}, "offers": [], "choices": [], "quiet": False,
+                 "settings": {"font": 13, "warn_usage": True, "awake": True}} | start
         AppKit.NSApplication.sharedApplication().setActivationPolicy_(2)  # neither a window nor an icon
         self.view = WebKit.WKWebView.alloc().initWithFrame_(NSMakeRect(0, 0, *size))
         self.view.loadHTMLString_baseURL_(window.page(), None)
@@ -390,3 +391,26 @@ def test_a_danger_goes_before_what_you_were_sending(page):
     assert it.shown("#danger") and not it.shown("#send") and not it.js("$('work').inert")
     it.receive("agent", agent=info("b"))
     assert it.shown("#send")
+
+
+def test_the_settings_are_shown_and_asked_for(page):
+    it = page(info("a"), info("b"), settings={"font": 15, "warn_usage": False, "awake": True})
+    assert it.js("agents.get('a').term.options.fontSize") == 15 and it.text("#font-size") == "15"
+    it.click("#settings")
+    assert it.shown("#options") and it.js("$('work').inert")
+    assert [it.js(f"$('set-{name}').getAttribute('aria-checked')") for name in ("quiet", "warn_usage", "awake")] == ["false", "false", "true"]
+    for button in ("#font-more", "#set-warn_usage", "#set-awake"):
+        it.click(button)
+    assert it.calls("set") == [["font", 16], ["warn_usage", True], ["awake", False]]
+    it.receive("settings", settings={"font": 24, "warn_usage": True, "awake": False})
+    assert it.js("[...agents.values()].map(({ term }) => term.options.fontSize)") == [24, 24]
+    assert it.js("$('font-more').disabled") and not it.js("$('font-less').disabled")
+    it.click("#options-done")
+    assert not it.shown("#options") and not it.js("$('work').inert")
+
+
+def test_the_text_changes_size_with_the_keyboard(page):
+    it = page(info("a"))
+    for key in ("+", "-", "0"):
+        it.js(f"void document.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', metaKey: true }}))")
+    assert it.calls("set") == [["font", 14], ["font", 12], ["font", 13]]
