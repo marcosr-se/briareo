@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import os
 import queue
+import re
 import subprocess
 import threading
 import time
@@ -17,6 +18,10 @@ from .events import (
 )
 from .pty_process import PtyProcess
 from .usage import read_usage, usage_path
+
+# The first version that can block a command when the hook that checks it fails.
+MINIMUM_VERSION = (2, 1, 295)
+VERSION_TIMEOUT = 10
 
 
 def default_log_dir() -> Path:
@@ -42,6 +47,28 @@ def agent_environment() -> dict[str, str]:
     except (OSError, subprocess.TimeoutExpired):
         pass
     return env
+
+
+def claude_problem(env: dict[str, str]) -> str | None:
+    """Why agents cannot start with the installed Claude Code, or None if they can."""
+    try:
+        # Outside the project, so that nothing in its folder takes part.
+        done = subprocess.run(["claude", "--version"], env=env, cwd="/", stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, errors="replace", timeout=VERSION_TIMEOUT)
+    except FileNotFoundError:
+        return "Claude Code was not found. Install it from https://code.claude.com/docs and open Briareo again."
+    except subprocess.TimeoutExpired:
+        return "Claude Code did not answer in time when asked for its version. Open the folder again to retry."
+    except OSError as error:
+        return f"Claude Code could not be run: {error.strerror}."
+    found = re.match(r"([0-9]+)\.([0-9]+)\.([0-9]+)\b", done.stdout)
+    if done.returncode or not found:
+        return 'Briareo could not read the version of Claude Code. Check what "claude --version" says in Terminal.'
+    if tuple(map(int, found.groups())) < MINIMUM_VERSION:
+        minimum = ".".join(map(str, MINIMUM_VERSION))
+        return (f"Claude Code {found[0]} is too old: Briareo needs {minimum} or later. "
+                'Run "claude update" in Terminal and open the folder again.')
+    return None
 
 
 class Agent:
@@ -103,6 +130,11 @@ class Hub:
             return
         if self._env is None:
             self._env = agent_environment()
+        if self.command is None and (problem := claude_problem(self._env)):
+            text = f"Agent not started. {problem}\r\n"
+            self.send("output", id=agent.id, data=base64.b64encode(text.encode()).decode())
+            self._exited(agent, 1)
+            return
         argv = self.command or ["claude", "--settings", settings_for(agent.log)]
         agent.process = PtyProcess(
             argv, str(agent.folder), self._env, cols, rows,

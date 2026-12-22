@@ -27,8 +27,8 @@ HOOK_EVENTS = (
 
 WORKING, WAITING, IDLE, EXITED = "working", "needs you", "idle", "exited"
 
-# If the hook ran out of time, Claude Code would go on without its answer. That is
-# why it stops waiting earlier and hands the question over to Claude Code's prompt.
+# If the hook ran out of time, Claude Code would block the command without asking. That
+# is why it stops waiting earlier and hands the question over to Claude Code's prompt.
 HOOK_TIMEOUT = 600
 ANSWER_TIMEOUT = 540
 MAX_DETAIL = 20_000
@@ -45,8 +45,11 @@ def own_command(flag: str, path: Path) -> str:
 def settings_for(log: Path) -> str:
     """Session settings that connect an agent to Briareo: its hooks and its usage figures."""
     def entry(name: str) -> list:
-        timeout = HOOK_TIMEOUT if name == "PreToolUse" else 10
-        return [{"hooks": [{"type": "command", "command": own_command("--hook", log), "timeout": timeout}]}]
+        hook = {"type": "command", "command": own_command("--hook", log), "timeout": 10}
+        if name == "PreToolUse":
+            # If the check itself fails, the tool does not run.
+            hook |= {"timeout": HOOK_TIMEOUT, "onFailure": "block"}
+        return [{"hooks": [hook]}]
 
     return json.dumps({
         # Stated here because these settings take precedence over the project's.
@@ -169,7 +172,14 @@ def _print_decision(decision: str, reason: str) -> None:
 
 
 def hook_main(log: Path, timeout: float = ANSWER_TIMEOUT) -> None:
-    payload = json.load(sys.stdin)
+    try:
+        payload = json.load(sys.stdin)
+    except (ValueError, RecursionError):
+        payload = None
+    if not isinstance(payload, dict):
+        # Exit code 2 is how a hook tells Claude Code to block the action.
+        print("Briareo could not read what Claude Code sent.", file=sys.stderr)
+        sys.exit(2)
     try:
         event = build_event(payload)
         append(log, event)

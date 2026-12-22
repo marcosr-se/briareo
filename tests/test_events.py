@@ -3,6 +3,8 @@ import stat
 import subprocess
 import sys
 
+import pytest
+
 from briareo.events import (
     HOOK_EVENTS, IDLE, WAITING, WORKING, LogReader, answer_path, settings_for, state_after, write_answer,
 )
@@ -11,10 +13,14 @@ CALL = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "to
 RISKY = CALL | {"tool_input": {"command": "rm -rf ~"}}
 
 
-def run_hook(log, payload, timeout=540):
+def hook_process(log, text, timeout=540):
     code = f"from pathlib import Path; from briareo.events import hook_main; hook_main(Path({str(log)!r}), {timeout})"
-    done = subprocess.run([sys.executable, "-c", code], input=json.dumps(payload), text=True,
-                          capture_output=True, check=True)
+    return subprocess.run([sys.executable, "-c", code], input=text, text=True, capture_output=True)
+
+
+def run_hook(log, payload, timeout=540):
+    done = hook_process(log, json.dumps(payload), timeout)
+    done.check_returncode()
     return json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"] if done.stdout else None
 
 
@@ -32,6 +38,19 @@ def test_hook_logs_and_uses_your_answer(tmp_path):
 def test_no_answer_or_a_failure_never_approves(tmp_path):
     assert run_hook(tmp_path / "a.jsonl", RISKY, timeout=0) == "ask"
     assert run_hook(tmp_path / "missing" / "a.jsonl", RISKY) == "ask"
+
+
+@pytest.mark.parametrize("text", ["", "{", "[]", "null", "[" * 200_000])
+def test_unreadable_input_blocks(tmp_path, text):
+    done = hook_process(tmp_path / "a.jsonl", text)
+    assert (done.returncode, done.stdout) == (2, "")
+    assert "could not read" in done.stderr
+
+
+@pytest.mark.parametrize("name", ["Stop", "UserPromptSubmit"])
+def test_other_events_never_block_on_a_failure(tmp_path, name):
+    done = hook_process(tmp_path / "missing" / "a.jsonl", json.dumps({"hook_event_name": name}))
+    assert (done.returncode, done.stdout) == (1, "")
 
 
 def test_answer_stays_in_its_folder(tmp_path):
@@ -63,3 +82,9 @@ def test_settings_cover_every_event(tmp_path):
 
 def test_settings_keep_the_hooks_on(tmp_path):
     assert json.loads(settings_for(tmp_path / "a"))["disableAllHooks"] is False
+
+
+def test_only_the_check_before_a_tool_blocks_when_it_fails(tmp_path):
+    hooks = json.loads(settings_for(tmp_path / "a"))["hooks"]
+    assert {name: entry[0]["hooks"][0].get("onFailure") for name, entry in hooks.items()} == {
+        name: "block" if name == "PreToolUse" else None for name in HOOK_EVENTS}

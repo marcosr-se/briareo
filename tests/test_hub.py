@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from briareo import hub as hub_module
 from briareo.events import EXITED, WAITING, WORKING, answer_path, append, build_event
 from briareo.hub import Hub
 
@@ -70,3 +71,47 @@ def test_interrupting_rejects_what_was_pending(hub, tmp_path):
     append(agent.log, build_event({"hook_event_name": "Interrupt"}))
     until(lambda: not agent.dangers)
     assert answer_path(agent.log, "1").read_text() == "deny"
+
+
+def start_with(tmp_path, script):
+    """Start an agent with a stand-in for Claude Code. Returns the agent and what its terminal shows."""
+    programs, folder = tmp_path / "bin", tmp_path / "project"
+    programs.mkdir()
+    folder.mkdir()
+    if script is not None:
+        claude = programs / "claude"
+        claude.write_text(f'#!/bin/sh\nif [ "$1" != --version ]; then touch started; exit; fi\n{script}\n')
+        claude.chmod(0o755)
+    hub = Hub(tmp_path / "log")
+    hub._env = {"PATH": f"{programs}:/usr/bin:/bin", "WITNESS": str(tmp_path)}
+    agent = hub.add(folder)
+    hub.start(agent.id, 80, 24)
+    until(lambda: agent.state == EXITED)
+    shown = b"".join(base64.b64decode(m["data"]) for m in hub.poll() if m["kind"] == "output")
+    return agent, shown.decode()
+
+
+@pytest.mark.parametrize("version", ["2.1.295", "2.1.1000", "2.2.0", "10.0.0"])
+def test_starts_with_a_recent_claude_code(tmp_path, version):
+    agent, _ = start_with(tmp_path, f'pwd > "$WITNESS/where"; echo "{version} (Claude Code)"')
+    assert (agent.folder / "started").exists()
+    # The version is asked for outside the project.
+    assert (tmp_path / "where").read_text() == "/\n"
+
+
+@pytest.mark.parametrize("script, message", [
+    ("echo '2.1.294 (Claude Code)'", "2.1.294 is too old"),
+    ("echo '2.1.99 (Claude Code)'", "2.1.99 is too old"),
+    ("echo '1.9.999 (Claude Code)'", "1.9.999 is too old"),
+    ("echo unknown", "could not read the version"),
+    ("printf '\\377\\n'", "could not read the version"),
+    ("echo '2.1.355 (Claude Code)'; exit 1", "could not read the version"),
+    ("exec sleep 5", "did not answer in time"),
+    (None, "was not found"),
+])
+def test_does_not_start_without_a_recent_claude_code(tmp_path, monkeypatch, script, message):
+    if message == "did not answer in time":
+        monkeypatch.setattr(hub_module, "VERSION_TIMEOUT", 0.5)
+    agent, shown = start_with(tmp_path, script)
+    assert message in shown
+    assert agent.process is None and not (agent.folder / "started").exists()
