@@ -4,7 +4,7 @@ import subprocess
 import pytest
 
 from briareo import copies
-from briareo.copies import is_there, project_of, territory, why_no_copy
+from briareo.copies import is_there, make_copy, project_of, territory, why_no_copy
 
 ENV = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
 
@@ -123,3 +123,82 @@ def test_a_copy_cannot_lead_somewhere_else(tmp_path, project, copy):
     git(project, "worktree", "add", str(elsewhere), "-b", "other")
     (copy.parent / "briareo-2").symlink_to(elsewhere)
     assert is_there(elsewhere) and not is_there(copy.parent / "briareo-2")
+
+
+def test_a_copy_has_the_last_commit_and_its_own_branch(project):
+    (project / "file").write_text("one")
+    git(project, "add", "file")
+    git(project, "commit", "-m", "two")
+    (project / "file").write_text("not committed")
+    copy = make_copy(project / "sub", "briareo-1", ENV)
+    assert copy == project.resolve() / ".briareo" / "worktrees" / "briareo-1"
+    assert (copy / "file").read_text() == "one" and (project / "file").read_text() == "not committed"
+    assert is_there(copy) and project_of(copy) == project.resolve()
+    said = subprocess.run(["git", "-C", project, "status", "--porcelain"], env=ENV, capture_output=True, text=True).stdout
+    assert ".briareo" not in said
+    with pytest.raises(ValueError, match="already exists"):
+        make_copy(project, "briareo-1", ENV)
+    assert (copy / "file").exists()  # the one that was there is not undone
+
+
+def test_making_a_copy_runs_nothing_of_the_project(tmp_path, project):
+    witness = tmp_path / "witness"
+    witness.mkdir()
+
+    def program(name):
+        path = tmp_path / name
+        path.write_text(f"#!/bin/sh\ntouch '{witness}/{name}'\ncat\n")
+        path.chmod(0o755)
+        return str(path)
+
+    (project / ".gitattributes").write_text("a filter=one\nb filter=two\nc filter=x=y.z\n")
+    for name in "abc":
+        (project / name).write_text(name)
+    git(project, "add", ".")
+    git(project, "commit", "-m", "two")
+    for hook in ("post-checkout", "reference-transaction", "post-index-change"):
+        path = project / ".git" / "hooks" / hook
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f"#!/bin/sh\ntouch '{witness}/{hook}'\n")
+        path.chmod(0o755)
+    git(project, "config", "filter.one.smudge", program("smudge"))
+    git(project, "config", "filter.one.required", "true")
+    git(project, "config", "filter.x=y.z.smudge", program("odd"))
+    git(project, "config", "core.fsmonitor", program("fsmonitor"))
+    git(project, "config", "hook.new.command", program("configured"))
+    git(project, "config", "hook.new.event", "post-checkout")
+    # And one that only exists on the branch of the copy.
+    (project / ".git" / "extra").write_text(f'[filter "two"]\n\tprocess = {program("process")}\n\trequired = true\n')
+    git(project, "config", "includeIf.onbranch:briareo-*.path", "extra")
+    for one in witness.iterdir():
+        one.unlink()
+
+    copy = make_copy(project, "briareo-1", ENV)
+    assert [(copy / name).read_text() for name in "abc"] == ["a", "b", "c"]
+    assert list(witness.iterdir()) == []
+    # Git alone does run them, so this test would notice.
+    subprocess.run(["git", "-C", project, "worktree", "add", str(tmp_path / "other"), "-b", "briareo-2"], env=ENV, capture_output=True)
+    assert {"smudge", "process", "reference-transaction"} & {one.name for one in witness.iterdir()}
+
+
+def test_a_copy_is_not_made_through_a_link(tmp_path, project):
+    (tmp_path / "elsewhere").mkdir()
+    (project / ".briareo").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(ValueError, match="link"):
+        make_copy(project, "briareo-1", ENV)
+    assert list((tmp_path / "elsewhere").iterdir()) == []
+
+
+def test_a_copy_that_fails_leaves_nothing(project, monkeypatch):
+    run = copies._run
+
+    def fail(folder, env, settings, *args):
+        if args[0] == "reset":
+            raise ValueError("no")
+        return run(folder, env, settings, *args)
+
+    monkeypatch.setattr(copies, "_run", fail)
+    with pytest.raises(ValueError):
+        make_copy(project, "briareo-1", ENV)
+    assert not (project / ".briareo" / "worktrees" / "briareo-1").exists()
+    assert "briareo-1" not in subprocess.run(["git", "-C", project, "branch"], env=ENV, capture_output=True, text=True).stdout

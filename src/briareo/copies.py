@@ -1,7 +1,7 @@
-"""Isolated copies: the git worktrees that some agents can make for themselves.
+"""Isolated copies: git worktrees, each in its place in the repository and with its own branch.
 
-Each kind of agent has its place for them in the repository, and each copy its own branch.
-Briareo only asks for them and looks at them. It never deletes a copy or a branch.
+Some agents make them for themselves, and Briareo makes them for the rest. It never deletes
+a copy where an agent has worked, nor its branch.
 """
 
 from __future__ import annotations
@@ -11,17 +11,22 @@ import subprocess
 from pathlib import Path
 
 from .agents import WATCHED
+from .names import visible
 
 GIT_TIMEOUT = 5
+COPY_TIMEOUT = 120  # for all the files of a large project
+OURS = (".briareo", "worktrees")
 # Git may download what a repository lacks, with programs that the repository chooses. The
 # first tells it not to, but old versions ignore it. The second leaves it without any way to
 # connect, whatever the configuration says.
 NO_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+# Nor may it run what a repository chooses to run when files are written.
+INERT = {"core.hooksPath": os.devnull, "core.fsmonitor": "false", "submodule.recurse": "false", "core.protectHFS": "true"}
 
 
 def project_of(folder: Path) -> Path | None:
     """The project that a copy belongs to, or None if the path is not that of a copy."""
-    for place in (one.copies for one in WATCHED if one.copies):
+    for place in (OURS, *(one.copies for one in WATCHED if one.copies)):
         if folder.parts[-1 - len(place):-1] == place:
             return folder.parents[len(place)]
     return None
@@ -67,6 +72,87 @@ def territory(folder: Path) -> object:
     return found.st_dev, found.st_ino
 
 
+def _bare(env: dict[str, str], settings: dict[str, str] | None = None) -> dict[str, str]:
+    """An environment for git with these settings over any other, and nothing else said about git.
+
+    Its variables could make it look at another repository.
+    """
+    settings = settings or {}
+    pairs = {f"GIT_CONFIG_{kind}_{i}": text for i, pair in enumerate(settings.items()) for kind, text in zip(("KEY", "VALUE"), pair)}
+    return ({name: value for name, value in env.items() if not name.startswith("GIT_")}
+            | NO_FETCH | {"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": str(len(settings))} | pairs)
+
+
+def _run(folder: Path, env: dict[str, str], settings: dict[str, str], *args: str) -> str:
+    try:
+        done = subprocess.run(["git", "-C", str(folder), *args], env=_bare(env, settings), cwd="/", stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=COPY_TIMEOUT)
+    except FileNotFoundError:
+        raise ValueError("Git was not found.") from None
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("Git did not finish.") from None
+    if done.returncode:
+        said = [visible(line) for line in done.stderr.decode(errors="replace").splitlines() if line.strip()]
+        raise ValueError(f"Git said: {said[-1][:300]}" if said else "Git could not make it.")
+    return done.stdout.decode(errors="surrogateescape")
+
+
+def _disarmed(names: list[str]) -> dict[str, str]:
+    """The settings that leave without effect every program among these ones."""
+    found = dict(INERT)
+    for name in names:
+        kind, _, rest = name.partition(".")
+        which = rest.rpartition(".")[0]
+        if kind == "filter" and which:
+            found |= {f"filter.{which}.{key}": "" for key in ("smudge", "clean", "process")} | {f"filter.{which}.required": "false"}
+        elif kind == "hook" and which:
+            found[f"hook.{which}.enabled"] = "false"
+    return found
+
+
+def make_copy(folder: Path, name: str, env: dict[str, str]) -> Path:
+    """A new isolated copy of the project of a folder, on a new branch from its last commit.
+
+    You may not trust the project yet, so nothing that it chooses runs. Its settings are read
+    from inside the copy, before any file is in it, because some can be only for that branch.
+    Raises ValueError, with something to show, if it cannot be made.
+    """
+    root = _root(Path(os.path.realpath(folder)))
+    if root is None:
+        raise ValueError("This folder is not in a git repository.")
+    copy = root.joinpath(*OURS, name)
+    try:
+        for place in (copy.parent.parent, copy.parent):
+            place.mkdir(exist_ok=True)
+            if place.is_symlink():
+                raise ValueError(f"{visible(str(place))} is a link to somewhere else.")
+        try:
+            with (copy.parent.parent / ".gitignore").open("x") as file:
+                file.write("*\n")  # so that the project does not list the copies as its files
+        except FileExistsError:
+            pass
+    except OSError as error:
+        raise ValueError(f"The folder for it could not be made: {error.strerror}.") from None
+
+    def settings(place: Path) -> dict[str, str]:
+        return _disarmed(_run(place, env, INERT, "config", "--list", "--name-only", "--null").split("\0"))
+
+    _run(root, env, settings(root), "worktree", "add", "--quiet", "--no-checkout", "-b", name, str(copy), "HEAD")
+    try:
+        if not is_there(copy):
+            raise ValueError("It was not made where it should.")
+        _run(copy, env, settings(copy), "reset", "--quiet", "--hard")
+    except ValueError:
+        # Nobody has worked in it yet.
+        for undo in (("worktree", "remove", "--force", str(copy)), ("branch", "--quiet", "-D", name)):
+            try:
+                _run(root, env, INERT, *undo)
+            except ValueError:
+                pass
+        raise
+    return copy
+
+
 def why_no_copy(folder: Path, env: dict[str, str]) -> str:
     """Why there cannot be an isolated copy of this folder, or an empty string if there can.
 
@@ -74,8 +160,7 @@ def why_no_copy(folder: Path, env: dict[str, str]) -> str:
     """
     if _root(Path(os.path.realpath(folder))) is None:
         return "this folder is not in a git repository"
-    # Without the variables of git, which could make it look at another repository.
-    env = {name: value for name, value in env.items() if not name.startswith("GIT_")} | NO_FETCH
+    env = _bare(env)
 
     def fails(what: str) -> int:
         return subprocess.run(["git", "-C", os.path.abspath(folder), "rev-parse", "--quiet", "--verify", what],
