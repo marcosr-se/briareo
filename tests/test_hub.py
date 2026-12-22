@@ -1,5 +1,6 @@
 import base64
 import json
+import shutil
 import threading
 import time
 
@@ -10,6 +11,7 @@ from briareo.events import (
     EXITED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING, answer_path, append, build_event,
 )
 from briareo.hub import Hub, Mailbox
+from briareo.saved import Saved
 
 
 def until(condition, timeout=8):
@@ -293,3 +295,155 @@ def test_an_event_that_cannot_be_handled_does_not_blind_briareo(hub, tmp_path, l
     for one in (agent, other):
         append(one.log, tool("rm -rf ~", "1"))
         until(lambda: one.state == WAITING)
+
+
+ONE, OTHER = "4db4d884-e94b-42f7-a7cd-391796363d31", "df03ed71-85b8-4a5c-bcfe-e723281df2ab"
+
+
+def says(name, session, **more):
+    return build_event({"hook_event_name": name, "session_id": session, **more})
+
+
+def on_disk(hub):
+    """What another run would find, without waiting for this one to end."""
+    data = json.loads((hub.log_dir / "state.json").read_text())
+    return [(agent["folder"], agent["session"]) for agent in data["agents"]]
+
+
+def talk(hub, folder, session):
+    agent = hub.add(folder)
+    append(agent.log, says("UserPromptSubmit", session))
+    until(lambda: agent.session == session)
+    return agent
+
+
+@pytest.fixture
+def folders(tmp_path):
+    folders = tmp_path / "a", tmp_path / "b"
+    for folder in folders:
+        folder.mkdir()
+    return folders
+
+
+@pytest.fixture
+def reopened(tmp_path, folders):
+    """A Briareo that finds two conversations, and notes how it launches claude."""
+    log_dir = tmp_path / "log"
+    log_dir.mkdir()
+    saved = Saved(log_dir)
+    saved.save([(folders[0], ONE), (folders[1], OTHER)])
+    saved.close()
+    claude = tmp_path / "bin" / "claude"
+    claude.parent.mkdir()
+    claude.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo 2.1.355; exit; fi\n'
+                      'echo "$1 $3 $4 $#" >> launches; exec sleep 30\n')
+    claude.chmod(0o755)
+    hub = Hub(log_dir)
+    hub._env = {"PATH": f"{claude.parent}:/usr/bin:/bin"}
+    yield hub
+    hub.close_all()
+
+
+def test_the_list_is_kept_however_briareo_ends(hub, folders):
+    first, second = talk(hub, folders[0], ONE), talk(hub, folders[1], OTHER)
+    both = [(str(folders[0]), ONE), (str(folders[1]), OTHER)]
+    assert on_disk(hub) == both  # already there, in case it is killed
+    append(first.log, says("SessionEnd", ONE))
+    hub.close_all()
+    append(second.log, says("UserPromptSubmit", ONE))
+    time.sleep(0.4)
+    assert on_disk(hub) == both
+
+
+def test_an_agent_you_close_is_not_offered_again(hub, folders):
+    first, _ = talk(hub, folders[0], ONE), talk(hub, folders[1], OTHER)
+    hub.close(first.id)
+    assert on_disk(hub) == [(str(folders[1]), OTHER)]
+
+
+def test_an_agent_that_ended_on_its_own_is_offered(hub, folders):
+    hub.command = ["true"]
+    agent = talk(hub, folders[0], ONE)
+    hub.start(agent.id, 80, 24)
+    until(lambda: agent.state == EXITED)
+    talk(hub, folders[1], OTHER)
+    assert (str(folders[0]), ONE) in on_disk(hub)
+
+
+def test_a_session_with_nothing_written_is_not_kept(hub, folders):
+    agent = talk(hub, folders[0], ONE)
+    talk(hub, folders[1], OTHER)
+    append(agent.log, says("SessionStart", "a9b2a537-d0d4-4723-9f45-1e7b644b4310", source="clear"))
+    until(lambda: not agent.session)
+    assert on_disk(hub) == [(str(folders[1]), OTHER)]
+
+
+def test_nothing_is_resumed_without_asking(reopened, folders):
+    snapshot = reopened.snapshot()
+    assert snapshot["agents"] == []
+    assert [(o["name"], o["available"]) for o in snapshot["offers"]] == [("a", True), ("b", True)]
+    assert ONE not in json.dumps(snapshot)
+    time.sleep(0.4)
+    assert reopened.agents == {} and not (folders[0] / "launches").exists()
+
+
+def test_a_resumed_agent_is_launched_once_in_its_folder(reopened, folders):
+    page = reopened.snapshot()["page"]
+    offer = next(iter(reopened.offers))
+    for _ in range(2):
+        reopened.resume(offer)
+    added = [m["agent"] for m in drain(reopened, page) if m["kind"] == "added"]
+    assert len(added) == 1 and added[0]["state"] == STARTING
+    for _ in range(2):
+        snapshot = reopened.snapshot()  # the page is loaded again
+        assert [a["id"] for a in snapshot["agents"]] == [added[0]["id"]]
+        assert [o["name"] for o in snapshot["offers"]] == ["b"]
+        reopened.start(added[0]["id"], 80, 24)
+    until((folders[0] / "launches").exists)
+    time.sleep(0.3)
+    assert (folders[0] / "launches").read_text() == f"--settings --resume {ONE} 4\n"
+    assert not (folders[1] / "launches").exists()
+    assert set(on_disk(reopened)) == {(str(folders[0]), ONE), (str(folders[1]), OTHER)}
+
+
+def test_a_new_agent_does_not_replace_the_offer(reopened, folders, tmp_path):
+    talk(reopened, tmp_path, "a9b2a537-d0d4-4723-9f45-1e7b644b4310")
+    assert len(on_disk(reopened)) == 3 and len(reopened.offers) == 2
+
+
+def test_a_dismissed_offer_does_not_come_back(reopened):
+    old = list(reopened.offers)
+    reopened.dismiss()
+    assert on_disk(reopened) == [] and reopened.snapshot()["offers"] == []
+    for offer in [*old, "unknown", None]:
+        reopened.resume(offer)
+    assert reopened.agents == {}
+
+
+def test_an_offer_whose_folder_is_gone_says_so_and_waits(reopened, folders):
+    page = reopened.snapshot()["page"]
+    offer = next(iter(reopened.offers))
+    shutil.rmtree(folders[0])
+    reopened.resume(offer)
+    assert drain(reopened, page)[-1]["offers"][0]["available"] is False
+    assert reopened.agents == {} and offer in reopened.offers
+    folders[0].mkdir()
+    reopened.resume(offer)
+    assert len(reopened.agents) == 1
+
+
+def test_a_conversation_already_open_is_not_offered(reopened, folders):
+    agent = reopened.add(folders[0])
+    page = reopened.snapshot()["page"]
+    append(agent.log, says("SessionStart", ONE, source="resume"))
+    until(lambda: len(reopened.offers) == 1)
+    assert [o["name"] for o in [m for m in drain(reopened, page) if m["kind"] == "offers"][-1]["offers"]] == ["b"]
+    assert len(on_disk(reopened)) == 2
+
+
+def test_the_log_cannot_put_an_option_in_the_command(hub, folders):
+    agent = talk(hub, folders[0], ONE)
+    append(agent.log, {"event": "UserPromptSubmit", "session": "--dangerously-skip-permissions"})
+    append(agent.log, says("Stop", ""))
+    until(lambda: agent.state == IDLE)
+    assert agent.session == ONE and on_disk(hub) == [(str(folders[0]), ONE)]

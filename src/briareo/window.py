@@ -97,6 +97,12 @@ class Api:
             self._last_folder = str(folder.parent)
             self._hub.add(folder)
 
+    def resume(self, offer_id: str) -> None:
+        self._hub.resume(offer_id)
+
+    def dismiss(self) -> None:
+        self._hub.dismiss()
+
     def start(self, agent_id: str, cols: int, rows: int) -> None:
         self._hub.start(agent_id, int(cols), int(rows))
         self._count()

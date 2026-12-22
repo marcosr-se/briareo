@@ -11,13 +11,15 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from .events import (
     EXITED, NOT_WATCHED, STARTING, WAITING, WORKING,
-    LogReader, critical_reason, settings_for, state_after, write_answer,
+    LogReader, conversation_after, critical_reason, settings_for, state_after, write_answer,
 )
 from .pty_process import PtyProcess
+from .saved import Saved
 from .usage import read_usage, usage_path
 
 # The first version that can block a command when the hook that checks it fails.
@@ -74,11 +76,33 @@ def claude_problem(env: dict[str, str]) -> str | None:
     return None
 
 
+def label(folder: Path) -> dict:
+    """How a folder is shown in the window."""
+    home = Path.home()
+    short = f"~/{folder.relative_to(home)}" if folder.is_relative_to(home) else str(folder)
+    return {"name": folder.name or str(folder), "folder": short}
+
+
+@dataclass
+class Offer:
+    """A conversation from an earlier run. Nothing is launched until you ask for it."""
+
+    folder: Path
+    session: str
+    available: bool = True
+
+    def look(self) -> Offer:
+        """See whether the folder is there. A drive that does not answer can make this slow."""
+        self.available = os.path.isdir(self.folder)
+        return self
+
+
 class Agent:
-    def __init__(self, folder: Path, log_dir: Path) -> None:
+    def __init__(self, folder: Path, log_dir: Path, session: str = "") -> None:
         self.id = uuid.uuid4().hex[:8]
         self.folder = folder
-        self.name = folder.name or str(folder)
+        self.name = label(folder)["name"]
+        self.session = session  # the conversation it is in, once there is one to resume
         self.state = STARTING
         self.log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.id}.jsonl"
         self.reader = LogReader(self.log)
@@ -90,9 +114,7 @@ class Agent:
         self.dangers: dict[str, dict] = {}
 
     def describe(self) -> dict:
-        home = Path.home()
-        folder = f"~/{self.folder.relative_to(home)}" if self.folder.is_relative_to(home) else str(self.folder)
-        return {"id": self.id, "name": self.name, "folder": folder, "state": self.state,
+        return {"id": self.id, **label(self.folder), "state": self.state,
                 "problem": self.problem, "dangers": list(self.dangers.values())}
 
 
@@ -145,6 +167,8 @@ class Hub:
         self._lock = threading.RLock()
         self._env: dict[str, str] | None = None
         log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._saved = Saved(log_dir)
+        self.offers = {uuid.uuid4().hex[:8]: Offer(*found).look() for found in self._saved.conversations()}
         threading.Thread(target=self._follow_logs, daemon=True).start()
 
     def send(self, kind: str, **data) -> None:
@@ -161,7 +185,7 @@ class Hub:
         with self._lock:
             self._mailbox.close()
             self._mailbox = Mailbox(self._mailbox.page + 1)
-            return {"page": self._mailbox.page, "usage": self._usage,
+            return {"page": self._mailbox.page, "usage": self._usage, "offers": self._describe_offers(),
                     "agents": [agent.describe() for agent in self.agents.values()]}
 
     def poll(self, page: int, timeout: float = 1.0) -> list[dict] | None:
@@ -169,12 +193,58 @@ class Hub:
         mailbox = self._mailbox
         return mailbox.take(timeout) if mailbox.page == page else None
 
-    def add(self, folder: Path) -> Agent:
-        agent = Agent(folder, self.log_dir)
+    def add(self, folder: Path, session: str = "") -> Agent:
+        agent = Agent(folder, self.log_dir, session)
         with self._lock:
             self.agents[agent.id] = agent
             self.send("added", agent=agent.describe())
         return agent
+
+    def resume(self, offer_id: str) -> None:
+        """Take a conversation up again, in a new agent that is like any other."""
+        offer = self.offers.get(offer_id)
+        if offer is None:
+            return
+        offer.look()  # without the lock, so that no warning waits for it
+        with self._lock:
+            if offer_id not in self.offers:
+                return  # taken or dismissed in the meantime
+            if offer.available:
+                del self.offers[offer_id]
+                self.add(offer.folder, offer.session)
+            self.send("offers", offers=self._describe_offers())
+
+    def dismiss(self) -> None:
+        """Forget the conversations on offer. Claude Code still has them."""
+        with self._lock:
+            self.offers.clear()
+            self._save()
+            self.send("offers", offers=[])
+
+    def _describe_offers(self) -> list[dict]:
+        return [{"id": id, **label(offer.folder), "available": offer.available} for id, offer in self.offers.items()]
+
+    def _save(self) -> None:
+        """Keep what would be offered if Briareo ended now, however that happens.
+
+        That is what was on the window: the offers not taken yet and the agents not closed,
+        including those that ended on their own, because it may not have been your doing.
+        """
+        found = [(offer.folder, offer.session) for offer in self.offers.values()]
+        found += [(agent.folder, agent.session) for agent in self.agents.values() if agent.session]
+        self._saved.save(list(dict.fromkeys(found)))
+
+    def _follow_conversation(self, agent: Agent, event: dict) -> None:
+        session = conversation_after(event, agent.session)
+        if session == agent.session:
+            return
+        agent.session = session
+        taken = [id for id, offer in self.offers.items() if (offer.folder, offer.session) == (agent.folder, session)]
+        for id in taken:  # you got there on your own, with /resume
+            del self.offers[id]
+        self._save()
+        if taken:
+            self.send("offers", offers=self._describe_offers())
 
     def start(self, agent_id: str, cols: int, rows: int) -> None:
         """The page has a terminal ready. After a reload the agent is only asked to repaint it."""
@@ -198,7 +268,8 @@ class Hub:
                 agent.problem = f"Agent not started. {problem}"
                 self._exited(agent, 1)
                 return
-            argv = self.command or ["claude", "--settings", settings_for(agent.log)]
+            resume = ["--resume", agent.session] if agent.session else []
+            argv = self.command or ["claude", "--settings", settings_for(agent.log), *resume]
             agent.launched = time.monotonic()
             agent.process = PtyProcess(
                 argv, str(agent.folder), self._env, *agent.size,
@@ -235,6 +306,7 @@ class Hub:
             agent = self.agents.pop(agent_id, None)
             if agent is None:
                 return
+            self._save()
             self._release(agent)
             if agent.process:
                 agent.process.terminate()
@@ -242,6 +314,9 @@ class Hub:
             self.on_alarm(self.pending(), None)
 
     def close_all(self) -> None:
+        """Briareo is quitting, which is not the same as you closing each agent."""
+        with self._lock:
+            self._saved.close()
         for agent_id in list(self.agents):
             self.close(agent_id)
 
@@ -298,6 +373,7 @@ class Hub:
             self._changed(agent)
 
     def _handle(self, agent: Agent, event: dict) -> None:
+        self._follow_conversation(agent, event)
         if agent.state == EXITED:
             return
         new = None
