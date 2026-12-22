@@ -306,14 +306,16 @@ def says(name, session, **more):
 
 def on_disk(hub):
     """What another run would find, without waiting for this one to end."""
-    data = json.loads((hub.log_dir / "state.json").read_text())
+    path = hub.log_dir / "state.json"
+    data = json.loads(path.read_text()) if path.exists() else {"agents": []}
     return [(agent["folder"], agent["session"]) for agent in data["agents"]]
 
 
 def talk(hub, folder, session):
     agent = hub.add(folder)
     append(agent.log, says("UserPromptSubmit", session))
-    until(lambda: agent.session == session)
+    # Until it is written, which is a moment after the agent changes.
+    until(lambda: agent.session == session and (str(folder), session) in on_disk(hub))
     return agent
 
 
