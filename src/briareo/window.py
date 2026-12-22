@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -211,3 +212,7 @@ def run(folders: list[Path], after_start=None) -> None:
     window.events.shown += lambda: (_dress(window), api._dock.show(False))
     window.events.closed += api._hub.close_all
     webview.start(after_start, (window, api) if after_start else None)
+    # A thread that was handing something to the page never hears back from it, and Python
+    # would wait for that thread for ever before ending.
+    api._hub.close_all()
+    os._exit(0)

@@ -3,6 +3,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from webview.event import Event
 
 from briareo import window
 from briareo.events import ASKING, FINISHED
@@ -116,3 +117,15 @@ def test_only_an_id_is_an_agent_in_front(noted_api, value):
     api, _ = noted_api
     api.look(value)
     assert api._hub.viewed is None
+
+
+def test_the_app_ends_whatever_was_left_waiting(monkeypatch, tmp_path):
+    done = []
+    events = SimpleNamespace(shown=Event(None), closed=Event(None))
+    monkeypatch.setattr(window, "default_log_dir", lambda: tmp_path)
+    monkeypatch.setattr(window.webview, "create_window", lambda *args, **options: SimpleNamespace(events=events))
+    monkeypatch.setattr(window.webview, "start", lambda *args: done.append("window closed"))
+    monkeypatch.setattr(window.Hub, "close_all", lambda hub: done.append("agents closed"))
+    monkeypatch.setattr(window.os, "_exit", done.append)
+    window.run([])
+    assert done == ["window closed", "agents closed", 0]
