@@ -7,11 +7,13 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 import webview
 
+from .awake import Awake
 from .events import ASKING, FAILED, FINISHED
 from .hub import Hub, default_log_dir
 from .names import MAX_NAME
@@ -99,7 +101,8 @@ class Api:
     def __init__(self, folders: list[Path]) -> None:
         self._folders = folders
         self._dock = Dock()
-        self._hub = Hub(default_log_dir(), on_alarm=self._alarm, on_waiting=self._waiting)
+        self._hub = Hub(default_log_dir(), on_alarm=self._alarm, on_waiting=self._waiting,
+                        on_usage=self._usage, on_busy=Awake().update)
         self._window: webview.Window | None = None
         self._last_folder = str(Path.home())
 
@@ -117,6 +120,11 @@ class Api:
         title, message = WAITS[reason]
         jump = (lambda: self._dock.bounce(once=True)) if reason == ASKING else (lambda: None)
         self._interrupt(title.format(agent[:MAX_NAME]), message, jump)
+
+    def _usage(self, limit: str, level: int, resets: float) -> None:
+        when = time.strftime("%H:%M" if resets - time.time() < 20 * 3600 else "%A, %H:%M", time.localtime(resets))
+        what = {"session": "this session", "week": "this week"}[limit]
+        self._interrupt(f"Claude: {level}% of {what} used", f"It resets at {when}." if limit == "session" else f"It resets {when}.", lambda: None)
 
     def _interrupt(self, title: str, message: str, jump: Callable[[], None]) -> None:
         """Call you from whatever you are doing. Everything that does so must go through here.
@@ -179,6 +187,9 @@ class Api:
         self._hub.set_quiet(on is True)
         if on is True:
             self._dock.settle()
+
+    def set(self, name: str, value: object) -> None:
+        self._hub.set(name, value)
 
     def start(self, agent_id: str, cols: int, rows: int) -> None:
         self._hub.start(agent_id, int(cols), int(rows))

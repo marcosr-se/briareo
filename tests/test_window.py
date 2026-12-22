@@ -192,3 +192,12 @@ def test_the_dock_icon_brings_the_window_back():
     assert done == []
     app.applicationShouldHandleReopen_hasVisibleWindows_(None, False)
     assert done == ["shown"]
+
+
+def test_a_usage_warning_says_how_much_and_until_when(noted_api, sent):
+    api, dock = noted_api
+    api._usage("session", 80, window.time.time() + 3600)
+    assert sent[0][-2] == "Claude: 80% of this session used" and sent[0][-1].startswith("It resets at ") and dock == []
+    api.quiet(True)
+    api._usage("week", 95, window.time.time() + 3600)
+    assert len(sent) == 1

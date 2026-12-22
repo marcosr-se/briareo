@@ -1553,3 +1553,37 @@ def test_only_an_agent_gets_a_text(hub, pair):
     assert "too long" in hub.hand_over(first.id, second.id, "x" * hub_module.MOST_SENT)
     assert got.read_bytes() == b""
     assert hub.quote("unknown", "text") == ""
+
+
+def test_usage_is_warned_about_once_even_in_another_run(hub, tmp_path):
+    told = []
+    hub.on_usage = lambda *what: told.append(what)
+    resets = time.time() + 3600
+    path = hub.log_dir / "usage.json"
+    hub.set("warn_usage", False)
+    path.write_text(json.dumps({"session": {"used": 85, "resets": resets}}))
+    time.sleep(0.5)
+    assert told == []
+    hub.set("warn_usage", True)
+    until(lambda: told)
+    time.sleep(0.5)
+    assert told == [("session", 80, resets)]
+    hub._saved.close()
+    again = Hub(hub.log_dir, on_usage=lambda *what: told.append(what))
+    until(lambda: again.snapshot()["usage"])
+    time.sleep(0.5)
+    assert len(told) == 1
+
+
+def test_only_a_working_agent_keeps_the_mac_awake(hub, tmp_path):
+    busy = []
+    hub.on_busy = busy.append
+    agent = hub.add(tmp_path)
+    until(lambda: busy)
+    assert not any(busy)
+    agent.state = WORKING
+    until(lambda: busy[-1])
+    hub.set("awake", False)
+    until(lambda: not busy[-1])
+    hub.set("awake", 1)  # it is not a yes
+    assert hub.snapshot()["settings"]["awake"] is False

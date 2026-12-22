@@ -21,8 +21,8 @@ from .events import (
 from .mailbox import Mailbox, Output
 from .names import clean, readable, unique, visible
 from .pty_process import PtyProcess
-from .saved import MAX_CONVERSATIONS, Conversation, Saved
-from .usage import read_usage, usage_path
+from .saved import MAX_CONVERSATIONS, Conversation, Saved, is_setting
+from .usage import read_usage, to_warn, usage_path
 
 # Seconds from launch without hearing from an agent until the window says it is not watched.
 WATCH_TIMEOUT = 30
@@ -164,9 +164,11 @@ class Hub:
 
     def __init__(self, log_dir: Path, command: list[str] | None = None,
                  on_alarm: Callable[[int, dict | None], None] = lambda pending, new: None,
-                 on_waiting: Callable[[str, str], None] = lambda agent, reason: None) -> None:
+                 on_waiting: Callable[[str, str], None] = lambda agent, reason: None,
+                 on_usage: Callable[[str, int, float], None] = lambda limit, level, resets: None,
+                 on_busy: Callable[[bool], None] = lambda busy: None) -> None:
         self.log_dir, self.command = log_dir, command
-        self.on_alarm, self.on_waiting = on_alarm, on_waiting
+        self.on_alarm, self.on_waiting, self.on_usage, self.on_busy = on_alarm, on_waiting, on_usage, on_busy
         self.viewed: frozenset[str] = frozenset()  # the agents you have in sight, as far as the page has said
         self.agents: dict[str, Agent] = {}
         self._mailbox = Mailbox(page=0)
@@ -202,7 +204,7 @@ class Hub:
                 agent.output.close()
                 agent.output = Output()
             return {"page": self._mailbox.page, "usage": self._usage, "offers": self._describe_offers(),
-                    "choices": self._describe_choices(), "quiet": self.quiet,
+                    "choices": self._describe_choices(), "quiet": self.quiet, "settings": self._saved.settings(),
                     "agents": [agent.describe() for agent in self.agents.values()]}
 
     def poll(self, page: int, timeout: float = 1.0) -> list[dict] | None:
@@ -384,6 +386,13 @@ class Hub:
             self.quiet = quiet
             self._saved.save_quiet(quiet)
             self.send("quiet", quiet=quiet)
+
+    def set(self, name: str, value: object) -> None:
+        """Change a setting, now and for next time."""
+        with self._lock:
+            if is_setting(name, value):
+                self._saved.save_setting(name, value)
+                self.send("settings", settings=self._saved.settings())
 
     def _describe_offers(self) -> list[dict]:
         return [{"id": id, "name": offer.name, "folder": shown_path(offer.folder), "copy": bool(project_of(offer.folder)),
@@ -711,7 +720,20 @@ class Hub:
                         self._call(agent)
                     except Exception:
                         pass  # the window shows it anyway, and the logs must still be followed
+                try:
+                    self._warn_of_usage()
+                    self.on_busy(self._saved.settings()["awake"] and any(agent.state == WORKING for agent in self.agents.values()))
+                except Exception:
+                    pass  # the same
             time.sleep(0.15)
+
+    def _warn_of_usage(self) -> None:
+        """Say once that little is left of a limit, but never over a dangerous command."""
+        if self.pending() or not self._saved.settings()["warn_usage"]:
+            return
+        for limit, level, resets in to_warn(self._usage, self._saved.warned(), time.time()):
+            self._saved.save_warned(self._saved.warned() | {limit: [level, resets]})
+            self.on_usage(limit, level, resets)
 
     def _follow(self, agent: Agent) -> None:
         if not agent.provider.watched and not agent.shell:
