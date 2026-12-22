@@ -13,6 +13,9 @@ import sys
 from pathlib import Path
 
 WINDOWS = {"five_hour": "session", "seven_day": "week"}
+LEVELS = (80, 95)  # percentages that you are warned about
+FURTHEST = 8 * 24 * 3600  # seconds until a reset that can be true
+SAME_RESET = 60  # seconds that two mentions of the same reset can differ
 
 
 def usage_path(log_dir: Path) -> Path:
@@ -40,7 +43,7 @@ def merge(saved: dict, limits: dict) -> dict:
         if not isinstance(used, (int, float)) or not isinstance(resets, (int, float)):
             continue
         old = saved.get(name)
-        if old and (resets < old["resets"] - 60 or (resets <= old["resets"] + 60 and used <= old["used"])):
+        if old and (resets < old["resets"] - SAME_RESET or (resets <= old["resets"] + SAME_RESET and used <= old["used"])):
             continue
         result[name] = {"used": used, "resets": resets}
     return result
@@ -53,6 +56,26 @@ def save(path: Path, limits: dict) -> None:
         temporary = path.with_suffix(f".{os.getpid()}.tmp")
         temporary.write_text(json.dumps(merged))
         temporary.replace(path)
+
+
+def to_warn(usage: dict, warned: dict[str, list[float]], now: float) -> list[tuple[str, int, float]]:
+    """The limits to warn about: which one, the level it has gone past and when it resets.
+
+    Once for each level until the limit resets, also if Briareo has started again since.
+    """
+    found = []
+    for name in WINDOWS.values():
+        window = usage.get(name)
+        if not isinstance(window, dict):
+            continue
+        used, resets = window.get("used"), window.get("resets")
+        if type(used) not in (int, float) or type(resets) not in (int, float) or not now < resets < now + FURTHEST:
+            continue
+        level = max((level for level in LEVELS if used >= level), default=0)
+        before, until = warned.get(name, (0, 0))
+        if level > (before if abs(until - resets) <= SAME_RESET else 0):
+            found.append((name, level, resets))
+    return found
 
 
 def own_status_line(raw: str) -> str:

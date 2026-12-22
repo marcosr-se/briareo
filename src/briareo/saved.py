@@ -1,5 +1,5 @@
-"""What Briareo remembers from one run to the next: the conversations it can offer to resume
-and whether Quiet is on.
+"""What Briareo remembers from one run to the next: the conversations it can offer to resume,
+your settings and which warnings about the usage you have had.
 
 Any program running under your user can write this file, agents included, so whatever is
 wrong in it is ignored. Fields that this version does not know are ignored too.
@@ -18,6 +18,13 @@ from .names import clean
 
 MAX_SIZE = 1_000_000
 MAX_CONVERSATIONS = 50
+# What you can choose, with what is right for each one. The first value is where it starts.
+SETTINGS = {"font": (13, *range(10, 25)), "warn_usage": (True, False), "awake": (True, False)}
+
+
+def is_setting(name: object, value: object) -> bool:
+    # Python takes True for a 1, so the type counts too.
+    return isinstance(name, str) and name in SETTINGS and any(value == one and type(value) is type(one) for one in SETTINGS[name])
 
 
 class Conversation(NamedTuple):
@@ -61,6 +68,13 @@ class Saved:
         found = self._read()
         self._conversations = _conversations(found.get("agents"))
         self._quiet = found.get("quiet") is True  # anything else leaves the warnings on
+        chosen = found.get("settings")
+        self._settings = {name: values[0] for name, values in SETTINGS.items()}
+        self._settings |= {name: value for name, value in chosen.items() if is_setting(name, value)} if isinstance(chosen, dict) else {}
+        warned = found.get("warned")
+        self._warned = {name: [float(number) for number in pair] for name, pair in warned.items()
+                        if isinstance(pair, list) and len(pair) == 2 and all(type(number) in (int, float) for number in pair)
+                        } if isinstance(warned, dict) else {}
 
     def close(self) -> None:
         """Leave the file as it is from now on."""
@@ -74,6 +88,13 @@ class Saved:
 
     def quiet(self) -> bool:
         return self._quiet
+
+    def settings(self) -> dict:
+        return dict(self._settings)
+
+    def warned(self) -> dict[str, list[float]]:
+        """The highest warning you have had about each limit, and when that limit resets."""
+        return dict(self._warned)
 
     def _read(self) -> dict:
         try:
@@ -94,9 +115,17 @@ class Saved:
         self._quiet = quiet
         self._write()
 
+    def save_setting(self, name: str, value: object) -> None:
+        self._settings[name] = value
+        self._write()
+
+    def save_warned(self, warned: dict[str, list[float]]) -> None:
+        self._warned = dict(warned)
+        self._write()
+
     def _write(self) -> None:
         agents = [one._asdict() | {"folder": str(one.folder)} for one in self._conversations]
-        data = {"agents": agents, "quiet": self._quiet}
+        data = {"agents": agents, "quiet": self._quiet, "settings": self._settings, "warned": self._warned}
         if self._lock is None or data == self._written:
             return
         temporary = self.path.with_suffix(".tmp")

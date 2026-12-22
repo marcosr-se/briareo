@@ -137,3 +137,18 @@ def test_a_failed_save_is_tried_again(tmp_path):
 def test_the_name_is_checked_when_it_is_read(tmp_path, name, kept):
     (tmp_path / "state.json").write_text(json.dumps({"agents": [GOOD | {"name": name}]}))
     assert Saved(tmp_path).conversations() == [Conversation(Path("/a"), ONE, kept)]
+
+
+def test_settings_last_and_what_is_wrong_is_ignored(tmp_path):
+    saved = Saved(tmp_path)
+    initial = {"font": 13, "warn_usage": True, "awake": True}
+    assert saved.settings() == initial and saved.warned() == {}
+    saved.save_setting("font", 18)
+    saved.save_warned({"week": [80, 5000]})
+    saved.close()
+    again = Saved(tmp_path)
+    assert again.settings() == initial | {"font": 18} and again.warned() == {"week": [80, 5000]}
+    again.close()
+    (tmp_path / "state.json").write_text('{"settings": {"font": 900, "warn_usage": 0, "other": 1, "awake": false}, "warned": {"a": 1, "b": ["x", 2]}}')
+    last = Saved(tmp_path)
+    assert last.settings() == initial | {"awake": False} and last.warned() == {}

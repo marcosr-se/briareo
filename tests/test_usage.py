@@ -1,7 +1,7 @@
 import io
 import json
 
-from briareo.usage import merge, read_usage, status_main
+from briareo.usage import merge, read_usage, status_main, to_warn
 
 
 def limits(session, resets, week=10):
@@ -29,3 +29,18 @@ def test_saves_and_keeps_your_own_status_line(tmp_path, monkeypatch, capsys):
     status_main(tmp_path / "usage.json")
     assert read_usage(tmp_path / "usage.json")["session"]["used"] == 34.5
     assert capsys.readouterr().out == "mine\n"
+
+
+def test_warns_once_for_each_level_of_each_limit():
+    def usage(session, resets=10_000):
+        return {"session": {"used": session, "resets": resets}, "week": {"used": 10, "resets": 90_000}}
+
+    assert to_warn(usage(79.9), {}, 5000) == []
+    assert to_warn(usage(80), {}, 5000) == [("session", 80, 10_000)]
+    told = {"session": [80, 10_000]}
+    assert to_warn(usage(94), told, 5000) == [] == to_warn(usage(94, 10_030), told, 5000)
+    assert to_warn(usage(96), told, 5000) == [("session", 95, 10_000)] == to_warn(usage(96), {}, 5000)
+    assert to_warn(usage(81, 28_000), told, 11_000) == [("session", 80, 28_000)]  # another session
+    assert to_warn(usage(99), {}, 10_001) == []  # it has already reset
+    for wrong in (float("nan"), float("inf"), "x", None, True):
+        assert to_warn(usage(99, wrong), {}, 5000) == [] == to_warn({"session": wrong}, {}, 5000)
