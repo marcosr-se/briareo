@@ -18,6 +18,6 @@ app = BUNDLE(
     name="Briareo.app",
     icon="assets/Briareo.icns",
     bundle_identifier="io.github.marcosr-se.briareo",
-    version="0.4.2",
+    version="0.4.3",
     info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "13.0"},
 )
