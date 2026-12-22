@@ -30,16 +30,13 @@ class Provider:
     agent = True
     # Whether Briareo sees what it runs and can stop it.
     watched = False
-    # Where it keeps its isolated copies inside a project, if it can make them.
+    # Where it keeps its isolated copies inside a project, if it makes them itself. If not, Briareo does.
     copies = ()
     # What you type in its terminal to answer when it asks for permission.
     answers = frozenset()
 
     def problem(self, env: dict[str, str]) -> str | None:
         """Why it cannot start, or None if it can."""
-        if not os.path.isabs(self.argv[0]):
-            # Looking for it from the folder of the project could find one of the project's.
-            return f"{self.name} was not found. Install it and open it again."
         if not os.path.isabs(self.argv[0]):
             # Looking for it from the folder of the project could find one of the project's.
             return f"{self.name} was not found. Install it and open it again."

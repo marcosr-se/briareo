@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .agents import CLAUDE, Provider, custom, find, installed, named, shell
-from .copies import is_there, project_of, territory, why_no_copy
+from .copies import is_there, make_copy, project_of, territory, why_no_copy
 from .events import (
     ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, NOT_WATCHED, OPEN, STARTING, UNANSWERED, WAITING, WORKING,
     LogReader, conversation_after, critical_reason, state_after, write_answer,
@@ -301,8 +301,7 @@ class Hub:
                 self.send("choices", choices=self._describe_choices())
                 self.add(choice.folder, provider=provider)
                 return
-        problem = (why_no_copy(choice.folder, self._environment()) if provider.copies  # it can be slow
-                   else f"Briareo doesn't know how to make one with {provider.name} yet")
+        problem = why_no_copy(choice.folder, self._environment())  # it can be slow
         with self._lock:
             choice.others, choice.problem = others, problem
             self.send("choices", choices=self._describe_choices())
@@ -450,6 +449,8 @@ class Hub:
         if tried:
             self._redraw(agent)
             return
+        if agent.copying and not agent.provider.copies and not self._copied(agent):
+            return
         with self._preparing:
             env = self._environment()
             problem = None
@@ -473,6 +474,24 @@ class Hub:
                 on_output=lambda data: agent.output.put(data),
                 on_exit=lambda code: self._exited(agent, code),
             )
+
+    def _copied(self, agent: Agent) -> bool:
+        """Make the isolated copy of an agent that cannot do it, and move the agent there."""
+        if not agent.folder.is_dir():
+            return True  # which is what the window has to say
+        try:
+            place = make_copy(agent.folder, f"briareo-{agent.id}", self._environment())
+        except ValueError as error:
+            with self._lock:
+                agent.copying = False
+                self._exited(agent, 1, {"title": "No isolated copy.", "text": str(error), "button": "Open without a copy"})
+            return False
+        with self._lock:
+            agent.folder, agent.territory, agent.copying = place, territory(place), False
+            if agent.id in self.agents:
+                self._save()
+                self.send("agent", agent=agent.describe())
+        return True
 
     def _environment(self) -> dict[str, str]:
         """It can take seconds the first time, so never ask for it with the lock of the agents."""

@@ -1096,15 +1096,35 @@ def test_a_terminal_opens_even_without_a_known_shell(hub, folders, shell):
     assert next(iter(hub.agents.values())).provider.argv[0] == "/bin/sh"
 
 
-def test_only_who_can_make_a_copy_offers_it(hub, project):
+def test_briareo_makes_the_copy_of_who_cannot(hub, project):
     open_with(hub, project)
     open_with(hub, project, "opencode")
     choice = hub.snapshot()["choices"][0]
-    assert choice["others"] == ["a"] and "OpenCode" in choice["problem"]
+    assert choice["others"] == ["a"] and not choice["problem"]
     hub.choose(choice["id"], "copy")
-    assert len(hub.agents) == 1
-    hub.choose(choice["id"], "same")
-    assert [one["provider"] for one in hub.snapshot()["agents"]] == ["Claude Code", "OpenCode"]
+    agent = list(hub.agents.values())[1]
+    assert agent.describe()["copy"] == "new"
+    hub.command = ["pwd"]
+    page = hub.snapshot()["page"]
+    hub.start(agent.id, 200, 24)
+    copy = project.resolve() / ".briareo" / "worktrees" / f"briareo-{agent.id}"
+    printed(hub, page, agent, lambda output: str(copy).encode() in output)
+    assert agent.folder == copy and agent.describe()["copy"] == "yes"
+    assert (str(copy), "") in on_disk(hub)
+    assert agent.territory != hub_module.territory(project)
+
+
+def test_if_briareo_cannot_make_the_copy_it_says_why(hub, project):
+    open_with(hub, project)
+    open_with(hub, project, "opencode")
+    hub.choose(hub.snapshot()["choices"][0]["id"], "copy")
+    agent = list(hub.agents.values())[1]
+    (project / ".briareo").write_text("in the way")
+    hub.start(agent.id, 80, 24)
+    assert agent.state == EXITED and agent.process is None
+    assert agent.notice["button"] == "Open without a copy" and "could not be made" in agent.notice["text"]
+    hub.reopen(agent.id)
+    assert [(one.copying, one.folder) for one in hub.agents.values()] == [(False, project)] * 2
 
 
 def test_opening_a_folder_in_use_asks_first(hub, project):
