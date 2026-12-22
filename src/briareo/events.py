@@ -49,6 +49,8 @@ def settings_for(log: Path) -> str:
         return [{"hooks": [{"type": "command", "command": own_command("--hook", log), "timeout": timeout}]}]
 
     return json.dumps({
+        # Stated here because these settings take precedence over the project's.
+        "disableAllHooks": False,
         "hooks": {name: entry(name) for name in HOOK_EVENTS},
         "statusLine": {"type": "command", "command": own_command("--status", usage_path(log.parent))},
     })

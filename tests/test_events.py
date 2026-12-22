@@ -59,3 +59,7 @@ def test_states():
 
 def test_settings_cover_every_event(tmp_path):
     assert set(json.loads(settings_for(tmp_path / "a b"))["hooks"]) == set(HOOK_EVENTS)
+
+
+def test_settings_keep_the_hooks_on(tmp_path):
+    assert json.loads(settings_for(tmp_path / "a"))["disableAllHooks"] is False
