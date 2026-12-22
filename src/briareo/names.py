@@ -26,6 +26,15 @@ def visible(text: str) -> str:
     return "".join("\N{REPLACEMENT CHARACTER}" if _hidden(char) else char for char in text)
 
 
+def readable(text: str) -> str:
+    """The same, for a text of several lines that a terminal has shown.
+
+    With nothing left that a program could take for a key, whoever gets it sees what you see.
+    """
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "\n".join(visible(line.expandtabs(4)).rstrip() for line in lines).strip("\n")
+
+
 def clean(text: object) -> str:
     """The text as a name, or an empty string if nothing of it can be seen."""
     if not isinstance(text, str):

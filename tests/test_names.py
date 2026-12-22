@@ -2,6 +2,7 @@ import unicodedata
 
 import pytest
 
+from briareo import names
 from briareo.names import MAX_NAME, clean, unique, visible
 
 
@@ -28,3 +29,10 @@ def test_names_do_not_repeat():
 
 def test_a_path_shows_what_it_hides():
     assert visible("/a/\u202eb\n c") == "/a/\ufffdb\ufffd c"
+
+
+def test_what_is_sent_has_nothing_that_a_terminal_would_obey():
+    text = "\r\none\x1b[201~\r\ttwo  \r\n\u202ethree\x03\x7f\n\n"
+    clean_text = names.readable(text)
+    assert clean_text == "one\ufffd[201~\n    two\n\ufffdthree\ufffd\ufffd"
+    assert names.readable(clean_text) == clean_text
