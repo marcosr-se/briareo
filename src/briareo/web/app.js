@@ -26,8 +26,12 @@ const THEME = {
 function add(info) {
   const button = document.createElement("button");
   button.append(document.createElement("i"), document.createElement("b"), document.createElement("small"));
+  button.className = "open";
   button.onclick = () => show(info.id);
-  $("agents").append(button);
+  const side = document.createElement("button");
+  side.className = "side";
+  const row = document.createElement("div");
+  row.append(button, side);
 
   const box = document.createElement("div");
   box.className = "pane";
@@ -36,8 +40,9 @@ function add(info) {
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
 
-  const agent = { info, button, box, term, fit, calls: Promise.resolve() };
+  const agent = { info, button, side, row, box, term, fit, calls: Promise.resolve() };
   agents.set(info.id, agent);
+  minimize(agent, false);
   // While you type a name the new agent waits in the list, so as not to take the keys.
   if (!editing) show(info.id);
   term.open(box);
@@ -68,7 +73,32 @@ async function feed(agent) {
   }
 }
 
+// A minimized agent goes on working, out of the way. Only this page knows about it.
+function minimize(agent, minimized) {
+  const { info: { id }, side, row } = agent;
+  agent.minimized = minimized;
+  $(minimized ? "minimized" : "agents").append(row);
+  side.textContent = minimized ? "×" : "−";
+  side.onclick = () => {
+    if (minimized) { call("close", id); return; }
+    minimize(agent, true);
+    if (active === id) show(another());
+  };
+  label(agent);
+}
+
+function label({ info, button, side, minimized }) {
+  const { name, provider, state, copy } = info;
+  button.lastElementChild.textContent = minimized ? state : [provider, state, ...(copy ? ["copy"] : [])].join(" · ");
+  button.title = minimized ? `${provider}: click to bring it back` : "";
+  side.title = minimized ? "Close agent" : "Minimize: it keeps working";
+  side.setAttribute("aria-label", `${minimized ? "Close" : "Minimize"} ${name}`);
+}
+
+const another = () => [...agents].find(([, agent]) => !agent.minimized)?.[0] ?? null;
+
 function show(id) {
+  if (agents.get(id)?.minimized) minimize(agents.get(id), false);
   active = id;
   for (const [key, agent] of agents) {
     agent.box.classList.toggle("active", key === id);
@@ -98,12 +128,12 @@ function update(info) {
   if (!agent) return;
   if (info.problem && !agent.told) { agent.told = true; agent.term.write(`${info.problem}\r\n`); }
   agent.info = info;
-  const [, name, state] = agent.button.children;
+  const [, name] = agent.button.children;
   if (name.textContent !== info.name) {
     name.textContent = name.title = info.name;
     for (const row of $("log").children) if (row.dataset.agent === info.id) nameRow(row, info.name);
   }
-  state.textContent = [info.provider, info.state, ...(info.copy ? ["copy"] : [])].join(" · ");
+  label(agent);
   const current = { "dangerous command": "waiting", "waiting for you": "asking", "not watched": "unwatched" }[info.state] ?? info.state;
   for (const kind of ["starting", "working", "waiting", "asking", "idle", "finished", "unwatched", "exited"]) agent.button.classList.toggle(kind, kind === current);
   render();
@@ -114,10 +144,10 @@ function remove(id) {
   if (!agent) return;
   agent.term.dispose();
   agent.box.remove();
-  agent.button.remove();
+  agent.row.remove();
   agents.delete(id);
   if (editing === id) editing = null;
-  if (active === id) show(agents.keys().next().value ?? null);
+  if (active === id) show(another());
   render();
 }
 
@@ -147,6 +177,8 @@ function render() {
   $("empty").hidden = count > 0 || !connected;
   $("work").hidden = count === 0;
   const agent = agents.get(active);
+  $("bar").hidden = !agent;
+  $("away").hidden = Boolean(agent) || !count;
   $("unwatched").hidden = agent?.info.state !== "not watched";
   renderPicker();
   if (agent) {
