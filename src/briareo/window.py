@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ from .hub import Hub, default_log_dir
 
 WEB = Path(__file__).parent / "web"
 BACKGROUND = "#0B1311"
+MAX_NAME = 80
 
 
 def page() -> str:
@@ -28,7 +30,9 @@ def page() -> str:
 def notify(title: str, message: str) -> None:
     """A system notification. The texts travel as arguments, never as code."""
     script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
-    subprocess.Popen(["/usr/bin/osascript", "-e", script, title, message], start_new_session=True,
+    texts = [re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text) for text in (title, message)]
+    # Everything after "--" is an argument, even if it looks like an option.
+    subprocess.Popen(["/usr/bin/osascript", "-e", script, "--", *texts], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -69,7 +73,7 @@ class Api:
     def _alarm(self, pending: int, new: dict | None) -> None:
         self._dock.show(pending > 0, bounce=new is not None)
         if new:
-            notify(f"{new['agent']} wants to run something dangerous", new["why"])
+            notify(f"{new['agent'][:MAX_NAME]} wants to run something dangerous", new["why"])
 
     def _count(self) -> None:
         # Ask before quitting only if that would stop an agent.
