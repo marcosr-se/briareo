@@ -88,10 +88,10 @@ function minimize(agent, minimized) {
 }
 
 function label({ info, button, side, minimized }) {
-  const { name, provider, state, copy } = info;
-  button.lastElementChild.textContent = minimized ? state : [provider, state, ...(copy ? ["copy"] : [])].join(" · ");
+  const { name, provider, state, copy, terminal } = info;
+  button.lastElementChild.textContent = terminal && state === "open" ? provider : minimized ? state : [provider, state, ...(copy ? ["copy"] : [])].join(" · ");
   button.title = minimized ? `${provider}: click to bring it back` : "";
-  side.title = minimized ? "Close agent" : "Minimize: it keeps working";
+  side.title = minimized ? `Close ${terminal ? "terminal" : "agent"}` : "Minimize: it keeps working";
   side.setAttribute("aria-label", `${minimized ? "Close" : "Minimize"} ${name}`);
 }
 
@@ -134,8 +134,8 @@ function update(info) {
     for (const row of $("log").children) if (row.dataset.agent === info.id) nameRow(row, info.name);
   }
   label(agent);
-  const current = { "dangerous command": "waiting", "waiting for you": "asking", "not watched": "unwatched" }[info.state] ?? info.state;
-  for (const kind of ["starting", "working", "waiting", "asking", "idle", "finished", "unwatched", "exited"]) agent.button.classList.toggle(kind, kind === current);
+  const current = { "dangerous command": "waiting", "waiting for you": "asking", "not watched": "unwatched", open: "terminal" }[info.state] ?? info.state;
+  for (const kind of ["starting", "working", "waiting", "asking", "idle", "finished", "unwatched", "terminal", "exited"]) agent.button.classList.toggle(kind, kind === current);
   render();
 }
 
@@ -157,16 +157,18 @@ const GOOD = ["working", "idle", "finished"];
 function summary(warnings) {
   if (warnings) return `${warnings} warning${warnings > 1 ? "s" : ""}`;
   if (!connected) return "Connecting…";
-  if (!agents.size) return "No agents yet";
+  const those = [...agents.values()].filter(({ info }) => !info.terminal);
+  const count = those.length;
+  if (!count) return "No agents yet";
   const others = new Map();
-  for (const { info } of agents.values()) {
+  for (const { info } of those) {
     if (!GOOD.includes(info.state)) others.set(info.state, (others.get(info.state) ?? 0) + 1);
   }
-  if (agents.size === 1) return `1 agent, ${[...others.keys()][0] ?? "all good"}`;
+  if (count === 1) return `1 agent, ${[...others.keys()][0] ?? "all good"}`;
   const unseen = others.get("not watched");
-  if (unseen && others.size === 1) return `${agents.size - unseen} watched, ${unseen} not watched`;
+  if (unseen && others.size === 1) return `${count - unseen} watched, ${unseen} not watched`;
   const states = [...others].map(([state, count]) => `${count} ${state}`);
-  return `${agents.size} agents, ${states.join(", ") || "all good"}`;
+  return `${count} agents, ${states.join(", ") || "all good"}`;
 }
 
 function render() {
@@ -182,7 +184,8 @@ function render() {
   $("unwatched").hidden = agent?.info.state !== "not watched";
   renderPicker();
   if (agent) {
-    const { name, folder, copy, provider, watched } = agent.info;
+    const { name, folder, copy, provider, watched, terminal } = agent.info;
+    $("close").textContent = terminal ? "Close terminal" : "Close agent";
     $("unwatched").lastElementChild.textContent = watched
       ? `Briareo can't see this agent. If ${provider} is asking whether you trust this folder, answer in the terminal: Briareo can only watch after that.`
       : `Briareo can't see or stop what ${provider} runs.`;
@@ -360,8 +363,8 @@ function renderPicker() {
     const button = document.createElement("button");
     const parts = ["b", "small", "span"].map((tag) => document.createElement(tag));
     [name, note, watched ? "Watched" : "Not watched"].forEach((text, at) => { parts[at].textContent = text; });
-    button.classList.toggle("watched", watched);
-    button.append(...parts);
+    button.classList.toggle("watched", watched === true);
+    button.append(...(watched === null ? parts.slice(0, 2) : parts));  // nothing to say of your own terminal
     button.onclick = onclick;
     return button;
   };
@@ -369,7 +372,8 @@ function renderPicker() {
     ...providers.map(({ id: provider, name, watched }) => row(name,
       watched ? "Briareo sees its commands and can stop them" : "Briareo can't see or stop its commands",
       watched, () => call("pick", id, provider))),
-    row("Other command…", "Type the program to open", false, () => { $("picker-form").hidden = false; $("picker-command").focus(); }));
+    row("Other command…", "Type the program to open", false, () => { $("picker-form").hidden = false; $("picker-command").focus(); }),
+    row("Terminal", "Your own shell, without an agent. Briareo doesn't check or record it", null, () => call("pick", id, "terminal")));
   $("picker-form").onsubmit = (event) => { event.preventDefault(); call("pick", id, "other", $("picker-command").value); };
   $("picker-cancel").onclick = () => call("choose", id, "cancel");
   if (visible && !editing) $("picker-list").firstChild.focus();

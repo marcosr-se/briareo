@@ -54,6 +54,8 @@ nav .asking i::before { content: "?"; }
 nav .finished i { background: none; color: var(--green); font-size: 15px; }
 nav .finished i::before { content: "✓"; }
 nav .unwatched i { background: none; border: 2px solid var(--amber); }
+nav .terminal i { width: 14px; height: 14px; background: none; font: 700 10.5px/14px var(--mono); color: var(--muted); }
+nav .terminal i::before { content: ">_"; margin-left: -1px; }
 nav .exited { opacity: .6; }
 nav > div { position: relative; flex: none; }
 /* "-" takes the agent out of the way and "×" closes it once it is there. */

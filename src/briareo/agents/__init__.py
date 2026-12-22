@@ -17,6 +17,17 @@ OTHERS = {
 }
 
 
+class Shell(Provider):
+    agent = False
+
+
+def terminal(env: dict[str, str]) -> Provider:
+    """A plain terminal with your shell. Briareo neither checks nor keeps what you do in it."""
+    shell = env.get("SHELL", "")
+    usable = os.path.isabs(shell) and os.path.isfile(shell) and os.access(shell, os.X_OK)
+    return Shell("terminal", "Terminal", (shell if usable else "/bin/sh", "-l"))
+
+
 def find(provider_id: object) -> Provider | None:
     """A watched agent by its id. The others keep nothing between runs, so nobody looks for them."""
     return next((one for one in WATCHED if one.id == provider_id), None)

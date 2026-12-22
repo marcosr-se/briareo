@@ -27,6 +27,8 @@ WAITING, ASKING = "dangerous command", "waiting for you"
 FINISHED = "finished"
 # Before its first event, and when Briareo gets none or cannot read them.
 STARTING, NOT_WATCHED = "starting", "not watched"
+# A plain terminal, where there is no agent to follow.
+OPEN = "open"
 
 MAX_DETAIL = 20_000
 

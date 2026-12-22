@@ -26,6 +26,8 @@ class Provider:
     argv: tuple[str, ...]  # the program and what you may have written after it
 
     # These belong to each kind of agent, so they are not fields.
+    # Whether it is an agent. Your own terminal is not: it is yours, so nothing is said about it.
+    agent = True
     # Whether Briareo sees what it runs and can stop it.
     watched = False
     # Where it keeps its isolated copies inside a project, if it can make them.

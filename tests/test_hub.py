@@ -958,6 +958,32 @@ def test_a_wrong_command_says_so_and_opens_nothing(hub, folders, monkeypatch, co
     assert len(hub.agents) == 1
 
 
+def test_a_terminal_is_yours(hub, project, programs):
+    hub.command = None
+    hub._env["SHELL"] = str(program(programs, "shell", 'echo "$@" > "$PWD/shell"; exec sleep 30'))
+    open_with(hub, project)
+    open_with(hub, project, "terminal")  # with an agent at work there, and it does not ask how
+    seen = hub.snapshot()["agents"][1]
+    assert (seen["provider"], seen["terminal"], seen["state"], hub.choices) == ("Terminal", True, "open", {})
+    own = hub.agents[seen["id"]]
+    hub.start(own.id, 80, 24)
+    until((project / "shell").exists)
+    hub.write(own.id, "secret\n")
+    append(own.log, tool("rm -rf ~", "1"))
+    time.sleep(0.4)
+    assert own.state == "open" and not own.dangers and hub.pending() == 0
+    hub.close(next(iter(hub.agents)))
+    open_with(hub, project)  # the terminal is not another agent
+    assert hub.choices == {} and len(hub.agents) == 2
+
+
+@pytest.mark.parametrize("shell", ["", "relative", "/missing/shell"])
+def test_a_terminal_opens_even_without_a_known_shell(hub, folders, shell):
+    hub._env["SHELL"] = shell
+    open_with(hub, folders[0], "terminal")
+    assert next(iter(hub.agents.values())).provider.argv == ("/bin/sh", "-l")
+
+
 def test_only_who_can_make_a_copy_offers_it(hub, project):
     open_with(hub, project)
     open_with(hub, project, "opencode")

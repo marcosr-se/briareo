@@ -12,10 +12,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .agents import CLAUDE, Provider, custom, find, installed
+from .agents import CLAUDE, Provider, custom, find, installed, terminal
 from .copies import is_there, project_of, territory, why_no_copy
 from .events import (
-    ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING,
+    ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, OPEN, STARTING, WAITING, WORKING,
     LogReader, conversation_after, critical_reason, state_after, write_answer,
 )
 from .mailbox import Mailbox, Output
@@ -109,7 +109,7 @@ class Agent:
         self.copying = copy
         self.name = default_name(folder)
         self.session = session  # the conversation it is in, once there is one to resume
-        self.state = STARTING if provider.watched else NOT_WATCHED
+        self.state = STARTING if provider.watched else NOT_WATCHED if provider.agent else OPEN
         self.log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.id}.jsonl"
         self.reader = LogReader(self.log)
         self.process: PtyProcess | None = None
@@ -129,7 +129,8 @@ class Agent:
 
     def describe(self) -> dict:
         state = FINISHED if self.finished and self.state == IDLE else self.state
-        return {"id": self.id, "name": self.name, "provider": self.provider.name, "watched": self.provider.watched, "folder": shown_path(self.folder), "state": state,
+        return {"id": self.id, "name": self.name, "provider": self.provider.name, "watched": self.provider.watched,
+                "terminal": not self.provider.agent, "folder": shown_path(self.folder), "state": state,
                 "copy": "new" if self.copying else "yes" if project_of(self.folder) else "",
                 "problem": self.problem, "dangers": [danger | {"agent": self.name} for danger in self.dangers.values()]}
 
@@ -263,13 +264,15 @@ class Hub:
                 except ValueError as error:
                     choice.error = str(error)
                     self.send("choices", choices=self._describe_choices())
+            if provider_id == "terminal":
+                provider = terminal(self._env or {})
             if provider is None:
                 return
             choice.provider = provider
             place = territory(choice.folder)
-            # One that is making its copy is not going to work here.
+            # One that is making its copy is not going to work here. In a terminal the work is yours.
             others = [agent.name for agent in self.agents.values()
-                      if agent.state != EXITED and not agent.copying and agent.territory == place]
+                      if provider.agent and agent.provider.agent and agent.state != EXITED and not agent.copying and agent.territory == place]
             if not others:
                 del self.choices[choice_id]
                 # First, so that the page has its list out of the way when the terminal comes.
