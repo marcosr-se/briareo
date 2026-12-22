@@ -978,6 +978,15 @@ def test_a_terminal_is_yours(hub, project, programs):
     assert hub.choices == {} and len(hub.agents) == 2
 
 
+def test_a_new_terminal_asks_nothing(hub, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    hub.open_terminal()
+    hub.open_terminal()
+    seen = hub.snapshot()
+    assert [(one["name"], one["terminal"], one["folder"]) for one in seen["agents"]] == [
+        ("Terminal", True, "~"), ("Terminal 2", True, "~")] and not seen["choices"]
+
+
 @pytest.mark.parametrize("shell", ["", "relative", "/missing/shell"])
 def test_a_terminal_opens_even_without_a_known_shell(hub, folders, shell):
     hub._env["SHELL"] = shell

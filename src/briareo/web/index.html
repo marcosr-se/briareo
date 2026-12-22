@@ -26,6 +26,7 @@
   </section>
   <p id="quiet-note" hidden>No sound, bouncing or notifications. Warnings still show here and in the Dock icon.</p>
   <div id="foot">
+    <button id="terminal" title="New terminal (⇧⌘T), in your home folder"><span aria-hidden="true">+</span> New terminal</button>
     <button id="new" title="New agent (⌘T)"><span aria-hidden="true">+</span> New agent</button>
     <button id="quiet" role="switch" aria-checked="false" aria-describedby="quiet-note" title="Quiet (⌘D): no sound, bouncing or notifications. Warnings still show here and in the Dock icon.">Quiet<i></i></button>
   </div>
@@ -50,8 +51,8 @@
   <section id="empty" hidden>
     <div class="art">{{logo}}</div>
     <h2>Start your first agent</h2>
-    <p>Pick a project folder, and then the agent that will work in it, or a plain terminal.</p>
-    <button id="first" class="primary">Choose folder…</button>
+    <p>Pick a project folder, and then the agent that will work in it. Or open a terminal and type its name.</p>
+    <button id="first" class="primary">Choose folder…</button> <button id="first-terminal">Open terminal</button>
   </section>
   <section id="work" hidden>
     <div id="bar"><input id="name" maxlength="80" spellcheck="false" autocomplete="off" aria-label="Agent name" title="Click to rename"><span id="copy" hidden></span><span id="folder"><bdi dir="ltr"></bdi></span><button id="close">Close agent</button></div>

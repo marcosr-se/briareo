@@ -61,6 +61,8 @@ def agent_environment() -> dict[str, str]:
 def shown_path(folder: Path) -> str:
     """How a folder is shown in the window."""
     home = Path.home()
+    if folder == home:
+        return "~"
     return visible(f"~/{folder.relative_to(home)}" if folder.is_relative_to(home) else str(folder))
 
 
@@ -250,6 +252,10 @@ class Hub:
         with self._lock:
             self.choices[uuid.uuid4().hex[:8]] = choice
             self.send("choices", choices=self._describe_choices())
+
+    def open_terminal(self) -> None:
+        """A terminal in your home, as any other app would open it."""
+        self.add(Path.home(), name="Terminal", provider=shell(self._environment()))
 
     def pick(self, choice_id: str, provider_id: str, command: str = "") -> None:
         """Open a folder with one of the agents on offer, or with the command you typed.

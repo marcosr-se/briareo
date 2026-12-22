@@ -152,6 +152,9 @@ class Api:
             self._last_folder = str(folder.parent)
             self._hub.open(folder)
 
+    def terminal(self) -> None:
+        self._hub.open_terminal()
+
     def pick(self, choice_id: str, provider_id: str, command: str = "") -> None:
         self._hub.pick(choice_id, provider_id, command)
 

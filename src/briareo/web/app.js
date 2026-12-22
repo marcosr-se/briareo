@@ -438,6 +438,9 @@ async function listen() {
 const create = () => window.pywebview.api.choose_folder();
 $("new").onclick = create;
 $("first").onclick = create;
+const openTerminal = () => call("terminal");
+$("terminal").onclick = openTerminal;
+$("first-terminal").onclick = openTerminal;
 $("close").onclick = () => active && call("close", active);
 $("quiet").onclick = toggleQuiet;
 $("dismiss").onclick = () => call("dismiss");
@@ -445,7 +448,7 @@ $("reject").onclick = () => decide(false);
 $("allow").onclick = () => decide(true);
 document.addEventListener("keydown", (event) => {
   if (!event.metaKey) return;
-  if (event.key === "t") { event.preventDefault(); create(); }
+  if (event.key.toLowerCase() === "t") { event.preventDefault(); if (event.shiftKey) openTerminal(); else create(); }
   if (event.key === "d") { event.preventDefault(); if (!event.repeat) toggleQuiet(); }
   const agent = [...agents.keys()][Number(event.key) - 1];
   if (agent) { event.preventDefault(); show(agent); }

@@ -9,7 +9,7 @@ A macOS app for running several coding agents at once, from any maker, and keepi
 - Each agent works in its own terminal and its own folder. The list shows who is working, who is idle, who is waiting for you and who Briareo cannot see.
 - Each time you open a folder you choose the agent: one of those you have installed, or any other command. Briareo **watches** Claude Code, so it sees its commands and can stop them. The rest, such as OpenCode, Codex or Gemini CLI, work as in any terminal, always under a notice that they are **not watched**.
 - **−** takes an agent out of the way, to the bottom left, while it goes on working. Click it there to bring it back, or **×** to close it. Its warnings show up all the same.
-- **Terminal**, in the same list, opens your own shell without an agent. Briareo neither checks nor records what you do there. If you type the name of an agent, such as `claude`, that terminal becomes the agent until it ends, and it is watched if it can be. This works in zsh and bash.
+- **New terminal** opens your own shell in your home folder, without an agent. **Terminal**, in the list of agents, opens it in the folder you chose. Briareo neither checks nor records what you do there. If you type the name of an agent, such as `claude`, that terminal becomes the agent until it ends, and it is watched if it can be. This works in zsh and bash.
 - Click the name of an agent, above its terminal, to change it. If you open Claude Code in a project where another agent is at work, Briareo offers an **isolated copy**, so that they don't overwrite each other's files.
 - The sidebar shows how much of your Claude subscription you have used, both in the current 5-hour session and in the week, and when each one resets.
 - When you open it again, it offers to resume the conversations from last time, one by one or all together. Nothing is resumed until you ask.
@@ -34,7 +34,7 @@ cp -R dist/Briareo.app /Applications/
 
 To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 
-`⌘T` starts an agent, `⌘1` to `⌘9` switch between them, and `⌘D` turns Quiet on or off.
+`⌘T` starts an agent, `⇧⌘T` opens a terminal, `⌘1` to `⌘9` switch between them, and `⌘D` turns Quiet on or off.
 
 ## How it works
 

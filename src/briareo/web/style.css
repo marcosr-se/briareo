@@ -84,10 +84,11 @@ nav .waiting small, nav .unwatched small { color: var(--amber); }
 .meter progress::-webkit-progress-value { background: var(--green); border-radius: 3px; }
 .meter.high b { color: var(--amber); }
 .meter.high progress::-webkit-progress-value { background: var(--amber); }
-#foot { display: flex; gap: 4px; }
+#foot { display: flex; flex-wrap: wrap; column-gap: 4px; }
 #foot button { border: 0; color: var(--muted); padding: 9px 12px; white-space: nowrap; }
 #foot button:hover { color: var(--text); }
 #new { flex: 1; text-align: left; }
+#terminal { flex: 1 0 100%; text-align: left; }
 #quiet { display: flex; align-items: center; gap: 8px; }
 #quiet i { width: 26px; height: 16px; padding: 3px; border-radius: 8px; background: var(--line); }
 #quiet i::before { content: ""; display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
