@@ -12,6 +12,11 @@ def main() -> None:
 
         hook_main(Path(sys.argv[2]))
         return
+    if len(sys.argv) == 3 and sys.argv[1] == "--status":
+        from .usage import status_main
+
+        status_main(Path(sys.argv[2]))
+        return
 
     parser = argparse.ArgumentParser(prog="briareo", description="Run several Claude Code agents at once.")
     parser.add_argument("folders", nargs="*", type=Path, help="one folder per agent")

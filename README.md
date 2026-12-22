@@ -7,6 +7,7 @@ A macOS app for running several Claude Code agents at once and keeping an eye on
 <img src="assets/screenshot.png" alt="Briareo stopping a dangerous command and asking what to do">
 
 - Each agent works in its own terminal and its own folder. The list shows who is working, who is idle and who needs you.
+- The sidebar shows how much of your Claude subscription you have used, both in the current 5-hour session and in the week, and when each one resets.
 - Every tool call shows up live in the activity panel.
 - Risky commands come with a short explanation of why they are risky.
 - Critical ones, such as `curl … | bash` or `rm -rf ~`, stop until you press **Reject** or **Allow**. One of the colossus's heads turns orange, in the window and in the Dock, and you get a notification.
@@ -36,9 +37,10 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 | `hub.py` | Starts the agents, follows their logs and passes on your answers |
 | `pty_process.py` | Runs each agent in a pseudo-terminal |
 | `events.py` | The Claude Code hooks: they log every action and wait for your answer |
+| `usage.py` | Reads the subscription usage that Claude Code reports |
 | `rules.py` | The rules that classify commands |
 
-Hooks are passed with `claude --settings`, so your own configuration is not modified. Logs are stored in `~/.local/state/briareo`.
+Hooks are passed with `claude --settings`, so your own configuration is not modified. The usage figures come from Claude Code's status line and refresh with each agent's replies. Briareo never reads your credentials. Logs are stored in `~/.local/state/briareo`.
 
 If you don't answer a warning within nine minutes, Claude Code's own permission prompt takes over. It is never approved for you.
 

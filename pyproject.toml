@@ -1,6 +1,6 @@
 [project]
 name = "briareo"
-version = "0.2.0"
+version = "0.3.0"
 description = "Run several Claude Code agents at once and keep an eye on what they execute"
 readme = "README.md"
 authors = [

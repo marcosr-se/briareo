@@ -1,0 +1,71 @@
+"""How much of the Claude subscription is used, as Claude Code reports it.
+
+Claude Code hands its status line the percentage used in the current 5-hour session
+and in the week. Briareo sets a status line for its agents that saves those numbers.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+WINDOWS = {"five_hour": "session", "seven_day": "week"}
+
+
+def usage_path(log_dir: Path) -> Path:
+    return log_dir / "usage.json"
+
+
+def read_usage(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def merge(saved: dict, limits: dict) -> dict:
+    """Keep the most recent figure for each window.
+
+    Every agent only knows the usage as of its own last reply. Usage never goes down
+    within a window, so the higher figure is the newer one, unless the window is new.
+    """
+    result = dict(saved)
+    for key, name in WINDOWS.items():
+        window = limits.get(key) or {}
+        used, resets = window.get("used_percentage"), window.get("resets_at")
+        if not isinstance(used, (int, float)) or not isinstance(resets, (int, float)):
+            continue
+        old = saved.get(name)
+        if old and (resets < old["resets"] - 60 or (resets <= old["resets"] + 60 and used <= old["used"])):
+            continue
+        result[name] = {"used": used, "resets": resets}
+    return result
+
+
+def save(path: Path, limits: dict) -> None:
+    saved = read_usage(path)
+    merged = merge(saved, limits)
+    if merged != saved:
+        temporary = path.with_suffix(f".{os.getpid()}.tmp")
+        temporary.write_text(json.dumps(merged))
+        temporary.replace(path)
+
+
+def own_status_line(raw: str) -> str:
+    """Run the status line from the user's settings, if there is one, so it is not lost."""
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    try:
+        command = json.loads((config / "settings.json").read_text())["statusLine"]["command"]
+        return subprocess.run(command, shell=True, input=raw, capture_output=True, text=True, timeout=5).stdout
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return ""
+
+
+def status_main(path: Path) -> None:
+    raw = sys.stdin.read()
+    save(path, json.loads(raw).get("rate_limits") or {})
+    print(own_status_line(raw), end="")

@@ -12,6 +12,12 @@
     <div><h1>briareo</h1><p id="summary" role="status">No agents yet</p></div>
   </header>
   <nav id="agents" aria-label="Agents"></nav>
+  <section id="usage" aria-label="Subscription usage">
+    <h3>Subscription</h3>
+    <p id="usage-empty">Usage appears after an agent's first reply.</p>
+    <div class="meter" id="usage-session" hidden><span>Session</span><b></b><progress max="100" aria-label="Session usage"></progress><small></small></div>
+    <div class="meter" id="usage-week" hidden><span>Week</span><b></b><progress max="100" aria-label="Weekly usage"></progress><small></small></div>
+  </section>
   <button id="new" title="New agent (⌘T)"><span aria-hidden="true">+</span> New agent</button>
 </aside>
 <main>

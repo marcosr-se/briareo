@@ -16,6 +16,7 @@ from .events import (
     EXITED, IDLE, WORKING, LogReader, critical_reason, settings_for, state_after, write_answer,
 )
 from .pty_process import PtyProcess
+from .usage import read_usage, usage_path
 
 
 def default_log_dir() -> Path:
@@ -169,11 +170,16 @@ class Hub:
                 self._changed(agent)
 
     def _follow_logs(self) -> None:
+        usage: dict = {}
         while True:
             with self._lock:
                 for agent in self.agents.values():
                     for event in agent.reader.read_new():
                         self._handle(agent, event)
+            latest = read_usage(usage_path(self.log_dir))
+            if latest and latest != usage:
+                usage = latest
+                self.send("usage", usage=usage)
             time.sleep(0.15)
 
     def _handle(self, agent: Agent, event: dict) -> None:

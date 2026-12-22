@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from .rules import CRITICAL, assess, redact
+from .usage import usage_path
 
 HOOK_EVENTS = (
     "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
@@ -33,20 +34,24 @@ ANSWER_TIMEOUT = 540
 MAX_DETAIL = 20_000
 
 
-def hook_command(log: Path) -> str:
+def own_command(flag: str, path: Path) -> str:
+    """The shell command that makes Claude Code call Briareo back."""
     if getattr(sys, "frozen", False):
         # The packaged app carries a small console twin, so hooks never touch the Dock.
-        return shlex.join([str(Path(sys.executable).with_name("briareo-hook")), "--hook", str(log)])
-    return shlex.join([sys.executable, "-m", "briareo", "--hook", str(log)])
+        return shlex.join([str(Path(sys.executable).with_name("briareo-hook")), flag, str(path)])
+    return shlex.join([sys.executable, "-m", "briareo", flag, str(path)])
 
 
 def settings_for(log: Path) -> str:
-    """Session settings that connect an agent's hooks to its log."""
+    """Session settings that connect an agent to Briareo: its hooks and its usage figures."""
     def entry(name: str) -> list:
         timeout = HOOK_TIMEOUT if name == "PreToolUse" else 10
-        return [{"hooks": [{"type": "command", "command": hook_command(log), "timeout": timeout}]}]
+        return [{"hooks": [{"type": "command", "command": own_command("--hook", log), "timeout": timeout}]}]
 
-    return json.dumps({"hooks": {name: entry(name) for name in HOOK_EVENTS}})
+    return json.dumps({
+        "hooks": {name: entry(name) for name in HOOK_EVENTS},
+        "statusLine": {"type": "command", "command": own_command("--status", usage_path(log.parent))},
+    })
 
 
 def summarize(tool_input: dict) -> str:

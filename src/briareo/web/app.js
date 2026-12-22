@@ -133,7 +133,33 @@ function log({ agent, ts, tool, detail, findings }) {
   if (atEnd) box.scrollTop = box.scrollHeight;
 }
 
+let usage = {};
+function renderUsage() {
+  const now = Date.now() / 1000;
+  for (const name of ["session", "week"]) {
+    const box = $(`usage-${name}`);
+    const window = usage[name];
+    box.hidden = !window;
+    if (!window) continue;
+    // Past its reset time the figure is out of date: that window is over.
+    const over = window.resets <= now;
+    const used = over ? 0 : window.used;
+    const [, percent, bar, note] = box.children;
+    percent.textContent = `${Math.round(used)}%`;
+    bar.value = used;
+    box.classList.toggle("high", used >= 80);
+    const date = new Date(window.resets * 1000);
+    const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const today = date.toDateString() === new Date().toDateString();
+    const day = date.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+    note.textContent = over ? "Has reset since the last reply" : today ? `Resets at ${time}` : `Resets ${day}, ${time}`;
+  }
+  $("usage-empty").hidden = Boolean(usage.session || usage.week);
+}
+setInterval(renderUsage, 30000);
+
 const handlers = {
+  usage: (message) => { usage = message.usage; renderUsage(); },
   added: ({ agent }) => add(agent),
   agent: ({ agent }) => update(agent),
   removed: ({ id }) => remove(id),
