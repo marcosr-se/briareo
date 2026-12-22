@@ -38,7 +38,8 @@ function add(info) {
 
   const agent = { info, button, box, term, fit, calls: Promise.resolve() };
   agents.set(info.id, agent);
-  show(info.id);
+  // While you type a name the new agent waits in the list, so as not to take the keys.
+  if (!editing) show(info.id);
   term.open(box);
   fit.fit();
   term.onData((data) => callInOrder(agent, "write", data));
@@ -48,7 +49,7 @@ function add(info) {
   callInOrder(agent, "start", term.cols, term.rows);
   feed(agent);
   update(info);
-  term.focus();
+  if (!editing) term.focus();
 }
 
 // Each terminal asks for its output apart from the messages, and only asks for more when it has
@@ -98,8 +99,11 @@ function update(info) {
   if (info.problem && !agent.told) { agent.told = true; agent.term.write(`${info.problem}\r\n`); }
   agent.info = info;
   const [, name, state] = agent.button.children;
-  name.textContent = info.name;
-  state.textContent = info.state;
+  if (name.textContent !== info.name) {
+    name.textContent = name.title = info.name;
+    for (const row of $("log").children) if (row.dataset.agent === info.id) nameRow(row, info.name);
+  }
+  state.textContent = info.copy ? `${info.state} · copy` : info.state;
   const current = { "dangerous command": "waiting", "waiting for you": "asking", "not watched": "unwatched" }[info.state] ?? info.state;
   for (const kind of ["starting", "working", "waiting", "asking", "idle", "finished", "unwatched", "exited"]) agent.button.classList.toggle(kind, kind === current);
   render();
@@ -112,6 +116,7 @@ function remove(id) {
   agent.box.remove();
   agent.button.remove();
   agents.delete(id);
+  if (editing === id) editing = null;
   if (active === id) show(agents.keys().next().value ?? null);
   render();
 }
@@ -141,16 +146,24 @@ function render() {
   $("work").hidden = count === 0;
   const agent = agents.get(active);
   $("unwatched").hidden = agent?.info.state !== "not watched";
-  if (agent) { $("name").textContent = agent.info.name; $("folder").textContent = agent.info.folder; }
+  if (agent) {
+    const { name, folder, copy } = agent.info;
+    if (!editing) $("name").value = name;
+    $("folder").firstChild.textContent = $("folder").title = folder;
+    $("folder").classList.toggle("tail", Boolean(copy));
+    $("copy").hidden = !copy;
+    $("copy").textContent = copy === "new" ? "New isolated copy of" : "Isolated copy";
+    $("close").title = copy ? "The isolated copy and its branch are kept" : "";
+  }
 
   // The agent on screen goes first, then the oldest warning.
   const next = pending.find((danger) => danger.owner === active) ?? pending[0];
+  if (next) $("danger-title").textContent = `${next.agent} wants to run something dangerous`;
   const key = next ? `${next.owner}/${next.id}` : null;
   if (key === (shown && `${shown.owner}/${shown.id}`)) return;
   shown = next ?? null;
   $("danger").hidden = !next;
   if (next) {
-    $("danger-title").textContent = `${next.agent} wants to run something dangerous`;
     $("danger-command").textContent = next.detail;
     $("danger-why").textContent = next.why;
     // A moment of pause, so a click meant for something else cannot approve it.
@@ -165,6 +178,32 @@ function decide(allow) {
   agents.get(active)?.term.focus();
 }
 
+// The name of the agent in front is a field. While it is being edited nothing else writes in it.
+let editing = null;  // the agent whose name you are typing
+$("name").onfocus = () => { editing ??= active; };
+function stopEditing() {
+  if (!editing) return;
+  const agent = agents.get(editing);
+  if (agent && $("name").value !== agent.info.name) call("rename", editing, $("name").value);
+  editing = null;
+  render();
+}
+// Going to another window for a moment does not end it, unless the field has lost its place.
+$("name").onblur = () => { if (document.hasFocus()) stopEditing(); };
+window.addEventListener("focus", () => setTimeout(() => { if (document.activeElement !== $("name")) stopEditing(); }));
+$("name").onkeydown = (event) => {
+  event.stopPropagation();  // no shortcuts here
+  if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+  event.preventDefault();
+  if (event.key === "Escape") $("name").value = agents.get(editing)?.info.name ?? "";
+  $("name").blur();
+  agents.get(active)?.term.focus();
+};
+
+function nameRow(row, name) {
+  row.children[1].textContent = row.children[1].title = name;
+}
+
 function log({ lines }) {
   const box = $("log");
   const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
@@ -175,17 +214,18 @@ function log({ lines }) {
   if (atEnd) box.scrollTop = box.scrollHeight;
 }
 
-function logRow({ agent, ts, tool, detail, findings }) {
+function logRow({ id, agent, ts, tool, detail, findings }) {
   const row = document.createElement("div");
   row.className = "row";
   const time = document.createElement("time");
   time.textContent = new Date(ts * 1000).toLocaleTimeString("en-GB");
+  row.dataset.agent = id;
   const name = document.createElement("span");
-  name.textContent = agent;
   const what = document.createElement("span");
   what.textContent = tool === "Bash" || !tool ? detail : `${tool} ${detail}`;
   what.title = detail;
   row.append(time, name, what);
+  nameRow(row, agents.get(id)?.info.name ?? agent);
   for (const finding of findings) {
     const why = document.createElement("div");
     why.className = "why";
@@ -225,12 +265,12 @@ function renderOffers(offers) {
   $("offers").hidden = !offers.length;
   $("resume-all").hidden = offers.length < 2;
   $("resume-all").onclick = async () => { for (const { id } of offers) await call("resume", id); };
-  $("offers-list").replaceChildren(...offers.map(({ id, name, folder, available }) => {
+  $("offers-list").replaceChildren(...offers.map(({ id, name, folder, copy, available }) => {
     const row = document.createElement("li");
     const title = document.createElement("b");
     title.textContent = name;
     const place = document.createElement("small");
-    place.textContent = available ? folder : `Folder not found: ${folder}`;
+    place.textContent = available ? (copy ? `Isolated copy in ${folder}` : folder) : `${copy ? "Copy" : "Folder"} not found: ${folder}`;
     place.title = folder;
     const resume = document.createElement("button");
     resume.textContent = available ? "Resume" : "Retry";
@@ -242,6 +282,20 @@ function renderOffers(offers) {
   }));
 }
 
+// A folder where another agent is at work. Briareo opens nothing there until you say how.
+function renderChoices([choice]) {
+  $("choice").hidden = !choice;
+  if (!choice) return;
+  const { id, folder, others, problem } = choice;
+  $("choice-title").textContent = `${others.join(", ")} ${others.length > 1 ? "are" : "is"} already working in this project`;
+  $("choice-folder").textContent = $("choice-folder").title = folder;
+  $("choice-text").textContent = problem
+    ? `There can't be an isolated copy: ${problem}. In the same folder, the agents can overwrite each other's changes.`
+    : "An isolated copy has its own files and branch, so the agents don't overwrite each other. It starts from the last commit: uncommitted changes and ignored files, such as .env, are not in it.";
+  $("choice-copy").hidden = Boolean(problem);
+  for (const how of ["copy", "same", "cancel"]) $(`choice-${how}`).onclick = () => call("choose", id, how);
+}
+
 // Quiet is decided and remembered by Briareo. Here it is only shown and changed.
 function renderQuiet(quiet) {
   $("quiet").setAttribute("aria-checked", quiet);
@@ -251,6 +305,7 @@ const toggleQuiet = () => call("quiet", $("quiet").getAttribute("aria-checked") 
 
 const handlers = {
   quiet: (message) => renderQuiet(message.quiet),
+  choices: (message) => renderChoices(message.choices),
   offers: (message) => renderOffers(message.offers),
   usage: (message) => { usage = message.usage; renderUsage(); },
   added: ({ agent }) => add(agent),
@@ -273,6 +328,7 @@ async function listen() {
       render();
       handlers.usage(snapshot);
       handlers.offers(snapshot);
+      handlers.choices(snapshot);
       handlers.quiet(snapshot);
       let messages;
       while ((messages = await window.pywebview.api.poll(page))) {

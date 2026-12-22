@@ -31,8 +31,10 @@ body.danger #summary { color: var(--amber); }
 #offers li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 6px 0; }
 #offers b { font-weight: 500; }
 #offers b, #offers small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#offers small { grid-column: 1; font-size: 12px; color: var(--muted); }
-#offers li button { grid-column: 2; grid-row: 1 / 3; color: var(--green); }
+#offers small { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+/* In full, because it is where the agent will open. */
+#offers small { white-space: normal; overflow-wrap: anywhere; }
+#offers li button { grid-column: 2; grid-row: 1; color: var(--green); }
 #offers .missing small { color: var(--amber); }
 #offers button { flex: none; padding: 3px 9px; font-size: 12.5px; }
 #offers .actions { display: flex; gap: 8px; margin-top: 4px; }
@@ -53,7 +55,8 @@ nav .finished i { background: none; color: var(--green); font-size: 15px; }
 nav .finished i::before { content: "✓"; }
 nav .unwatched i { background: none; border: 2px solid var(--amber); }
 nav .exited { opacity: .6; }
-nav b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Two lines, so that the number at the end of a long name can be seen. */
+nav b { font-weight: 500; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 nav small { grid-column: 2; font-size: 12.5px; color: var(--muted); }
 nav .asking small { color: var(--text); }
 nav .finished small { color: var(--green); }
@@ -82,20 +85,36 @@ nav .waiting small, nav .unwatched small { color: var(--amber); }
 #quiet[aria-checked="true"] i::before { margin-left: 10px; background: var(--bg); }
 #quiet-note { padding: 0 12px 8px; font-size: 12px; color: var(--muted); }
 
-main { flex: 1; min-width: 0; display: flex; }
+main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #empty { margin: auto; max-width: 400px; text-align: center; padding: 24px; }
 #empty .art { width: 220px; height: 220px; margin: 0 auto 12px; }
 #empty p { color: var(--muted); margin: 6px 0 20px; }
 h2 { font-size: 19px; font-weight: 600; }
-#work { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#work { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #bar { display: flex; align-items: center; gap: 12px; padding: 6px 14px 8px 20px; }
-#folder { flex: 1; min-width: 0; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#name { flex: none; width: 150px; field-sizing: content; min-width: 40px; max-width: 45%; margin-left: -7px; padding: 2px 6px; font: inherit; font-weight: 600; color: var(--text); background: none; border: 1px solid transparent; border-radius: 6px; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
+#name:hover { border-color: var(--line); }
+#name:focus { outline: none; border-color: var(--green); background: var(--panel); }
+#copy { flex: none; color: var(--green); font-size: 12.5px; }
+#folder { flex: 1; user-select: text; -webkit-user-select: text; min-width: 0; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The end of the path is what tells one copy from another, so the start is what gets cut. */
+#folder.tail { direction: rtl; text-align: left; }
 #close { border: 0; color: var(--muted); font-size: 13px; padding: 4px 8px; }
 #unwatched { margin: 0 20px 10px; color: var(--muted); font-size: 13px; }
 #unwatched b { color: var(--amber); font-weight: 600; }
 #terminals { flex: 1; min-height: 0; position: relative; }
 .pane { position: absolute; inset: 4px 4px 6px 20px; visibility: hidden; }
 .pane.active { visibility: visible; }
+
+#choice { margin: 8px 20px 12px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+/* A dangerous command goes first, and needs the room. */
+body.danger #choice { display: none; }
+#choice h2 { font-size: 16px; overflow-wrap: anywhere; }
+#choice p { margin-top: 4px; font-size: 13px; color: var(--muted); }
+#choice-folder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#choice #choice-text { color: var(--text); }
+#choice .actions { display: flex; gap: 10px; margin-top: 12px; }
+#choice-cancel { border-color: transparent; color: var(--muted); }
 
 #danger { display: flex; gap: 20px; margin: 4px 20px 12px; padding: 18px; border: 1px solid var(--amber); border-radius: 12px; background: var(--amber-bg); }
 #danger .art { width: 92px; height: 92px; flex: none; }

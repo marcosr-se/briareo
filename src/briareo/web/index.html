@@ -14,7 +14,7 @@
   <section id="offers" aria-labelledby="offers-title" hidden>
     <h3 id="offers-title">Continue from last time?</h3>
     <ul id="offers-list"></ul>
-    <div class="actions"><button id="resume-all">Resume all</button><button id="dismiss" title="Removes them from this list. Claude Code keeps the conversations.">Dismiss</button></div>
+    <div class="actions"><button id="resume-all">Resume all</button><button id="dismiss" title="Removes them from this list. The conversations and any isolated copies are kept.">Dismiss</button></div>
   </section>
   <nav id="agents" aria-label="Agents"></nav>
   <section id="usage" aria-label="Subscription usage">
@@ -30,6 +30,12 @@
   </div>
 </aside>
 <main>
+  <section id="choice" role="alertdialog" aria-labelledby="choice-title" aria-describedby="choice-text" hidden>
+    <h2 id="choice-title"></h2>
+    <p id="choice-folder"></p>
+    <p id="choice-text"></p>
+    <div class="actions"><button id="choice-copy" class="primary">Isolated copy</button><button id="choice-same">Same folder</button><button id="choice-cancel">Cancel</button></div>
+  </section>
   <section id="empty" hidden>
     <div class="art">{{logo}}</div>
     <h2>Start your first agent</h2>
@@ -37,7 +43,7 @@
     <button id="first" class="primary">Choose folder…</button>
   </section>
   <section id="work" hidden>
-    <div id="bar"><strong id="name"></strong><span id="folder"></span><button id="close">Close agent</button></div>
+    <div id="bar"><input id="name" maxlength="80" spellcheck="false" autocomplete="off" aria-label="Agent name" title="Click to rename"><span id="copy" hidden></span><span id="folder"><bdi dir="ltr"></bdi></span><button id="close">Close agent</button></div>
     <p id="unwatched" role="status" hidden><b>Briareo can't see this agent.</b> Its commands are not checked or shown here. If Claude is asking whether you trust this folder, answer in the terminal: Briareo can only watch after that.</p>
     <div id="danger" role="alertdialog" aria-labelledby="danger-title" hidden>
       <div class="art">{{alert}}</div>
