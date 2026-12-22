@@ -15,14 +15,14 @@ from pathlib import Path
 from .agents import CLAUDE, Provider, custom, find, installed, named, shell
 from .copies import is_there, make_copy, project_of, territory, why_no_copy
 from .events import (
-    ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, NOT_WATCHED, OPEN, STARTING, UNANSWERED, WAITING, WORKING,
+    ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, NOT_WATCHED, OPEN, STARTING, UNANSWERED, WAITING, WORKING,
     LogReader, conversation_after, critical_reason, state_after, write_answer,
 )
 from .mailbox import Mailbox, Output
 from .names import clean, readable, unique, visible
 from .pty_process import PtyProcess
 from .saved import MAX_CONVERSATIONS, Conversation, Saved, is_setting
-from .usage import read_usage, to_warn, usage_path
+from .usage import read_usage, spent, to_warn, usage_path
 
 # Seconds from launch without hearing from an agent until the window says it is not watched.
 WATCH_TIMEOUT = 30
@@ -138,6 +138,7 @@ class Agent:
         self.dangers: dict[str, dict] = {}
         self.calls: dict[str, dict] = {}  # the tool calls that have not ended, by id
         self.asked: dict[str, dict] = {}  # those it is asking you about in the terminal
+        self.spent: dict | None = None  # what its conversation has cost, if it says so
         self.finished = False  # its last turn ended and you have not seen it
         self.reason = ""  # why it waits for you, apart from the dangers: ASKING, FINISHED or nothing
         self.due: float | None = None  # when to call you about it, if that is still to be done
@@ -146,7 +147,8 @@ class Agent:
     def describe(self) -> dict:
         state = FINISHED if self.finished and self.state == IDLE else self.state
         return {"id": self.id, "name": self.name, "provider": self.provider.name, "watched": self.provider.watched,
-                "terminal": not self.provider.agent, "folder": shown_path(self.folder), "state": state,
+                "terminal": not self.provider.agent, "usage": self.provider.usage, "spent": self.spent,
+                "folder": shown_path(self.folder), "state": state,
                 "copy": "new" if self.copying else "yes" if project_of(self.folder) else "",
                 "notice": self.notice, "dangers": [danger | {"agent": self.name} for danger in self.dangers.values()]}
 
@@ -439,7 +441,7 @@ class Hub:
         session = conversation_after(event, agent.session, agent.provider.valid_session)
         if session == agent.session:
             return
-        agent.session = session
+        agent.session, agent.spent = session, None
         taken = [id for id, offer in self.offers.items() if session and (offer.folder, offer.session) == (agent.folder, session)]
         for id in taken:  # you got there on your own, with /resume
             del self.offers[id]
@@ -659,6 +661,9 @@ class Hub:
     def _ask(self, agent: Agent, event: dict) -> None:
         """Note what the agent asks, under the id of its call, so that others do not hide it."""
         asked = {"subagent": event.get("subagent", ""), "tool": event.get("tool", ""), "detail": event.get("detail", "")}
+        if id := event.get("id"):  # not every agent says which call it is about
+            agent.asked[id] = agent.calls.get(id) or asked
+            return
         if asked["tool"] and asked in agent.asked.values():
             return  # known already, because its hook gave up waiting for you
         same = [id for id, call in agent.calls.items() if id not in agent.asked
@@ -810,6 +815,11 @@ class Hub:
             case "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":
                 for calls in (agent.dangers, agent.calls, agent.asked):
                     calls.pop(event.get("id", ""), None)
+            case "Usage":
+                if agent.provider.valid_session(event.get("session")) in ("", agent.session):
+                    agent.spent = spent(event) or agent.spent
+            case x if x == ANSWERED:
+                agent.asked.pop(event.get("id", ""), None)
             case "PermissionRequest":
                 self._ask(agent, event)
             case "Notification" if event.get("kind") == "permission_prompt" and not agent.asked:
@@ -830,7 +840,7 @@ class Hub:
                         "subagent": danger["subagent"], "tool": "", "detail": danger["detail"]}
             case "SubagentStop":
                 self._release(agent, lambda asker: asker == subagent)
-            case "Interrupt" | "SessionStart" | "SessionEnd":
+            case "Interrupt" | "SessionStart" | "SessionEnd" | "Unwatched":
                 self._release(agent)
         # What was pending has its own place, so that its state does not outlive it.
         before = WORKING if agent.state in (WAITING, ASKING) else agent.state

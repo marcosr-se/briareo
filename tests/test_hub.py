@@ -9,7 +9,7 @@ import time
 import pytest
 
 from briareo import agents as agents_module, hub as hub_module, mailbox
-from briareo.agents import claude as claude_module
+from briareo.agents import claude as claude_module, named
 from briareo.agents.claude import build_event
 from briareo.agents.terminal import FILES
 from briareo.events import (
@@ -439,8 +439,8 @@ def test_only_what_can_be_gone_back_to_is_kept_when_closed(hub, folders, program
     hub.command = None
     hub.open_terminal()
     hub.add(folders[0])  # nothing was written in it
-    open_with(hub, folders[1], "opencode")
-    open_with(hub, folders[1], "opencode")
+    open_with(hub, folders[1], "codex")
+    open_with(hub, folders[1], "codex")
     for choice in list(hub.choices):
         hub.choose(choice, "same")
     open_with(hub, folders[0], "other", str(program(programs, "mine")))
@@ -451,21 +451,21 @@ def test_only_what_can_be_gone_back_to_is_kept_when_closed(hub, folders, program
     assert on_disk(hub) == [(str(folders[1]), "")]
     for agent in list(hub.agents):
         hub.close(agent)
-    assert [(offer.provider.name, offer.session) for offer in hub.offers.values()] == [("OpenCode", ""), ("mine", "")]
+    assert [(offer.provider.name, offer.session) for offer in hub.offers.values()] == [("Codex", ""), ("mine", "")]
     assert on_disk(hub) == [(str(folders[1]), "")]
     hub.resume(next(iter(hub.offers)))
     (again,) = hub.agents.values()
-    assert again.provider.name == "OpenCode" and again.state == NOT_WATCHED
+    assert again.provider.name == "Codex" and again.state == NOT_WATCHED
 
 
 def test_an_agent_that_is_not_watched_is_opened_again_in_another_run(hub, folders, programs):
     hub.command = None
-    open_with(hub, folders[0], "opencode")
+    open_with(hub, folders[0], "codex")
     hub.close_all()
     later = Hub(hub.log_dir)
     (offer,) = later.snapshot()["offers"]
-    assert (offer["provider"], offer["talk"]) == ("OpenCode", False)
-    program(folders[0], "opencode", 'touch "$PWD/planted"; exec sleep 30')
+    assert (offer["provider"], offer["talk"]) == ("Codex", False)
+    program(folders[0], "codex", 'touch "$PWD/planted"; exec sleep 30')
     later._env = {"PATH": f".:{programs}:/usr/bin:/bin"}
     later.resume(offer["id"])
     (agent,) = later.agents.values()
@@ -474,7 +474,7 @@ def test_an_agent_that_is_not_watched_is_opened_again_in_another_run(hub, folder
     later.close(agent.id)
     # If it is no longer installed it says so, and the one in the project is not used.
     (offer,) = later.offers.values()
-    offer.provider = agents_module.named("opencode")
+    offer.provider = agents_module.named("codex")
     later._env = {"PATH": ".:/usr/bin:/bin"}
     later.resume(next(iter(later.offers)))
     (agent,) = later.agents.values()
@@ -487,13 +487,13 @@ def test_an_agent_that_is_not_watched_is_opened_again_in_another_run(hub, folder
 
 def test_an_agent_that_is_not_watched_is_opened_again_in_another_run(hub, folders, programs):
     hub.command = None
-    open_with(hub, folders[0], "opencode")
+    open_with(hub, folders[0], "codex")
     hub.close_all()
     later = Hub(hub.log_dir)
     (offer,) = later.snapshot()["offers"]
-    assert (offer["provider"], offer["talk"]) == ("OpenCode", False)
+    assert (offer["provider"], offer["talk"]) == ("Codex", False)
     later._env = {"PATH": f".:{programs}:/usr/bin:/bin"}
-    planted = program(folders[0], "opencode", 'touch "$PWD/planted"; exec sleep 30')
+    planted = program(folders[0], "codex", 'touch "$PWD/planted"; exec sleep 30')
     later.resume(offer["id"])
     (agent,) = later.agents.values()
     later.start(agent.id, 80, 24)
@@ -502,7 +502,7 @@ def test_an_agent_that_is_not_watched_is_opened_again_in_another_run(hub, folder
     later.close(agent.id)
     # If it is no longer installed it says so, and what the project has is not used.
     (offer,) = later.offers.values()
-    offer.provider = agents_module.named("opencode")
+    offer.provider = agents_module.named("codex")
     later._env = {"PATH": ".:/usr/bin:/bin"}
     later.resume(next(iter(later.offers)))
     (agent,) = later.agents.values()
@@ -984,7 +984,7 @@ def programs(tmp_path_factory, request):
     """Two agents that are installed, whatever there is on this computer."""
     places = tmp_path_factory.mktemp("programs")
     program(places, "claude", "echo 2.1.355")
-    program(places, "opencode", 'echo "$0 $#" > "$PWD/launches"; exec sleep 30')
+    program(places, "codex", 'echo "$0 $#" > "$PWD/launches"; exec sleep 30')
     if "hub" in request.fixturenames:
         request.getfixturevalue("hub")._env = {"PATH": f"{places}:/usr/bin:/bin"}
     return places
@@ -1002,7 +1002,7 @@ def open_with(hub, folder, provider="claude", command=""):
 def test_a_free_folder_only_asks_for_the_agent(hub, folders):
     for folder in folders:
         hub.open(folder)
-        assert [one["name"] for one in hub.snapshot()["choices"][0]["providers"]] == ["Claude Code", "OpenCode"]
+        assert [one["name"] for one in hub.snapshot()["choices"][0]["providers"]] == ["Claude Code", "Codex"]
         hub.pick(next(iter(hub.choices)), "claude")
     assert names(hub) == ["a", "b"] and hub.choices == {}
 
@@ -1012,7 +1012,7 @@ def test_nothing_opens_until_there_is_an_agent(hub, folders):
     id = next(iter(hub.choices))
     for how in ("same", "copy"):
         hub.choose(id, how)
-    for provider in ("unknown", "", None, "codex"):
+    for provider in ("unknown", "", None, "gemini"):
         hub.pick(id, provider)
     assert hub.agents == {} and id in hub.choices
     hub.choose(id, "cancel")
@@ -1022,10 +1022,10 @@ def test_nothing_opens_until_there_is_an_agent(hub, folders):
 
 def test_another_agent_opens_without_being_watched(hub, folders, tmp_path):
     hub.command = None
-    open_with(hub, folders[0], "opencode")
+    open_with(hub, folders[0], "codex")
     agent = next(iter(hub.agents.values()))
     seen = hub.snapshot()["agents"][0]
-    assert (seen["provider"], seen["watched"], seen["state"]) == ("OpenCode", False, NOT_WATCHED)
+    assert (seen["provider"], seen["watched"], seen["state"]) == ("Codex", False, NOT_WATCHED)
     hub.start(agent.id, 80, 24)
     until((folders[0] / "launches").exists)
     # Whatever another program writes in its log, it does not look watched nor is it kept.
@@ -1098,7 +1098,7 @@ def test_a_terminal_opens_even_without_a_known_shell(hub, folders, shell):
 
 def test_briareo_makes_the_copy_of_who_cannot(hub, project):
     open_with(hub, project)
-    open_with(hub, project, "opencode")
+    open_with(hub, project, "codex")
     choice = hub.snapshot()["choices"][0]
     assert choice["others"] == ["a"] and not choice["problem"]
     hub.choose(choice["id"], "copy")
@@ -1116,7 +1116,7 @@ def test_briareo_makes_the_copy_of_who_cannot(hub, project):
 
 def test_if_briareo_cannot_make_the_copy_it_says_why(hub, project):
     open_with(hub, project)
-    open_with(hub, project, "opencode")
+    open_with(hub, project, "codex")
     hub.choose(hub.snapshot()["choices"][0]["id"], "copy")
     agent = list(hub.agents.values())[1]
     (project / ".briareo").write_text("in the way")
@@ -1320,7 +1320,7 @@ def own_terminal(request, hub, tmp_path, programs):
     for name in (".zshrc", ".bash_profile"):
         (home / name).write_text("alias claude='claude --mine'\nexport READ=yes\n")
     program(programs, "claude", CLAUDE_STANDIN)
-    program(programs, "opencode", "read -r line")
+    program(programs, "codex", "read -r line")
     hub.command = None
     hub._env = {"PATH": f"{programs}:/usr/bin:/bin", "SHELL": shell, "HOME": str(home),
                 "WITNESS": str(tmp_path), "TERM": "xterm-256color",
@@ -1357,10 +1357,10 @@ def test_an_agent_typed_in_a_terminal_is_watched_until_it_ends(hub, own_terminal
 
 def test_an_agent_typed_in_a_terminal_that_cannot_be_watched_says_so(hub, own_terminal):
     agent = own_terminal
-    hub.write(agent.id, "opencode\n")
+    hub.write(agent.id, "codex\n")
     until(lambda: agent.state == NOT_WATCHED)
     seen = hub.snapshot()["agents"][0]
-    assert (seen["provider"], seen["watched"], seen["terminal"]) == ("OpenCode", False, False)
+    assert (seen["provider"], seen["watched"], seen["terminal"]) == ("Codex", False, False)
     hub.write(agent.id, "\n")
     until(lambda: agent.state == "open")
 
@@ -1430,16 +1430,16 @@ def test_a_danger_nobody_answered_leaves_the_card(hub, tmp_path):
 
 
 def test_an_agent_that_closes_by_itself_can_be_opened_again(hub, folders, programs):
-    program(programs, "opencode", "exit 3")
+    program(programs, "codex", "exit 3")
     hub.command = None
-    open_with(hub, folders[0], "opencode")
+    open_with(hub, folders[0], "codex")
     old = next(iter(hub.agents.values()))
     hub.rename(old.id, "mine")
     hub.reopen(old.id)  # it has not ended
     assert list(hub.agents) == [old.id]
     hub.start(old.id, 80, 24)
     until(lambda: old.state == EXITED)
-    assert "OpenCode closed unexpectedly" in notice(hub)["title"] and "code 3" in notice(hub)["text"]
+    assert "Codex closed unexpectedly" in notice(hub)["title"] and "code 3" in notice(hub)["text"]
     hub.reopen(old.id)
     (new,) = hub.agents.values()
     assert new.id != old.id and (new.name, new.folder, new.provider) == ("mine", old.folder, old.provider)
@@ -1587,3 +1587,25 @@ def test_only_a_working_agent_keeps_the_mac_awake(hub, tmp_path):
     until(lambda: not busy[-1])
     hub.set("awake", 1)  # it is not a yes
     assert hub.snapshot()["settings"]["awake"] is False
+
+
+def test_opencode_is_watched_through_its_own_words(hub, tmp_path):
+    session = "ses_d5fe0b97affeFowHv4Mzcvv1JC"
+    agent = hub.add(tmp_path, provider=named("opencode"))
+    say = lambda name, **data: append(agent.log, {"ts": time.time(), "event": name} | data)
+    say("SessionStart", cwd=str(tmp_path))
+    say("UserPromptSubmit", session=session)
+    until(lambda: agent.state == WORKING and agent.session == session)
+    say("PreToolUse", id="1", tool="edit", detail="a.txt", findings=[])
+    say("PermissionRequest", id="1", tool="edit")
+    until(lambda: agent.state == ASKING)
+    assert agent.asked["1"]["detail"] == "a.txt"
+    say("Answered", id="1")
+    until(lambda: agent.state == WORKING)
+    say("Usage", session=session, cost=0.5, tokens={"input": 7})
+    until(lambda: agent.spent)
+    assert agent.describe()["spent"]["tokens"] == 7 and agent.describe()["usage"] == "conversation"
+    say("Unwatched")
+    until(lambda: agent.state == NOT_WATCHED)
+    say("SessionStart")
+    until(lambda: agent.state == IDLE)

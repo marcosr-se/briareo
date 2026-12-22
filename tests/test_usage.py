@@ -1,7 +1,7 @@
 import io
 import json
 
-from briareo.usage import merge, read_usage, status_main, to_warn
+from briareo.usage import merge, read_usage, spent, status_main, to_warn
 
 
 def limits(session, resets, week=10):
@@ -44,3 +44,11 @@ def test_warns_once_for_each_level_of_each_limit():
     assert to_warn(usage(99), {}, 10_001) == []  # it has already reset
     for wrong in (float("nan"), float("inf"), "x", None, True):
         assert to_warn(usage(99, wrong), {}, 5000) == [] == to_warn({"session": wrong}, {}, 5000)
+
+
+def test_what_a_conversation_has_spent():
+    tokens = {"input": 10, "output": 5, "reasoning": 1, "cache": {"read": 100, "write": 4}}
+    assert spent({"cost": 0.25, "tokens": tokens}) == {"cost": 0.25, "tokens": 120, "cached": 100}
+    for wrong in ({}, {"tokens": 3}, {"tokens": tokens, "cost": "x"}, {"tokens": tokens, "cost": float("nan")},
+                  {"tokens": tokens | {"input": -1}}, {"tokens": tokens | {"cache": 1}}):
+        assert spent(wrong) is None

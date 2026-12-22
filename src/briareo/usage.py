@@ -58,6 +58,18 @@ def save(path: Path, limits: dict) -> None:
         temporary.replace(path)
 
 
+def spent(event: dict) -> dict | None:
+    """What a conversation has cost so far, or None if the event does not say it properly."""
+    tokens = event.get("tokens")
+    if not isinstance(tokens, dict) or not isinstance(cache := tokens.get("cache", {}), dict):
+        return None
+    cost, read = event.get("cost", 0), cache.get("read", 0)
+    counts = [tokens.get("input", 0), tokens.get("output", 0), tokens.get("reasoning", 0), cache.get("write", 0), read]
+    if not all(type(number) in (int, float) and 0 <= number < 1e15 for number in (cost, *counts)):
+        return None
+    return {"cost": cost, "tokens": sum(counts), "cached": read}
+
+
 def to_warn(usage: dict, warned: dict[str, list[float]], now: float) -> list[tuple[str, int, float]]:
     """The limits to warn about: which one, the level it has gone past and when it resets.
 
