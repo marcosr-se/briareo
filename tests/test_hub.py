@@ -447,3 +447,27 @@ def test_the_log_cannot_put_an_option_in_the_command(hub, folders):
     append(agent.log, says("Stop", ""))
     until(lambda: agent.state == IDLE)
     assert agent.session == ONE and on_disk(hub) == [(str(folders[0]), ONE)]
+
+
+def test_quiet_reaches_the_page_and_the_next_run(reopened, folders):
+    first = reopened.snapshot()
+    assert first["quiet"] is False
+    reopened.set_quiet(True)
+    assert [m["quiet"] for m in drain(reopened, first["page"]) if m["kind"] == "quiet"] == [True]
+    assert reopened.snapshot()["quiet"] is True
+    reopened.close_all()
+    again = Hub(reopened.log_dir)
+    assert again.quiet is True and [offer.session for offer in again.offers.values()] == [ONE, OTHER]
+    again.close_all()
+
+
+def test_quiet_does_not_touch_the_warnings(hub, tmp_path):
+    hub.set_quiet(True)
+    agent = hub.add(tmp_path)
+    append(agent.log, tool("rm -rf ~", "t1"))
+    until(lambda: agent.dangers)
+    hub.set_quiet(False)
+    hub.set_quiet(True)
+    assert agent.state == WAITING and list(agent.dangers) == ["t1"]
+    assert hub.alarms == [(1, True)]  # changing it does not repeat the warning
+    assert not agent.log.with_suffix(".answers").exists()

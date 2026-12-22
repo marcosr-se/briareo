@@ -168,6 +168,7 @@ class Hub:
         self._env: dict[str, str] | None = None
         log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._saved = Saved(log_dir)
+        self.quiet = self._saved.quiet()  # whether warnings stay inside the window
         self.offers = {uuid.uuid4().hex[:8]: Offer(*found).look() for found in self._saved.conversations()}
         threading.Thread(target=self._follow_logs, daemon=True).start()
 
@@ -186,7 +187,7 @@ class Hub:
             self._mailbox.close()
             self._mailbox = Mailbox(self._mailbox.page + 1)
             return {"page": self._mailbox.page, "usage": self._usage, "offers": self._describe_offers(),
-                    "agents": [agent.describe() for agent in self.agents.values()]}
+                    "quiet": self.quiet, "agents": [agent.describe() for agent in self.agents.values()]}
 
     def poll(self, page: int, timeout: float = 1.0) -> list[dict] | None:
         """The next messages, or None if another page has taken over since."""
@@ -220,6 +221,13 @@ class Hub:
             self.offers.clear()
             self._save()
             self.send("offers", offers=[])
+
+    def set_quiet(self, quiet: bool) -> None:
+        """Remember it for next time too. The warnings themselves do not change."""
+        with self._lock:
+            self.quiet = quiet
+            self._saved.save_quiet(quiet)
+            self.send("quiet", quiet=quiet)
 
     def _describe_offers(self) -> list[dict]:
         return [{"id": id, **label(offer.folder), "available": offer.available} for id, offer in self.offers.items()]

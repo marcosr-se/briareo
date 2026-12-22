@@ -1,4 +1,5 @@
-"""What Briareo remembers from one run to the next: the conversations it can offer to resume.
+"""What Briareo remembers from one run to the next: the conversations it can offer to resume
+and whether Quiet is on.
 
 Any program running under your user can write this file, agents included, so whatever is
 wrong in it is ignored. Fields that this version does not know are ignored too.
@@ -17,11 +18,25 @@ MAX_SIZE = 1_000_000
 MAX_CONVERSATIONS = 50
 
 
+def _conversations(agents: object) -> list[tuple[Path, str]]:
+    found = {}
+    for entry in agents if isinstance(agents, list) else []:
+        if isinstance(entry, dict):
+            folder, session = entry.get("folder"), valid_session(entry.get("session"))
+            if session and isinstance(folder, str) and os.path.isabs(folder):
+                found[Path(folder), session] = None
+    return list(found)[-MAX_CONVERSATIONS:]
+
+
 class Saved:
     """The file, which belongs to one running Briareo at a time.
 
     A second one would offer conversations that are still open in the first, and each
-    would overwrite the other's list. So the second one neither reads nor writes it.
+    would overwrite the other's changes. So the second one neither reads nor writes it:
+    it starts with Quiet off, and what you choose there lasts until it ends.
+
+    The file is read once, at the start. After that what counts is what is kept here, so
+    saving one thing never loses the other.
     """
 
     def __init__(self, folder: Path) -> None:
@@ -33,6 +48,9 @@ class Saved:
             fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             self.close()
+        found = self._read()
+        self._conversations = _conversations(found.get("agents"))
+        self._quiet = found.get("quiet") is True  # anything else leaves the warnings on
 
     def close(self) -> None:
         """Leave the file as it is from now on."""
@@ -42,14 +60,10 @@ class Saved:
 
     def conversations(self) -> list[tuple[Path, str]]:
         """The folder and the session of each conversation, the most recent last."""
-        agents = self._read().get("agents")
-        found = {}
-        for entry in agents if isinstance(agents, list) else []:
-            if isinstance(entry, dict):
-                folder, session = entry.get("folder"), valid_session(entry.get("session"))
-                if session and isinstance(folder, str) and os.path.isabs(folder):
-                    found[Path(folder), session] = None
-        return list(found)[-MAX_CONVERSATIONS:]
+        return list(self._conversations)
+
+    def quiet(self) -> bool:
+        return self._quiet
 
     def _read(self) -> dict:
         try:
@@ -63,7 +77,16 @@ class Saved:
         return data if isinstance(data, dict) else {}
 
     def save(self, conversations: list[tuple[Path, str]]) -> None:
-        data = {"agents": [{"folder": str(folder), "session": session} for folder, session in conversations]}
+        self._conversations = list(conversations)
+        self._write()
+
+    def save_quiet(self, quiet: bool) -> None:
+        self._quiet = quiet
+        self._write()
+
+    def _write(self) -> None:
+        agents = [{"folder": str(folder), "session": session} for folder, session in self._conversations]
+        data = {"agents": agents, "quiet": self._quiet}
         if self._lock is None or data == self._written:
             return
         temporary = self.path.with_suffix(".tmp")
@@ -75,5 +98,5 @@ class Saved:
                 os.fsync(file.fileno())
             temporary.replace(self.path)
         except OSError:
-            return  # the agents matter more than this list, and the next change tries again
+            return  # the agents matter more than this file, and the next change tries again
         self._written = data

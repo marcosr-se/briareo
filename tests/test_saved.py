@@ -81,6 +81,46 @@ def test_a_second_briareo_leaves_the_file_to_the_first(tmp_path):
     assert reopen(first).conversations() == [(Path("/a"), ONE)]
 
 
+def test_quiet_and_the_conversations_do_not_erase_each_other(tmp_path):
+    saved = Saved(tmp_path)
+    assert saved.quiet() is False
+    saved.save([(Path("/a"), ONE)])
+    saved = reopen(saved)
+    saved.save_quiet(True)  # without having asked for the conversations
+    saved = reopen(saved)
+    assert saved.quiet() is True and saved.conversations() == [(Path("/a"), ONE)]
+    saved.save([(Path("/b"), OTHER)])
+    saved = reopen(saved)
+    assert saved.quiet() is True and saved.conversations() == [(Path("/b"), OTHER)]
+    saved.save_quiet(False)
+    saved = reopen(saved)
+    assert saved.quiet() is False and saved.conversations() == [(Path("/b"), OTHER)]
+
+
+@pytest.mark.parametrize("value", ["false", "null", "1", '"true"', '"yes"', "[true]", '{"on": true}'])
+def test_only_true_turns_quiet_on(tmp_path, value):
+    (tmp_path / "state.json").write_text(f'{{"agents": [], "quiet": {value}}}')
+    assert Saved(tmp_path).quiet() is False
+
+
+def test_quiet_does_not_depend_on_the_conversations_being_right(tmp_path):
+    (tmp_path / "state.json").write_text('{"agents": 7, "quiet": true}')
+    saved = Saved(tmp_path)
+    assert saved.quiet() is True and saved.conversations() == []
+
+
+def test_a_second_briareo_starts_with_quiet_off_and_does_not_save_it(tmp_path):
+    first = Saved(tmp_path)
+    first.save_quiet(True)
+    second = Saved(tmp_path)
+    assert second.quiet() is False
+    second.save_quiet(True)
+    first.save_quiet(False)
+    second.save_quiet(True)
+    second.close()
+    assert reopen(first).quiet() is False
+
+
 def test_a_failed_save_is_tried_again(tmp_path):
     saved = Saved(tmp_path)
     blocked = tmp_path / "state.tmp"
