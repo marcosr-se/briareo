@@ -58,7 +58,7 @@ def own_command(flag: str, path: Path) -> str:
     return shlex.join([sys.executable, "-I", "-m", "briareo", flag, str(path)])
 
 
-def settings_for(log: Path) -> str:
+def settings_for(log: Path, copy: bool = False) -> str:
     """Session settings that connect an agent to Briareo: its hooks and its usage figures."""
     def entry(name: str) -> list:
         hook = {"type": "command", "command": own_command("--hook", log), "timeout": 10}
@@ -67,7 +67,10 @@ def settings_for(log: Path) -> str:
             hook |= {"timeout": HOOK_TIMEOUT, "onFailure": "block"}
         return [{"hooks": [hook]}]
 
-    return json.dumps({
+    # An isolated copy starts from what is committed here. Otherwise it would start from the
+    # main branch of the remote, which may lack your last commits.
+    base = {"worktree": {"baseRef": "head"}} if copy else {}
+    return json.dumps(base | {
         # Stated here because these settings take precedence over the project's.
         "disableAllHooks": False,
         "hooks": {name: entry(name) for name in HOOK_EVENTS},
@@ -94,6 +97,9 @@ def build_event(payload: dict) -> dict:
         event["session"] = session
     if payload.get("agent_id"):
         event["subagent"] = payload["agent_id"]
+    elif name != "SessionEnd" and isinstance(payload.get("cwd"), str):
+        # When it ends in an isolated copy, Claude Code may have already left it.
+        event["cwd"] = payload["cwd"]
     if name == "PreToolUse":
         tool, tool_input = payload.get("tool_name", ""), payload.get("tool_input") or {}
         event |= {

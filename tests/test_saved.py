@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from briareo.saved import MAX_CONVERSATIONS, MAX_SIZE, Saved
+from briareo.saved import MAX_CONVERSATIONS, MAX_SIZE, Conversation, Saved
 
 ONE, OTHER = "4db4d884-e94b-42f7-a7cd-391796363d31", "df03ed71-85b8-4a5c-bcfe-e723281df2ab"
 GOOD = {"folder": "/a", "session": ONE}
@@ -19,10 +19,10 @@ def reopen(saved):
 def test_keeps_the_conversations_for_the_next_run(tmp_path):
     saved = Saved(tmp_path)
     assert saved.conversations() == []
-    saved.save([(Path("/a"), ONE), (Path("/ñ b"), OTHER)])
+    saved.save([Conversation(Path("/a"), ONE), Conversation(Path("/ñ b"), OTHER)])
     assert stat.S_IMODE(saved.path.stat().st_mode) == 0o600
     assert os.listdir(tmp_path) == ["state.json"]
-    assert reopen(saved).conversations() == [(Path("/a"), ONE), (Path("/ñ b"), OTHER)]
+    assert reopen(saved).conversations() == [Conversation(Path("/a"), ONE), Conversation(Path("/ñ b"), OTHER)]
 
 
 def test_is_private_even_if_something_was_left_in_its_place(tmp_path):
@@ -33,7 +33,7 @@ def test_is_private_even_if_something_was_left_in_its_place(tmp_path):
     (folder / "state.tmp").symlink_to(outside)
     (folder / "state.json").write_text("{}")
     saved = Saved(folder)
-    saved.save([(Path("/a"), ONE)])
+    saved.save([Conversation(Path("/a"), ONE)])
     assert outside.read_text() == "mine"
     assert stat.S_IMODE(saved.path.stat().st_mode) == 0o600
 
@@ -46,8 +46,8 @@ def test_a_broken_file_is_ignored(tmp_path, text):
     (tmp_path / "state.json").write_text(text, errors="surrogateescape")
     saved = Saved(tmp_path)
     assert saved.conversations() == []
-    saved.save([(Path("/a"), ONE)])
-    assert reopen(saved).conversations() == [(Path("/a"), ONE)]
+    saved.save([Conversation(Path("/a"), ONE)])
+    assert reopen(saved).conversations() == [Conversation(Path("/a"), ONE)]
 
 
 def test_only_the_entries_that_are_right_are_used(tmp_path):
@@ -56,7 +56,7 @@ def test_only_the_entries_that_are_right_are_used(tmp_path):
            GOOD | {"session": [ONE]}]
     data = {"agents": [*bad, GOOD | {"unknown": {"x": 1}}, GOOD], "unknown": [1]}
     (tmp_path / "state.json").write_text(json.dumps(data))
-    assert Saved(tmp_path).conversations() == [(Path("/a"), ONE)]
+    assert Saved(tmp_path).conversations() == [Conversation(Path("/a"), ONE)]
 
 
 def test_a_very_long_list_is_cut(tmp_path):
@@ -73,28 +73,28 @@ def test_does_not_wait_for_something_that_is_not_a_file(tmp_path):
 
 def test_a_second_briareo_leaves_the_file_to_the_first(tmp_path):
     first = Saved(tmp_path)
-    first.save([(Path("/a"), ONE)])
+    first.save([Conversation(Path("/a"), ONE)])
     second = Saved(tmp_path)
     assert second.conversations() == []
-    second.save([(Path("/b"), OTHER)])
+    second.save([Conversation(Path("/b"), OTHER)])
     second.close()
-    assert reopen(first).conversations() == [(Path("/a"), ONE)]
+    assert reopen(first).conversations() == [Conversation(Path("/a"), ONE)]
 
 
 def test_quiet_and_the_conversations_do_not_erase_each_other(tmp_path):
     saved = Saved(tmp_path)
     assert saved.quiet() is False
-    saved.save([(Path("/a"), ONE)])
+    saved.save([Conversation(Path("/a"), ONE)])
     saved = reopen(saved)
     saved.save_quiet(True)  # without having asked for the conversations
     saved = reopen(saved)
-    assert saved.quiet() is True and saved.conversations() == [(Path("/a"), ONE)]
-    saved.save([(Path("/b"), OTHER)])
+    assert saved.quiet() is True and saved.conversations() == [Conversation(Path("/a"), ONE)]
+    saved.save([Conversation(Path("/b"), OTHER)])
     saved = reopen(saved)
-    assert saved.quiet() is True and saved.conversations() == [(Path("/b"), OTHER)]
+    assert saved.quiet() is True and saved.conversations() == [Conversation(Path("/b"), OTHER)]
     saved.save_quiet(False)
     saved = reopen(saved)
-    assert saved.quiet() is False and saved.conversations() == [(Path("/b"), OTHER)]
+    assert saved.quiet() is False and saved.conversations() == [Conversation(Path("/b"), OTHER)]
 
 
 @pytest.mark.parametrize("value", ["false", "null", "1", '"true"', '"yes"', "[true]", '{"on": true}'])
@@ -125,8 +125,15 @@ def test_a_failed_save_is_tried_again(tmp_path):
     saved = Saved(tmp_path)
     blocked = tmp_path / "state.tmp"
     blocked.mkdir()
-    saved.save([(Path("/a"), ONE)])
+    saved.save([Conversation(Path("/a"), ONE)])
     assert not saved.path.exists()
     blocked.rmdir()
-    saved.save([(Path("/a"), ONE)])
-    assert reopen(saved).conversations() == [(Path("/a"), ONE)]
+    saved.save([Conversation(Path("/a"), ONE)])
+    assert reopen(saved).conversations() == [Conversation(Path("/a"), ONE)]
+
+
+@pytest.mark.parametrize("name, kept", [
+    ("api", "api"), ("a\u202e\nb", "a b"), ("x" * 300, "x" * 80), ("\u200b", ""), (7, ""), (None, ""), (["a"], "")])
+def test_the_name_is_checked_when_it_is_read(tmp_path, name, kept):
+    (tmp_path / "state.json").write_text(json.dumps({"agents": [GOOD | {"name": name}]}))
+    assert Saved(tmp_path).conversations() == [Conversation(Path("/a"), ONE, kept)]

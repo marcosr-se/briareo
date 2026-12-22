@@ -152,3 +152,16 @@ def test_only_a_session_id_is_taken_as_one(bad):
     # The log is checked again when it is read.
     for name in ("Stop", "SessionStart", "UserPromptSubmit"):
         assert conversation_after({"event": name, "session": bad}, ONE) == ONE
+
+
+def test_the_folder_of_an_event_is_that_of_the_agent():
+    payload = {"hook_event_name": "Stop", "cwd": "/a"}
+    assert build_event(payload)["cwd"] == "/a"
+    for other in ({"agent_id": "s1"}, {"hook_event_name": "SessionEnd"}, {"cwd": 7}):
+        assert "cwd" not in build_event(payload | other)
+
+
+def test_only_an_isolated_copy_starts_from_the_last_commit(tmp_path):
+    assert "worktree" not in json.loads(settings_for(tmp_path / "a.jsonl"))
+    plain, copy = (json.loads(settings_for(tmp_path / "a.jsonl", copy)) for copy in (False, True))
+    assert copy == plain | {"worktree": {"baseRef": "head"}}

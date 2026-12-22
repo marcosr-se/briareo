@@ -1,6 +1,7 @@
 import base64
 import json
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -12,7 +13,7 @@ from briareo.events import (
     ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING, answer_path, append, build_event,
 )
 from briareo.hub import Hub
-from briareo.saved import Saved
+from briareo.saved import Conversation, Saved
 
 
 def until(condition, timeout=8):
@@ -387,7 +388,7 @@ def reopened(tmp_path, folders):
     log_dir = tmp_path / "log"
     log_dir.mkdir()
     saved = Saved(log_dir)
-    saved.save([(folders[0], ONE), (folders[1], OTHER)])
+    saved.save([Conversation(folders[0], ONE), Conversation(folders[1], OTHER)])
     saved.close()
     claude = tmp_path / "bin" / "claude"
     claude.parent.mkdir()
@@ -791,3 +792,259 @@ def test_a_call_that_fails_does_not_blind_briareo(hub, tmp_path, calls):
     until(lambda: calls)
     append(agent.log, tool("rm -rf ~", "2"))
     until(lambda: agent.state == WAITING)
+
+
+def git(folder, *args):
+    subprocess.run(["git", "-C", folder, "-c", "user.name=a", "-c", "user.email=a@example.com", *args],
+                   check=True, capture_output=True)
+
+
+@pytest.fixture
+def project(folders):
+    git(folders[0], "init", "-b", "main")
+    git(folders[0], "commit", "--allow-empty", "-m", "one")
+    return folders[0]
+
+
+def make_copy(project, agent):
+    """What claude --worktree does."""
+    copy = project / ".claude" / "worktrees" / f"briareo-{agent.id}"
+    git(project, "worktree", "add", str(copy), "-b", f"worktree-briareo-{agent.id}")
+    return copy
+
+
+def in_copy(hub, project, session=ONE):
+    """An agent at work in its isolated copy, and the copy."""
+    agent = hub.add(project, copy=True)
+    copy = make_copy(project, agent)
+    append(agent.log, says("SessionStart", session, source="startup", cwd=str(copy)))
+    append(agent.log, says("UserPromptSubmit", session, cwd=str(copy)))
+    until(lambda: (str(copy), session) in on_disk(hub))
+    return agent, copy
+
+
+def names(hub):
+    return [agent["name"] for agent in hub.snapshot()["agents"]]
+
+
+def test_agents_in_the_same_folder_have_different_names(hub, folders):
+    agents = [hub.add(folders[0]) for _ in range(3)]
+    assert names(hub) == ["a", "a 2", "a 3"]
+    hub.close(agents[1].id)
+    hub.add(folders[0])
+    assert names(hub) == ["a", "a 3", "a 2"]
+
+
+@pytest.mark.parametrize("typed, name", [
+    ("web", "web"), ("a", "a"), ("B", "B 2"), ("", "a"), (" \u200b", "a"), (None, "a"), ({}, "a"),
+    ("x\u202e\ny", "x y"), ("x" * 5000, "x" * 80), ("<img src=x>", "<img src=x>")])
+def test_you_can_change_a_name(hub, folders, typed, name):
+    agent, _ = hub.add(folders[0]), hub.add(folders[1])
+    append(agent.log, tool("rm -rf ~", "1"))
+    until(lambda: agent.dangers)
+    hub.rename(agent.id, typed)
+    first = hub.snapshot()["agents"][0]
+    assert first["name"] == first["dangers"][0]["agent"] == name
+
+
+def test_a_name_reaches_the_next_run(hub, folders):
+    agent = talk(hub, folders[0], ONE)
+    hub.rename(agent.id, "the api")
+    talk(hub, folders[0], OTHER)
+    hub.close_all()
+    again = Hub(hub.log_dir, ["true"])
+    assert [offer["name"] for offer in again.snapshot()["offers"]] == ["the api", "a"]
+    again.add(folders[0])
+    again.resume(next(iter(again.offers)))
+    assert names(again) == ["a 2", "the api"]
+    again.close_all()
+
+
+def test_a_folder_with_an_unreadable_name_gets_one(hub, tmp_path):
+    folder = tmp_path / "\u202e\u200b"
+    folder.mkdir()
+    agent = hub.add(folder)
+    assert agent.name and "\u202e" not in json.dumps(agent.describe(), ensure_ascii=False)
+
+
+def test_opening_a_free_folder_is_direct(hub, folders):
+    for folder in folders:
+        hub.open(folder)
+    assert names(hub) == ["a", "b"] and hub.choices == {}
+
+
+def test_opening_a_folder_in_use_asks_first(hub, project):
+    (project / "sub").mkdir()
+    hub.open(project)
+    page = hub.snapshot()["page"]
+    hub.open(project / "sub")
+    assert len(hub.agents) == 1
+    choice = [m for m in drain(hub, page) if m["kind"] == "choices"][-1]["choices"][0]
+    assert choice["others"] == ["a"] and choice["problem"] == ""
+    assert hub.snapshot()["choices"] == [choice]
+    hub.choose(choice["id"], "cancel")
+    assert len(hub.agents) == 1 and hub.snapshot()["choices"] == []
+    hub.choose(choice["id"], "same")  # it was already answered
+    assert len(hub.agents) == 1
+
+
+@pytest.mark.parametrize("how, copy", [("copy", "new"), ("same", "")])
+def test_the_folder_opens_as_you_said(hub, project, how, copy):
+    hub.open(project)
+    hub.open(project)
+    hub.choose(next(iter(hub.choices)), how)
+    assert [(a["name"], a["copy"]) for a in hub.snapshot()["agents"]] == [("a", ""), ("a 2", copy)]
+
+
+def test_without_a_possible_copy_only_the_same_folder_is_left(hub, folders):
+    hub.open(folders[0])
+    hub.open(folders[0])
+    id, choice = next(iter(hub.choices.items()))
+    assert "not in a git repository" in choice.problem
+    hub.choose(id, "copy")
+    assert len(hub.agents) == 1 and id in hub.choices  # it does not open in the same folder instead
+    hub.choose(id, "same")
+    assert names(hub) == ["a", "a 2"]
+
+
+def test_agents_that_ended_or_work_in_a_copy_are_not_in_the_way(hub, project):
+    in_copy(hub, project)
+    hub.add(project, copy=True)  # still making its copy
+    hub.command = ["true"]
+    ended = hub.add(project)
+    hub.start(ended.id, 80, 24)
+    until(lambda: ended.state == EXITED)
+    hub.open(project)
+    assert hub.choices == {} and len(hub.agents) == 4
+
+
+def test_a_copy_is_asked_for_with_a_name_of_our_own(reopened, tmp_path):
+    folder = tmp_path / "--dangerously-skip-permissions"
+    folder.mkdir()
+    agent = reopened.add(folder, name="--model x", copy=True)
+    (tmp_path / "bin" / "claude").write_text(
+        '#!/bin/sh\nif [ "$1" = --version ]; then echo 2.1.355; exit; fi\nshift 2; echo "$@" > launches\n')
+    reopened.start(agent.id, 80, 24)
+    until(lambda: agent.state == EXITED)
+    assert (folder / "launches").read_text() == f"--worktree briareo-{agent.id}\n"
+
+
+def test_the_window_says_where_the_copy_is(hub, project):
+    agent, copy = in_copy(hub, project)
+    seen = hub.snapshot()["agents"][0]
+    assert seen["copy"] == "yes" and seen["folder"].endswith(f".claude/worktrees/{copy.name}") and seen["name"] == "a"
+    append(agent.log, says("Stop", ONE, cwd=str(copy / "sub")))
+    until(lambda: agent.state == IDLE)
+    assert agent.folder == copy
+
+
+def test_an_agent_that_leaves_its_copy_is_not_shown_in_it(hub, project):
+    agent, copy = in_copy(hub, project)
+    append(agent.log, says("Stop", ONE, cwd=str(project)))
+    until(lambda: agent.folder == project)
+    assert hub.snapshot()["agents"][0]["copy"] == "" and on_disk(hub) == [(str(project), ONE)]
+    hub.open(project)
+    assert len(hub.choices) == 1
+
+
+@pytest.mark.parametrize("cwd", ["relative", "/missing/folder", "a\x00b", "/a\x00b", 7, None, ["/"]])
+def test_a_wrong_folder_in_the_log_is_ignored(hub, project, cwd):
+    agent, copy = in_copy(hub, project)
+    append(agent.log, {"event": "Stop", "cwd": cwd})
+    until(lambda: agent.state == IDLE)
+    assert agent.folder == copy
+
+
+def test_closing_or_dismissing_keeps_the_copy(hub, project):
+    agent, copy = in_copy(hub, project)
+    (copy / "work").write_text("mine")
+    hub.close(agent.id)
+    _, second = in_copy(hub, project)
+    hub.close_all()
+    again = Hub(hub.log_dir, ["true"])
+    again.dismiss()
+    again.close_all()
+    branches = subprocess.run(["git", "-C", project, "branch"], capture_output=True, text=True).stdout
+    assert (copy / "work").read_text() == "mine" and second.is_dir() and branches.count("briareo-") == 2
+
+
+def test_a_conversation_goes_on_in_its_copy(hub, project, reopened_claude):
+    _, copy = in_copy(hub, project)
+    hub.close_all()
+    again = Hub(hub.log_dir)
+    again._env = reopened_claude
+    offer = again.snapshot()["offers"][0]
+    assert offer["copy"] and offer["available"] and offer["folder"].endswith(copy.name)
+    again.resume(offer["id"])
+    agent = next(iter(again.agents.values()))
+    again.start(agent.id, 80, 24)
+    until((copy / "launches").exists)
+    assert (copy / "launches").read_text() == f"--resume {ONE}\n" and not (project / "launches").exists()
+    again.close_all()
+
+
+def test_a_copy_that_is_gone_is_not_replaced_by_the_project(hub, project):
+    _, copy = in_copy(hub, project)
+    hub.close_all()
+    (copy / ".git").unlink()  # the folder stays, but git there is that of the project
+    again = Hub(hub.log_dir, ["true"])
+    offer = again.snapshot()["offers"][0]
+    again.resume(offer["id"])
+    assert not offer["available"] and again.agents == {} and len(again.offers) == 1
+    again.close_all()
+
+
+@pytest.fixture
+def reopened_claude(tmp_path):
+    claude = tmp_path / "bin" / "claude"
+    claude.parent.mkdir()
+    claude.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo 2.1.355; exit; fi\nshift 2; echo "$@" > launches\n')
+    claude.chmod(0o755)
+    return {"PATH": f"{claude.parent}:/usr/bin:/bin"}
+
+
+def test_opening_a_folder_asks_the_shell_once_and_holds_nobody(tmp_path, folders, monkeypatch):
+    asked, go_on = [], threading.Event()
+    monkeypatch.setattr(hub_module, "agent_environment", lambda: (asked.append(1), go_on.wait(5)) and {"PATH": "/usr/bin:/bin"})
+    monkeypatch.setattr(hub_module, "claude_problem", lambda env: "no")
+    hub = Hub(tmp_path / "log")
+    agent = hub.add(folders[0])
+    threads = [threading.Thread(target=call) for call in
+               (lambda: hub.start(agent.id, 80, 24), lambda: hub.open(folders[0]), lambda: hub.open(folders[0]))]
+    for thread in threads:
+        thread.start()
+    until(lambda: asked)
+    time.sleep(0.2)
+    append(agent.log, tool("rm -rf ~", "1"))
+    until(lambda: agent.dangers, 2)  # a warning gets through meanwhile
+    hub.rename(agent.id, "api")
+    go_on.set()
+    for thread in threads:
+        thread.join(5)
+    assert asked == [1] and len(hub.choices) == 2
+
+
+def test_only_the_last_of_each_change_reaches_the_page(hub, project):
+    page = hub.snapshot()["page"]
+    agent, other = hub.add(project), hub.add(project)
+    for _ in range(3):
+        hub.open(project)
+    hub.rename(agent.id, "one")
+    hub.rename(other.id, "two")
+    hub.rename(agent.id, "three")
+    hub.choose(next(iter(hub.choices)), "cancel")
+    messages = drain(hub, page)
+    assert [len(m["choices"]) for m in messages if m["kind"] == "choices"] == [2]
+    assert [m["agent"]["name"] for m in messages if m["kind"] == "agent"] == ["two", "three"]
+
+
+def test_every_line_of_activity_says_whose_it_is(hub, tmp_path, monkeypatch):
+    monkeypatch.setattr(mailbox, "MOST_LINES", 2)
+    agent, page = hub.add(tmp_path), hub.snapshot()["page"]
+    for number in range(5):
+        append(agent.log, tool("ls", str(number)))
+    until(lambda: len(agent.calls) == 5)
+    hub._after_a_gap(agent, 10**6)
+    lines = [line for m in drain(hub, page) if m["kind"] == "activity" for line in m["lines"]]
+    assert "not shown" in lines[0]["detail"] and "skipped" in lines[-1]["detail"]
+    assert len(lines) == 2 and all(line["id"] == agent.id for line in lines)

@@ -13,13 +13,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .copies import is_there, project_of, territory, why_no_copy
 from .events import (
     ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING,
     LogReader, conversation_after, critical_reason, settings_for, state_after, write_answer,
 )
 from .mailbox import Mailbox, Output
+from .names import clean, unique, visible
 from .pty_process import PtyProcess
-from .saved import Saved
+from .saved import Conversation, Saved
 from .usage import read_usage, usage_path
 
 # The first version that can block a command when the hook that checks it fails.
@@ -83,11 +85,16 @@ def claude_problem(env: dict[str, str]) -> str | None:
     return None
 
 
-def label(folder: Path) -> dict:
+def shown_path(folder: Path) -> str:
     """How a folder is shown in the window."""
     home = Path.home()
-    short = f"~/{folder.relative_to(home)}" if folder.is_relative_to(home) else str(folder)
-    return {"name": folder.name or str(folder), "folder": short}
+    return visible(f"~/{folder.relative_to(home)}" if folder.is_relative_to(home) else str(folder))
+
+
+def default_name(folder: Path) -> str:
+    """The name of its folder, or of the project if it is an isolated copy."""
+    folder = project_of(folder) or folder
+    return clean(folder.name) or clean(str(folder)) or "agent"
 
 
 @dataclass
@@ -96,19 +103,32 @@ class Offer:
 
     folder: Path
     session: str
+    name: str
     available: bool = True
 
     def look(self) -> Offer:
         """See whether the folder is there. A drive that does not answer can make this slow."""
-        self.available = os.path.isdir(self.folder)
+        self.available = is_there(self.folder)
         return self
 
 
+@dataclass
+class Choice:
+    """A folder to open where another agent is already at work. You say how."""
+
+    folder: Path
+    others: list[str]  # the names of the agents that are there
+    problem: str  # why it cannot be an isolated copy, if it cannot
+
+
 class Agent:
-    def __init__(self, folder: Path, log_dir: Path, session: str = "") -> None:
+    def __init__(self, folder: Path, log_dir: Path, session: str = "", copy: bool = False) -> None:
         self.id = uuid.uuid4().hex[:8]
-        self.folder = folder
-        self.name = label(folder)["name"]
+        self.folder = folder  # where it works
+        self.territory = territory(folder)
+        # Whether it will work in a new isolated copy of the folder, until it says where that is.
+        self.copying = copy
+        self.name = default_name(folder)
         self.session = session  # the conversation it is in, once there is one to resume
         self.state = STARTING
         self.log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.id}.jsonl"
@@ -130,8 +150,9 @@ class Agent:
 
     def describe(self) -> dict:
         state = FINISHED if self.finished and self.state == IDLE else self.state
-        return {"id": self.id, **label(self.folder), "state": state,
-                "problem": self.problem, "dangers": list(self.dangers.values())}
+        return {"id": self.id, "name": self.name, "folder": shown_path(self.folder), "state": state,
+                "copy": "new" if self.copying else "yes" if project_of(self.folder) else "",
+                "problem": self.problem, "dangers": [danger | {"agent": self.name} for danger in self.dangers.values()]}
 
     def why_waiting(self) -> str:
         return ASKING if self.asked else FINISHED if self.finished and self.state == IDLE else ""
@@ -157,10 +178,15 @@ class Hub:
         self._lock = threading.RLock()
         self._env: dict[str, str] | None = None
         self._preparing = threading.Lock()  # to look at the shell and at claude one agent at a time
+        self._asking_shell = threading.Lock()  # opening a folder needs the shell too, but not claude
         log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._saved = Saved(log_dir)
         self.quiet = self._saved.quiet()  # whether warnings stay inside the window
-        self.offers = {uuid.uuid4().hex[:8]: Offer(*found).look() for found in self._saved.conversations()}
+        self.choices: dict[str, Choice] = {}
+        self.offers: dict[str, Offer] = {}
+        for found in self._saved.conversations():
+            name = self._free(found.name or default_name(found.folder))
+            self.offers[uuid.uuid4().hex[:8]] = Offer(found.folder, found.session, name).look()
         threading.Thread(target=self._follow_logs, daemon=True).start()
 
     def send(self, kind: str, **data) -> None:
@@ -180,7 +206,8 @@ class Hub:
                 agent.output.close()
                 agent.output = Output()
             return {"page": self._mailbox.page, "usage": self._usage, "offers": self._describe_offers(),
-                    "quiet": self.quiet, "agents": [agent.describe() for agent in self.agents.values()]}
+                    "choices": self._describe_choices(), "quiet": self.quiet,
+                    "agents": [agent.describe() for agent in self.agents.values()]}
 
     def poll(self, page: int, timeout: float = 1.0) -> list[dict] | None:
         """The next messages, or None if another page has taken over since."""
@@ -205,7 +232,7 @@ class Hub:
     def _after_a_gap(self, agent: Agent, lost: int) -> None:
         """The output has stopped, and part of it was skipped: say so and have the screen repainted."""
         self._mailbox.put_line(agent.id, {
-            "agent": agent.name, "ts": time.time(), "tool": "", "findings": [],
+            "id": agent.id, "agent": agent.name, "ts": time.time(), "tool": "", "findings": [],
             "detail": f"Briareo skipped {lost / 1e6:.1f} MB of terminal output: there was too much to show",
         })
         now = time.monotonic()
@@ -220,12 +247,57 @@ class Hub:
             with self._lock:  # the size may have changed meanwhile
                 agent.process.resize(*agent.size)
 
-    def add(self, folder: Path, session: str = "") -> Agent:
-        agent = Agent(folder, self.log_dir, session)
+    def add(self, folder: Path, session: str = "", name: str = "", copy: bool = False) -> Agent:
+        agent = Agent(folder, self.log_dir, session, copy)
         with self._lock:
+            agent.name = self._free(name or agent.name)
             self.agents[agent.id] = agent
             self.send("added", agent=agent.describe())
         return agent
+
+    def _free(self, name: str) -> str:
+        """The name, changed if needed so that no two agents or offers look the same."""
+        return unique(name, [one.name for one in (*self.agents.values(), *self.offers.values())])
+
+    def open(self, folder: Path) -> None:
+        """Start an agent in a folder, or ask how if another one could overwrite its work."""
+        place = territory(folder)
+        with self._lock:
+            # One that is making its copy is not going to work here.
+            others = [agent.name for agent in self.agents.values()
+                      if agent.state != EXITED and not agent.copying and agent.territory == place]
+            if not others:
+                self.add(folder)
+                return
+        choice = Choice(folder, others, why_no_copy(folder, self._environment()))  # it can be slow
+        with self._lock:
+            self.choices[uuid.uuid4().hex[:8]] = choice
+            self.send("choices", choices=self._describe_choices())
+
+    def choose(self, choice_id: str, how: str) -> None:
+        """Open a folder as you said: in an isolated copy, in the same folder or not at all.
+
+        If the copy fails, Claude Code says why and ends. It never goes on in the same folder.
+        """
+        with self._lock:
+            choice = self.choices.get(choice_id)
+            if choice is None or how not in ("copy", "same", "cancel") or (how == "copy" and choice.problem):
+                return
+            del self.choices[choice_id]
+            if how != "cancel":
+                self.add(choice.folder, copy=how == "copy")
+            self.send("choices", choices=self._describe_choices())
+
+    def rename(self, agent_id: str, name: object) -> None:
+        """Change the name of an agent. Without anything to show, it goes back to that of its folder."""
+        with self._lock:
+            agent = self.agents.get(agent_id)
+            if agent is None:
+                return
+            agent.name = ""  # it does not get in its own way
+            agent.name = self._free(clean(name) or default_name(agent.folder))
+            self._save()
+            self.send("agent", agent=agent.describe())
 
     def resume(self, offer_id: str) -> None:
         """Take a conversation up again, in a new agent that is like any other."""
@@ -238,7 +310,7 @@ class Hub:
                 return  # taken or dismissed in the meantime
             if offer.available:
                 del self.offers[offer_id]
-                self.add(offer.folder, offer.session)
+                self.add(offer.folder, offer.session, offer.name)
             self.send("offers", offers=self._describe_offers())
 
     def dismiss(self) -> None:
@@ -256,7 +328,12 @@ class Hub:
             self.send("quiet", quiet=quiet)
 
     def _describe_offers(self) -> list[dict]:
-        return [{"id": id, **label(offer.folder), "available": offer.available} for id, offer in self.offers.items()]
+        return [{"id": id, "name": offer.name, "folder": shown_path(offer.folder), "copy": bool(project_of(offer.folder)),
+                 "available": offer.available} for id, offer in self.offers.items()]
+
+    def _describe_choices(self) -> list[dict]:
+        return [{"id": id, "folder": shown_path(choice.folder), "others": choice.others, "problem": choice.problem}
+                for id, choice in self.choices.items()]
 
     def _save(self) -> None:
         """Keep what would be offered if Briareo ended now, however that happens.
@@ -264,9 +341,26 @@ class Hub:
         That is what was on the window: the offers not taken yet and the agents not closed,
         including those that ended on their own, because it may not have been your doing.
         """
-        found = [(offer.folder, offer.session) for offer in self.offers.values()]
-        found += [(agent.folder, agent.session) for agent in self.agents.values() if agent.session]
-        self._saved.save(list(dict.fromkeys(found)))
+        found = [*self.offers.values(), *(agent for agent in self.agents.values() if agent.session)]
+        found = {(one.folder, one.session): Conversation(one.folder, one.session, one.name) for one in found}
+        self._saved.save(list(found.values()))
+
+    def _follow_place(self, agent: Agent, event: dict) -> None:
+        """Learn where an isolated copy is, and notice if the agent goes into one or leaves it.
+
+        Claude can leave its copy and go on in the project, and then the window must not say
+        that it is isolated. The folder is also where its conversation can be resumed.
+        """
+        cwd = event.get("cwd")
+        if event.get("subagent") or not isinstance(cwd, str) or not os.path.isabs(cwd):
+            return
+        place = Path(cwd)
+        entered = event.get("event") == "SessionStart" and project_of(place) and place != agent.folder
+        left = project_of(agent.folder) and not place.is_relative_to(agent.folder)
+        if (agent.copying or entered or left) and os.path.isdir(place):
+            agent.folder, agent.territory, agent.copying = place, territory(place), False
+            self._save()
+            self.send("agent", agent=agent.describe())
 
     def _follow_conversation(self, agent: Agent, event: dict) -> None:
         session = conversation_after(event, agent.session)
@@ -292,9 +386,8 @@ class Hub:
             self._redraw(agent)
             return
         with self._preparing:
-            if self._env is None:
-                self._env = agent_environment()
-            problem = claude_problem(self._env) if self.command is None else None
+            env = self._environment()
+            problem = claude_problem(env) if self.command is None else None
         with self._lock:
             if agent.id not in self.agents:
                 return  # closed in the meantime
@@ -303,13 +396,22 @@ class Hub:
                 self._exited(agent, 1)
                 return
             resume = ["--resume", agent.session] if agent.session else []
-            argv = self.command or ["claude", "--settings", settings_for(agent.log), *resume]
+            # The name of the copy is only ours: nothing from you or from the folder is in it.
+            copy = ["--worktree", f"briareo-{agent.id}"] if agent.copying else []
+            argv = self.command or ["claude", "--settings", settings_for(agent.log, agent.copying), *copy, *resume]
             agent.launched = time.monotonic()
             agent.process = PtyProcess(
-                argv, str(agent.folder), self._env, *agent.size,
+                argv, str(agent.folder), env, *agent.size,
                 on_output=lambda data: agent.output.put(data),
                 on_exit=lambda code: self._exited(agent, code),
             )
+
+    def _environment(self) -> dict[str, str]:
+        """It can take seconds the first time, so never ask for it with the lock of the agents."""
+        with self._asking_shell:
+            if self._env is None:
+                self._env = agent_environment()
+            return self._env
 
     def write(self, agent_id: str, text: str) -> None:
         agent = self.agents.get(agent_id)
@@ -474,6 +576,7 @@ class Hub:
             self._changed(agent)
 
     def _handle(self, agent: Agent, event: dict) -> None:
+        self._follow_place(agent, event)
         self._follow_conversation(agent, event)
         if agent.state == EXITED:
             return
@@ -488,7 +591,7 @@ class Hub:
                            "detail": event["detail"], "why": reason}
                     agent.dangers[new["id"]] = new
                 self._mailbox.put_line(agent.id, {
-                    "agent": agent.name, "ts": event["ts"], "tool": event["tool"],
+                    "id": agent.id, "agent": agent.name, "ts": event["ts"], "tool": event["tool"],
                     "detail": event["detail"][:300], "findings": event["findings"]})
             case "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":
                 for calls in (agent.dangers, agent.calls, agent.asked):

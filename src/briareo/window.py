@@ -13,10 +13,10 @@ import webview
 
 from .events import ASKING, FINISHED
 from .hub import Hub, default_log_dir
+from .names import MAX_NAME
 
 WEB = Path(__file__).parent / "web"
 BACKGROUND = "#0B1311"
-MAX_NAME = 80
 # What a notification says when an agent waits for you and there is no danger in it.
 WAITS = {
     ASKING: ("{} is waiting for you", "It asks for permission or has a question. Answer in its terminal."),
@@ -134,7 +134,7 @@ class Api:
     def snapshot(self) -> dict:
         folders, self._folders = self._folders, []
         for folder in folders:
-            self._hub.add(folder)
+            self._hub.open(folder)
         return self._hub.snapshot()
 
     def poll(self, page: int) -> list[dict] | None:
@@ -150,7 +150,13 @@ class Api:
         if chosen:
             folder = Path(chosen[0])
             self._last_folder = str(folder.parent)
-            self._hub.add(folder)
+            self._hub.open(folder)
+
+    def choose(self, choice_id: str, how: str) -> None:
+        self._hub.choose(choice_id, how)
+
+    def rename(self, agent_id: str, name: str) -> None:
+        self._hub.rename(agent_id, name)
 
     def resume(self, offer_id: str) -> None:
         self._hub.resume(offer_id)

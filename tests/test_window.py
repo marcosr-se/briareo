@@ -129,3 +129,20 @@ def test_the_app_ends_whatever_was_left_waiting(monkeypatch, tmp_path):
     monkeypatch.setattr(window.os, "_exit", done.append)
     window.run([])
     assert done == ["window closed", "agents closed", 0]
+
+
+def test_a_folder_given_twice_is_not_opened_twice_without_asking(noted_api, tmp_path):
+    api, _ = noted_api
+    api._folders = [tmp_path, tmp_path]
+    snapshot = api.snapshot()
+    assert len(snapshot["agents"]) == 1 and len(snapshot["choices"]) == 1
+    assert api.snapshot()["choices"] == snapshot["choices"]
+
+
+@pytest.mark.parametrize("how", ["", "COPY", None, True, ["same"], {}])
+def test_only_a_known_answer_opens_a_folder(noted_api, tmp_path, how):
+    api, _ = noted_api
+    api._folders = [tmp_path, tmp_path]
+    api.choose(api.snapshot()["choices"][0]["id"], how)
+    snapshot = api.snapshot()
+    assert len(snapshot["agents"]) == 1 and len(snapshot["choices"]) == 1

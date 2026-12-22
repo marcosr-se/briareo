@@ -11,21 +11,29 @@ import fcntl
 import json
 import os
 from pathlib import Path
+from typing import NamedTuple
 
 from .events import valid_session
+from .names import clean
 
 MAX_SIZE = 1_000_000
 MAX_CONVERSATIONS = 50
 
 
-def _conversations(agents: object) -> list[tuple[Path, str]]:
+class Conversation(NamedTuple):
+    folder: Path  # where it goes on, which is the copy if it was in an isolated one
+    session: str
+    name: str = ""  # the name of its agent, or nothing if it is not known
+
+
+def _conversations(agents: object) -> list[Conversation]:
     found = {}
     for entry in agents if isinstance(agents, list) else []:
         if isinstance(entry, dict):
             folder, session = entry.get("folder"), valid_session(entry.get("session"))
             if session and isinstance(folder, str) and os.path.isabs(folder):
-                found[Path(folder), session] = None
-    return list(found)[-MAX_CONVERSATIONS:]
+                found[folder, session] = Conversation(Path(folder), session, clean(entry.get("name")))
+    return list(found.values())[-MAX_CONVERSATIONS:]
 
 
 class Saved:
@@ -58,8 +66,8 @@ class Saved:
             os.close(self._lock)
             self._lock = None
 
-    def conversations(self) -> list[tuple[Path, str]]:
-        """The folder and the session of each conversation, the most recent last."""
+    def conversations(self) -> list[Conversation]:
+        """The most recent goes last."""
         return list(self._conversations)
 
     def quiet(self) -> bool:
@@ -76,7 +84,7 @@ class Saved:
             return {}
         return data if isinstance(data, dict) else {}
 
-    def save(self, conversations: list[tuple[Path, str]]) -> None:
+    def save(self, conversations: list[Conversation]) -> None:
         self._conversations = list(conversations)
         self._write()
 
@@ -85,7 +93,7 @@ class Saved:
         self._write()
 
     def _write(self) -> None:
-        agents = [{"folder": str(folder), "session": session} for folder, session in self._conversations]
+        agents = [one._asdict() | {"folder": str(one.folder)} for one in self._conversations]
         data = {"agents": agents, "quiet": self._quiet}
         if self._lock is None or data == self._written:
             return
