@@ -91,12 +91,12 @@ def test_turning_quiet_on_stops_the_icon_that_is_jumping(monkeypatch):
     monkeypatch.setattr(AppHelper, "callAfter", later.append)
     dock = window.Dock()
     dock.bounce()
-    dock.bounce()
+    dock.bounce(once=True)
     dock.settle()
     dock.settle()
     for change in later:
         change()
-    assert calls == [AppKit.NSCriticalRequest, AppKit.NSCriticalRequest, "cancel 2", "cancel 1"]
+    assert calls == [AppKit.NSCriticalRequest, AppKit.NSInformationalRequest, "cancel 2", "cancel 1"]
 
 
 @pytest.mark.parametrize("reason, jumps, title", [
