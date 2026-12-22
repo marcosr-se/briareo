@@ -12,10 +12,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .agents import CLAUDE, Provider, custom, find, installed, terminal
+from .agents import CLAUDE, Provider, custom, find, installed, named, shell
 from .copies import is_there, project_of, territory, why_no_copy
 from .events import (
-    ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, OPEN, STARTING, WAITING, WORKING,
+    ASKING, BEGIN, END, EXITED, FINISHED, IDLE, NOT_WATCHED, OPEN, STARTING, WAITING, WORKING,
     LogReader, conversation_after, critical_reason, state_after, write_answer,
 )
 from .mailbox import Mailbox, Output
@@ -103,11 +103,15 @@ class Agent:
                  provider: Provider = CLAUDE) -> None:
         self.id = uuid.uuid4().hex[:8]
         self.provider = provider
+        # What it is when no agent is open in it, if it is a terminal, and the last one that was.
+        self.shell = None if provider.agent else provider
+        self.inside: Provider | None = None
         self.folder = folder  # where it works
         self.territory = territory(folder)
         # Whether it will work in a new isolated copy of the folder, until it says where that is.
         self.copying = copy
         self.name = default_name(folder)
+        self.named = False  # whether you chose the name
         self.session = session  # the conversation it is in, once there is one to resume
         self.state = STARTING if provider.watched else NOT_WATCHED if provider.agent else OPEN
         self.log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.id}.jsonl"
@@ -265,7 +269,7 @@ class Hub:
                     choice.error = str(error)
                     self.send("choices", choices=self._describe_choices())
             if provider_id == "terminal":
-                provider = terminal(self._env or {})
+                provider = shell(self._env or {})
             if provider is None:
                 return
             choice.provider = provider
@@ -307,6 +311,7 @@ class Hub:
             agent = self.agents.get(agent_id)
             if agent is None:
                 return
+            agent.named = bool(clean(name))
             agent.name = ""  # it does not get in its own way
             agent.name = self._free(clean(name) or default_name(agent.folder))
             self._save()
@@ -415,7 +420,7 @@ class Hub:
             argv = self.command or agent.provider.launch(agent.log, agent.session, copy)
             agent.launched = time.monotonic()
             agent.process = PtyProcess(
-                argv, str(agent.folder), env, *agent.size,
+                argv, str(agent.folder), agent.provider.environment(agent.log, env), *agent.size,
                 on_output=lambda data: agent.output.put(data),
                 on_exit=lambda code: self._exited(agent, code),
             )
@@ -572,7 +577,7 @@ class Hub:
             time.sleep(0.15)
 
     def _follow(self, agent: Agent) -> None:
-        if not agent.provider.watched:
+        if not agent.provider.watched and not agent.shell:
             return  # nobody but another program could have written in its log
         # Whatever goes wrong with one agent, the others must still be followed.
         lost = False
@@ -587,11 +592,43 @@ class Hub:
                 lost = True
         silent = (agent.state == STARTING and agent.launched is not None
                   and time.monotonic() - agent.launched > WATCH_TIMEOUT)
-        if (lost or silent) and agent.state not in (NOT_WATCHED, EXITED):
+        if (lost or silent) and agent.state not in (NOT_WATCHED, OPEN, EXITED):
             agent.state = NOT_WATCHED
             self._changed(agent)
 
+    def _follow_terminal(self, agent: Agent, event: dict) -> bool:
+        """Notice the agent that you open in a terminal. Returns whether the event is still to be handled."""
+        name = event.get("event")
+        if agent.state == EXITED:
+            return False
+        if name == BEGIN and (provider := named(event.get("provider"))):
+            self._release(agent)
+            agent.provider = agent.inside = provider
+            agent.session, agent.launched = "", time.monotonic()
+            agent.state = STARTING if provider.watched and event.get("watched") is True else NOT_WATCHED
+            cwd = event.get("cwd")
+            if isinstance(cwd, str) and os.path.isabs(cwd) and os.path.isdir(cwd):
+                agent.folder, agent.territory = Path(cwd), territory(Path(cwd))
+                if not agent.named:
+                    agent.name = ""  # it does not get in its own way
+                    agent.name = self._free(default_name(agent.folder))
+        elif name == END and agent.provider.agent:
+            self._release(agent)
+            agent.provider, agent.state, agent.session, agent.finished = agent.shell, OPEN, "", False
+        elif agent.provider.watched:
+            return name not in (BEGIN, END)
+        elif agent.inside and agent.inside.watched and name in ("UserPromptSubmit", "PreToolUse"):
+            agent.provider = agent.inside  # it was only suspended, and it is back
+            return True
+        else:
+            return False
+        self._save()
+        self._changed(agent)
+        return False
+
     def _handle(self, agent: Agent, event: dict) -> None:
+        if agent.shell and not self._follow_terminal(agent, event):
+            return
         self._follow_place(agent, event)
         self._follow_conversation(agent, event)
         if agent.state == EXITED:

@@ -11,6 +11,7 @@ import pytest
 from briareo import hub as hub_module, mailbox
 from briareo.agents import claude as claude_module
 from briareo.agents.claude import build_event
+from briareo.agents.terminal import FILES
 from briareo.events import (
     ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING, answer_path, append,
 )
@@ -981,7 +982,7 @@ def test_a_terminal_is_yours(hub, project, programs):
 def test_a_terminal_opens_even_without_a_known_shell(hub, folders, shell):
     hub._env["SHELL"] = shell
     open_with(hub, folders[0], "terminal")
-    assert next(iter(hub.agents.values())).provider.argv == ("/bin/sh", "-l")
+    assert next(iter(hub.agents.values())).provider.argv[0] == "/bin/sh"
 
 
 def test_only_who_can_make_a_copy_offers_it(hub, project):
@@ -1170,3 +1171,81 @@ def test_every_line_of_activity_says_whose_it_is(hub, tmp_path, monkeypatch):
     lines = [line for m in drain(hub, page) if m["kind"] == "activity" for line in m["lines"]]
     assert "not shown" in lines[0]["detail"] and "skipped" in lines[-1]["detail"]
     assert len(lines) == 2 and all(line["id"] == agent.id for line in lines)
+
+
+CLAUDE_STANDIN = """if [ "$1" = --version ]; then echo "2.1.300 (Claude Code)"; exit; fi
+for arg; do printf '%s\\n' "$arg"; done > "$WITNESS/args"; pwd > "$WITNESS/where"
+read -r line; exit 7"""
+
+
+@pytest.fixture(params=["zsh", "bash"])
+def own_terminal(request, hub, tmp_path, programs):
+    """A real shell with files of its own, in a home of its own."""
+    shell = shutil.which(request.param)
+    if not shell:
+        pytest.skip(f"no {request.param}")
+    home = tmp_path / "home"
+    home.mkdir()
+    for name in (".zshrc", ".bash_profile"):
+        (home / name).write_text("alias claude='claude --mine'\nexport READ=yes\n")
+    program(programs, "claude", CLAUDE_STANDIN)
+    program(programs, "opencode", "read -r line")
+    hub.command = None
+    hub._env = {"PATH": f"{programs}:/usr/bin:/bin", "SHELL": shell, "HOME": str(home),
+                "WITNESS": str(tmp_path), "TERM": "xterm-256color",
+                "TERM_PROGRAM": "Apple_Terminal", "TERM_SESSION_ID": "opened-from-another"}
+    start = tmp_path / "start"
+    start.mkdir()
+    open_with(hub, start, "terminal")
+    agent = next(iter(hub.agents.values()))
+    hub.start(agent.id, 80, 24)
+    return agent
+
+
+def test_an_agent_typed_in_a_terminal_is_watched_until_it_ends(hub, own_terminal, tmp_path):
+    agent = own_terminal
+    hub.write(agent.id, "mkdir 'new one' && cd 'new one' && claude 'two words'\n")
+    until((tmp_path / "where").exists)
+    until(lambda: agent.state == STARTING)
+    args = (tmp_path / "args").read_text().splitlines()
+    assert args[0] == "--settings" and "--hook" in args[1] and args[-2:] == ["--mine", "two words"]
+    seen = hub.snapshot()["agents"][0]
+    assert (seen["provider"], seen["watched"], seen["terminal"], seen["name"]) == ("Claude Code", True, False, "new one")
+    append(agent.log, tool("rm -rf ~", "1"))
+    until(lambda: agent.state == WAITING)
+    hub.write(agent.id, "\n")
+    until(lambda: agent.state == "open")
+    assert answer_path(agent.log, "1").read_text() == "deny" and not agent.dangers
+    # It ends with its own code, and your terminal is as you have it.
+    hub.write(agent.id, 'claude </dev/null; echo "$? $READ [$ZDOTDIR$BRIAREO_LOG$BRIAREO_RUN]" > "$WITNESS/after"\n')
+    until((tmp_path / "after").exists)
+    until(lambda: (tmp_path / "after").read_text())
+    assert (tmp_path / "after").read_text() == "7 yes []\n"
+    until(lambda: agent.state == "open")
+
+
+def test_an_agent_typed_in_a_terminal_that_cannot_be_watched_says_so(hub, own_terminal):
+    agent = own_terminal
+    hub.write(agent.id, "opencode\n")
+    until(lambda: agent.state == NOT_WATCHED)
+    seen = hub.snapshot()["agents"][0]
+    assert (seen["provider"], seen["watched"], seen["terminal"]) == ("OpenCode", False, False)
+    hub.write(agent.id, "\n")
+    until(lambda: agent.state == "open")
+
+
+def test_your_history_stays_in_your_home(hub, own_terminal, tmp_path):
+    before = sorted(FILES.iterdir())
+    hub.write(own_terminal.id, "echo remember\nexit\n")
+    until(lambda: own_terminal.state == EXITED)
+    assert "echo remember" in "".join(path.read_text() for path in (tmp_path / "home").glob(".*history"))
+    assert sorted(FILES.iterdir()) == before
+
+
+def test_an_old_claude_typed_in_a_terminal_opens_but_not_watched(hub, own_terminal, programs):
+    agent = own_terminal
+    program(programs, "claude", CLAUDE_STANDIN.replace("2.1.300", "1.0.0"))
+    page = hub.snapshot()["page"]
+    hub.write(agent.id, "claude\n")
+    until(lambda: agent.state == NOT_WATCHED)
+    printed(hub, page, agent, lambda output: b"can't watch it" in output)

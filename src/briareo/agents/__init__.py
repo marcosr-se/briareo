@@ -8,6 +8,7 @@ import shlex
 from ..names import clean
 from .base import Provider, find_program
 from .claude import CLAUDE
+from .terminal import terminal
 
 WATCHED: tuple[Provider, ...] = (CLAUDE,)
 # These open like any other program. Briareo only knows their names, to offer those you have.
@@ -17,15 +18,16 @@ OTHERS = {
 }
 
 
-class Shell(Provider):
-    agent = False
+def named(program: object) -> Provider | None:
+    """The agent that opens when you type this in a terminal."""
+    if one := next((one for one in WATCHED if one.argv[0] == program), None):
+        return one
+    return Provider(program, OTHERS[program], (program,)) if isinstance(program, str) and program in OTHERS else None
 
 
-def terminal(env: dict[str, str]) -> Provider:
-    """A plain terminal with your shell. Briareo neither checks nor keeps what you do in it."""
-    shell = env.get("SHELL", "")
-    usable = os.path.isabs(shell) and os.path.isfile(shell) and os.access(shell, os.X_OK)
-    return Shell("terminal", "Terminal", (shell if usable else "/bin/sh", "-l"))
+def shell(env: dict[str, str]) -> Provider:
+    """A plain terminal with your shell."""
+    return terminal(env, (*(one.argv[0] for one in WATCHED), *OTHERS))
 
 
 def find(provider_id: object) -> Provider | None:
