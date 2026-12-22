@@ -43,3 +43,42 @@ def test_hides_credentials():
     text = redact('curl -H "Authorization: Bearer abc123" -d x; API_KEY=zzz ls ghp_' + "a" * 30)
     assert "abc123" not in text and "zzz" not in text and "aaaa" not in text
     assert redact("git status") == "git status"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("API_KEY=ab.c~_+/=-@%:,9 ls", "API_KEY=[hidden] ls"),
+    ("TOKEN=abc; ls", "TOKEN=[hidden]; ls"),
+    ("TOKEN=abc|cat", "TOKEN=[hidden]|cat"),
+    ("password: abc\nls", "password: [hidden]\nls"),
+    ("curl 'https://x.dev/?token=abc&page=2'", "curl 'https://x.dev/?token=[hidden]&page=2'"),
+    ('$(curl -H "Authorization: Bearer abc")', '$(curl -H "Authorization: Bearer [hidden]")'),
+    ("curl -H 'X-Api-Key: abc' x.dev", "curl -H 'X-Api-Key: [hidden]' x.dev"),
+    ("git clone https://ghp_" + "a" * 30 + "@github.com/x/y", "git clone https://[hidden]@github.com/x/y"),
+])
+def test_hides_literal_values(text, expected):
+    assert redact(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "TOKEN=$(program) ls",
+    "TOKEN=abc$(program) ls",
+    "TOKEN=abc`program`",
+    "TOKEN=${OTHER} ls",
+    "TOKEN=abc<(program)",
+    "TOKEN=abc'x'$(program)",
+    'TOKEN=abc" $(program)"',
+    "'token=abc'$(program)",
+    "TOKEN=abc\\ $(program)",
+    "TOKEN=ghp_" + "a" * 30 + "$(program)",
+    "TOKEN= program argument",
+    "TOKEN=\nprogram",
+    "TOKEN = program",
+    "echo token:\nprogram",
+    "echo token\n: program",
+    'curl -H "Authorization: Bearer $(program)"',
+    'curl -H "Authorization: Bearer abc$(program)"',
+    "echo Authorization: Bearer\nprogram",
+    "echo Authorization:\nbasic program",
+])
+def test_shows_whole_what_is_not_a_literal_value(text):
+    assert redact(text) == text

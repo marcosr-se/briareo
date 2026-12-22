@@ -89,15 +89,27 @@ def assess(tool: str, tool_input: dict) -> list[Finding]:
     return sorted(found, key=lambda f: -_ORDER[f.level])
 
 
+# Only plain values are hidden: characters that the shell never expands, up to the end of
+# the word. Anything else may be part of what runs, so it is shown whole.
+_VALUE = r"[A-Za-z0-9._~+/=@%:,-]++(?=[\s;&|]|\Z|(?P<quote>[\"'])(?:[\s;&|)]|\Z))"
 _SECRETS = (
-    re.compile(r"(?i)(authorization:\s*(?:bearer|basic)\s+)[^\s\"']+"),
-    re.compile(r"(?i)(\b[\w-]*(?:token|secret|passw(?:or)?d|api[_-]?key)[\w-]*\s*[=:]\s*)[^\s\"'&;]+"),
-    re.compile(r"()\b(?:gh[pousr]_\w{20,}|github_pat_\w{20,}|sk-[\w-]{20,}|AKIA[0-9A-Z]{16})"),
+    re.compile(r"(?i)(authorization:[ \t]*(?:bearer|basic)[ \t]+)" + _VALUE),
+    # "NAME= program" runs that program, so nothing may come between "=" and the value.
+    re.compile(r"(?i)(\b[\w-]*(?:token|secret|passw(?:or)?d|api[_-]?key)[\w-]*(?:=|[ \t]*:[ \t]*))" + _VALUE),
+    re.compile(r"()\b(?:gh[pousr]_\w{20,}+|github_pat_\w{20,}+|sk-[\w-]{20,}+|AKIA[0-9A-Z]{16})(?![\"']*[$`(\\])"),
 )
+
+
+def _hide(match: re.Match[str]) -> str:
+    quote = match.groupdict().get("quote")
+    if quote and match.string.count(quote, 0, match.start()) % 2 == 0:
+        # That quote opens here instead of closing, so the value goes on.
+        return match[0]
+    return f"{match[1]}[hidden]"
 
 
 def redact(text: str) -> str:
     """Hide recognisable credentials before they are written to the log."""
     for pattern in _SECRETS:
-        text = pattern.sub(r"\1[hidden]", text)
+        text = pattern.sub(_hide, text)
     return text
