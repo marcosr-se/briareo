@@ -15,7 +15,7 @@ from pathlib import Path
 from .agents import CLAUDE, Provider, custom, find, installed, named, shell
 from .copies import is_there, project_of, territory, why_no_copy
 from .events import (
-    ASKING, BEGIN, END, EXITED, FINISHED, IDLE, NOT_WATCHED, OPEN, STARTING, WAITING, WORKING,
+    ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, NOT_WATCHED, OPEN, STARTING, UNANSWERED, WAITING, WORKING,
     LogReader, conversation_after, critical_reason, state_after, write_answer,
 )
 from .mailbox import Mailbox, Output
@@ -124,7 +124,9 @@ class Agent:
         self.size = (80, 24)
         self.tried = False  # an agent is launched once, whether that works or not
         self.launched: float | None = None
-        self.problem = ""  # why it could not start
+        # What went wrong, or that it ended: a title, what to do, and the button that opens it again.
+        self.notice: dict[str, str] | None = None
+        self.stale = False  # whether what is known of your computer may have to be looked at again
         self.dangers: dict[str, dict] = {}
         self.calls: dict[str, dict] = {}  # the tool calls that have not ended, by id
         self.asked: dict[str, dict] = {}  # those it is asking you about in the terminal
@@ -138,10 +140,10 @@ class Agent:
         return {"id": self.id, "name": self.name, "provider": self.provider.name, "watched": self.provider.watched,
                 "terminal": not self.provider.agent, "folder": shown_path(self.folder), "state": state,
                 "copy": "new" if self.copying else "yes" if project_of(self.folder) else "",
-                "problem": self.problem, "dangers": [danger | {"agent": self.name} for danger in self.dangers.values()]}
+                "notice": self.notice, "dangers": [danger | {"agent": self.name} for danger in self.dangers.values()]}
 
     def why_waiting(self) -> str:
-        return ASKING if self.asked else FINISHED if self.finished and self.state == IDLE else ""
+        return ASKING if self.asked else FAILED if self.state == FAILED else FINISHED if self.finished and self.state == IDLE else ""
 
 
 class Hub:
@@ -413,13 +415,17 @@ class Hub:
             return
         with self._preparing:
             env = self._environment()
-            problem = agent.provider.problem(env) if self.command is None else None
+            problem = None
+            if not agent.folder.is_dir():
+                problem = "Its folder is not there any more. If you moved it, choose it again with New agent."
+            elif self.command is None:
+                problem = agent.provider.problem(env)
         with self._lock:
             if agent.id not in self.agents:
                 return  # closed in the meantime
             if problem:
-                agent.problem = f"Agent not started. {problem}"
-                self._exited(agent, 1)
+                agent.stale = True  # you may install or update something before trying again
+                self._exited(agent, 1, {"title": "Not started.", "text": problem, "button": "Try again"})
                 return
             # The name of the copy is only ours: nothing from you or from the folder is in it.
             copy = f"briareo-{agent.id}" if agent.copying else ""
@@ -552,6 +558,8 @@ class Hub:
     def _ask(self, agent: Agent, event: dict) -> None:
         """Note what the agent asks, under the id of its call, so that others do not hide it."""
         asked = {"subagent": event.get("subagent", ""), "tool": event.get("tool", ""), "detail": event.get("detail", "")}
+        if asked["tool"] and asked in agent.asked.values():
+            return  # known already, because its hook gave up waiting for you
         same = [id for id, call in agent.calls.items() if id not in agent.asked
                 and (call["subagent"], call["tool"]) == (asked["subagent"], asked["tool"])]
         # The contents may differ, because another hook can change them on the way.
@@ -559,10 +567,41 @@ class Hub:
         # Without its call, it lasts until the next event of any other.
         agent.asked[same[-1] if same else ""] = asked
 
-    def _exited(self, agent: Agent, code: int) -> None:
+    def _farewell(self, agent: Agent, code: int) -> dict[str, str]:
+        """What to say of an agent that is no longer running."""
+        name = agent.provider.name
+        if agent.shell:
+            return {"title": "Ended.", "text": "This terminal is closed.", "button": "Open again"}
+        if agent.copying and code:
+            return {"title": "No isolated copy.", "button": "Open without a copy",
+                    "text": f"{name} could not make it, and says why in the terminal. If it is because you have not "
+                            "trusted this folder yet, open it without a copy, accept, and then ask for the copy."}
+        text = "Its conversation is kept, and opening it again goes on with it." if agent.session else ""
+        if code:
+            text = f"It ended with code {code}. If it says why, it is in the terminal. {text}".strip()
+            return {"title": f"{name} closed unexpectedly.", "text": text, "button": "Open again"}
+        return {"title": f"{name} has ended.", "text": text, "button": "Open again"}
+
+    def reopen(self, agent_id: str) -> None:
+        """Put a new agent in the place of one that ended, with the same conversation if there was one."""
+        with self._lock:
+            old = self.agents.get(agent_id)
+            if old is None or old.state != EXITED:
+                return
+            if old.stale:
+                self._env = None
+            self.close(agent_id)
+            # Without its copy if that is what failed. One that never got to run keeps asking for it.
+            copy = old.copying and old.process is None
+            new = self.add(old.folder, "" if old.shell else old.session, old.name, copy, old.shell or old.provider)
+            new.named = old.named
+            self._save()
+
+    def _exited(self, agent: Agent, code: int, notice: dict[str, str] | None = None) -> None:
         with self._lock:
             if agent.id in self.agents:
                 self._release(agent)
+                agent.notice = notice or self._farewell(agent, code)
                 agent.state, agent.finished = EXITED, False
                 self._changed(agent)
 
@@ -609,7 +648,8 @@ class Hub:
             return False
         if name == BEGIN and (provider := named(event.get("provider"))):
             self._release(agent)
-            agent.provider = agent.inside = provider
+            agent.provider, agent.notice = provider, None
+            agent.inside = provider
             agent.session, agent.launched = "", time.monotonic()
             agent.state = STARTING if provider.watched and event.get("watched") is True else NOT_WATCHED
             cwd = event.get("cwd")
@@ -621,6 +661,7 @@ class Hub:
         elif name == END and agent.provider.agent:
             self._release(agent)
             agent.provider, agent.state, agent.session, agent.finished = agent.shell, OPEN, "", False
+            agent.notice = None
         elif agent.provider.watched:
             return name not in (BEGIN, END)
         elif agent.inside and agent.inside.watched and name in ("UserPromptSubmit", "PreToolUse"):
@@ -664,6 +705,15 @@ class Hub:
             case "Stop":
                 running = event.get("running", [])
                 self._release(agent, lambda asker: asker not in running)
+            case "StopFailure" if not subagent:
+                self._release(agent, lambda asker: not asker)
+                agent.notice = {"title": f"{agent.provider.name} stopped because of an error.",
+                                "text": agent.provider.failure(event.get("error", "")) or visible(event.get("detail", ""))}
+            case x if x == UNANSWERED:
+                # Its hook gave up, so an answer here would reach nobody. Claude Code asks instead.
+                if danger := agent.dangers.pop(event.get("id", ""), None):
+                    agent.asked[event["id"]] = agent.calls.get(event["id"]) or {
+                        "subagent": danger["subagent"], "tool": "", "detail": danger["detail"]}
             case "SubagentStop":
                 self._release(agent, lambda asker: asker == subagent)
             case "Interrupt" | "SessionStart" | "SessionEnd":
@@ -671,6 +721,8 @@ class Hub:
         # What was pending has its own place, so that its state does not outlive it.
         before = WORKING if agent.state in (WAITING, ASKING) else agent.state
         self._settle(agent, state_after(event, before))
+        if agent.state != FAILED:
+            agent.notice = None
         if name == "Stop":
             agent.finished = agent.state == IDLE and agent.id != self.viewed
         elif name == "Interrupt" or agent.state != IDLE:

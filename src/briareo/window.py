@@ -11,7 +11,7 @@ from pathlib import Path
 
 import webview
 
-from .events import ASKING, FINISHED
+from .events import ASKING, FAILED, FINISHED
 from .hub import Hub, default_log_dir
 from .names import MAX_NAME
 
@@ -20,6 +20,7 @@ BACKGROUND = "#0B1311"
 # What a notification says when an agent waits for you and there is no danger in it.
 WAITS = {
     ASKING: ("{} is waiting for you", "It asks for permission or has a question. Answer in its terminal."),
+    FAILED: ("{} stopped because of an error", "Open it to see what happened."),
     FINISHED: ("{} has finished", "It is ready for your next message."),
 }
 
@@ -190,6 +191,9 @@ class Api:
 
     def decide(self, agent_id: str, tool_use_id: str, allow: bool) -> None:
         self._hub.decide(agent_id, tool_use_id, allow is True)
+
+    def reopen(self, agent_id: str) -> None:
+        self._hub.reopen(agent_id)
 
     def close(self, agent_id: str) -> None:
         self._hub.close(agent_id)

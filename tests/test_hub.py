@@ -13,7 +13,7 @@ from briareo.agents import claude as claude_module
 from briareo.agents.claude import build_event
 from briareo.agents.terminal import FILES
 from briareo.events import (
-    ASKING, EXITED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING, answer_path, append,
+    ASKING, EXITED, FAILED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING, answer_path, append,
 )
 from briareo.hub import Hub
 from briareo.saved import Conversation, Saved
@@ -129,7 +129,7 @@ def test_does_not_start_without_a_recent_claude_code(tmp_path, monkeypatch, scri
     if message == "did not answer in time":
         monkeypatch.setattr(claude_module, "VERSION_TIMEOUT", 0.5)
     hub, agent = start_with(tmp_path, script)
-    assert message in hub.snapshot()["agents"][0]["problem"]
+    assert message in hub.snapshot()["agents"][0]["notice"]["text"]
     assert agent.process is None and not (agent.folder / "started").exists()
 
 
@@ -1258,3 +1258,123 @@ def test_an_old_claude_typed_in_a_terminal_opens_but_not_watched(hub, own_termin
     hub.write(agent.id, "claude\n")
     until(lambda: agent.state == NOT_WATCHED)
     printed(hub, page, agent, lambda output: b"can't watch it" in output)
+
+
+def notice(hub, at=0):
+    return hub.snapshot()["agents"][at]["notice"]
+
+
+def fail(error, detail="", **more):
+    return build_event({"hook_event_name": "StopFailure", "error": error, "last_assistant_message": detail, **more})
+
+
+def test_an_error_that_ends_the_turn_is_told(hub, tmp_path):
+    agent = hub.add(tmp_path)
+    append(agent.log, build_event({"hook_event_name": "UserPromptSubmit"}))
+    append(agent.log, fail("authentication_failed", "API Error: 401"))
+    until(lambda: agent.state == FAILED)
+    assert "/login" in notice(hub)["text"] and "button" not in notice(hub)
+    append(agent.log, fail("something_new", "API Error: \u202ewhat it says"))
+    until(lambda: "what it says" in notice(hub)["text"])
+    assert "\u202e" not in notice(hub)["text"]
+    append(agent.log, build_event({"hook_event_name": "UserPromptSubmit"}))
+    until(lambda: agent.state == WORKING)
+    assert notice(hub) is None
+
+
+def test_an_error_of_a_subagent_does_not_stop_the_agent(hub, tmp_path):
+    agent = hub.add(tmp_path)
+    append(agent.log, build_event({"hook_event_name": "UserPromptSubmit"}))
+    append(agent.log, fail("server_error", agent_id="sub"))
+    append(agent.log, tool("ls", "1"))
+    until(lambda: agent.calls)
+    assert agent.state == WORKING and notice(hub) is None
+
+
+def test_a_danger_nobody_answered_leaves_the_card(hub, tmp_path):
+    agent = hub.add(tmp_path)
+    append(agent.log, tool("rm -rf ~", "1"))
+    until(lambda: agent.dangers)
+    append(agent.log, {"ts": 0, "event": "Unanswered", "id": "1"})
+    until(lambda: not agent.dangers)
+    assert agent.state == ASKING and hub.pending() == 0
+    # Claude Code asks about the same command, and that is still one question.
+    append(agent.log, build_event({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                                   "tool_input": {"command": "rm -rf ~"}}))
+    time.sleep(0.4)
+    assert list(agent.asked) == ["1"]
+    append(agent.log, tool("rm -rf ~", "1", "PostToolUse"))
+    until(lambda: agent.state == WORKING)
+
+
+def test_an_agent_that_closes_by_itself_can_be_opened_again(hub, folders, programs):
+    program(programs, "opencode", "exit 3")
+    hub.command = None
+    open_with(hub, folders[0], "opencode")
+    old = next(iter(hub.agents.values()))
+    hub.rename(old.id, "mine")
+    hub.reopen(old.id)  # it has not ended
+    assert list(hub.agents) == [old.id]
+    hub.start(old.id, 80, 24)
+    until(lambda: old.state == EXITED)
+    assert "OpenCode closed unexpectedly" in notice(hub)["title"] and "code 3" in notice(hub)["text"]
+    hub.reopen(old.id)
+    (new,) = hub.agents.values()
+    assert new.id != old.id and (new.name, new.folder, new.provider) == ("mine", old.folder, old.provider)
+    assert notice(hub) is None
+
+
+def test_opening_it_again_goes_on_with_its_conversation(hub, folders):
+    hub.command = ["true"]
+    old = hub.add(folders[0], ONE)
+    hub.start(old.id, 80, 24)
+    until(lambda: old.state == EXITED)
+    assert "has ended" in notice(hub)["title"] and "goes on with it" in notice(hub)["text"]
+    hub.reopen(old.id)
+    (new,) = hub.agents.values()
+    assert new.session == ONE and not hub.snapshot()["offers"]
+
+
+def test_a_folder_that_is_gone_is_told(hub, tmp_path):
+    folder = tmp_path / "gone"
+    folder.mkdir()
+    agent = hub.add(folder)
+    folder.rmdir()
+    hub.start(agent.id, 80, 24)
+    assert agent.state == EXITED and agent.process is None and "not there any more" in notice(hub)["text"]
+    hub.reopen(agent.id)  # still gone, and it says so again
+    (again,) = hub.agents.values()
+    folder.mkdir()
+    hub.start(again.id, 80, 24)
+    assert again.process and notice(hub) is None
+
+
+def test_what_you_install_is_found_when_you_try_again(hub, folders, programs, monkeypatch):
+    hub.command = None
+    hub._env = {"PATH": "/usr/bin:/bin"}
+    agent = hub.add(folders[0], copy=True)
+    hub.start(agent.id, 80, 24)
+    assert notice(hub)["button"] == "Try again" and "Install it" in notice(hub)["text"]
+    monkeypatch.setattr(hub_module, "agent_environment", lambda: {"PATH": f"{programs}:/usr/bin:/bin"})
+    hub.reopen(agent.id)
+    (new,) = hub.agents.values()
+    hub.start(new.id, 80, 24)
+    assert new.process and new.copying
+
+
+def test_a_copy_that_cannot_be_made_can_be_opened_without_it(hub, folders):
+    hub.command = ["false"]
+    agent = hub.add(folders[0], copy=True)
+    hub.start(agent.id, 80, 24)
+    until(lambda: agent.state == EXITED)
+    assert notice(hub)["button"] == "Open without a copy" and "trusted" in notice(hub)["text"]
+    hub.reopen(agent.id)
+    assert [one.copying for one in hub.agents.values()] == [False]
+
+
+def test_a_terminal_that_ends_can_be_opened_again(hub, own_terminal):
+    hub.write(own_terminal.id, "exit 4\n")
+    until(lambda: own_terminal.state == EXITED)
+    assert notice(hub) == {"title": "Ended.", "text": "This terminal is closed.", "button": "Open again"}
+    hub.reopen(own_terminal.id)
+    assert hub.snapshot()["agents"][0]["terminal"]

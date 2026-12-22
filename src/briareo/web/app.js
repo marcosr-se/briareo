@@ -126,7 +126,6 @@ document.addEventListener("visibilitychange", look);
 function update(info) {
   const agent = agents.get(info.id);
   if (!agent) return;
-  if (info.problem && !agent.told) { agent.told = true; agent.term.write(`${info.problem}\r\n`); }
   agent.info = info;
   const [, name] = agent.button.children;
   if (name.textContent !== info.name) {
@@ -134,8 +133,8 @@ function update(info) {
     for (const row of $("log").children) if (row.dataset.agent === info.id) nameRow(row, info.name);
   }
   label(agent);
-  const current = { "dangerous command": "waiting", "waiting for you": "asking", "not watched": "unwatched", open: "terminal" }[info.state] ?? info.state;
-  for (const kind of ["starting", "working", "waiting", "asking", "idle", "finished", "unwatched", "terminal", "exited"]) agent.button.classList.toggle(kind, kind === current);
+  const current = { "dangerous command": "waiting", "waiting for you": "asking", "not watched": "unwatched", open: "terminal", "stopped by an error": "failed" }[info.state] ?? info.state;
+  for (const kind of ["starting", "working", "waiting", "asking", "idle", "finished", "unwatched", "terminal", "failed", "exited"]) agent.button.classList.toggle(kind, kind === current);
   render();
 }
 
@@ -182,6 +181,15 @@ function render() {
   $("bar").hidden = !agent;
   $("away").hidden = Boolean(agent) || !count;
   $("unwatched").hidden = agent?.info.state !== "not watched";
+  const notice = agent?.info.notice;
+  $("notice").hidden = !notice;
+  if (notice) {
+    const [title, text, button] = $("notice").children;
+    title.textContent = notice.title;
+    text.textContent = notice.text;
+    button.textContent = notice.button ?? "";
+    button.hidden = !notice.button;
+  }
   renderPicker();
   if (agent) {
     const { name, folder, copy, provider, watched, terminal } = agent.info;
@@ -302,7 +310,10 @@ function renderUsage() {
 setInterval(renderUsage, 30000);
 
 // Conversations from earlier runs. Resuming one asks for it by the number Briareo gave it.
+const FIRST = [$("empty-title").textContent, $("empty-text").textContent];
 function renderOffers(offers) {
+  [$("empty-title").textContent, $("empty-text").textContent] = offers.length
+    ? ["Welcome back", "Your last conversations are on the left. Resume them there, or start something new."] : FIRST;
   $("offers").hidden = !offers.length;
   $("resume-all").hidden = offers.length < 2;
   $("resume-all").onclick = async () => { for (const { id } of offers) await call("resume", id); };
@@ -441,6 +452,7 @@ $("first").onclick = create;
 const openTerminal = () => call("terminal");
 $("terminal").onclick = openTerminal;
 $("first-terminal").onclick = openTerminal;
+$("reopen").onclick = () => active && call("reopen", active);
 $("close").onclick = () => active && call("close", active);
 $("quiet").onclick = toggleQuiet;
 $("dismiss").onclick = () => call("dismiss");

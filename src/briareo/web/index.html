@@ -50,13 +50,14 @@
   </section>
   <section id="empty" hidden>
     <div class="art">{{logo}}</div>
-    <h2>Start your first agent</h2>
-    <p>Pick a project folder, and then the agent that will work in it. Or open a terminal and type its name.</p>
+    <h2 id="empty-title">Start your first agent</h2>
+    <p id="empty-text">Pick a project folder, and then the agent that will work in it. Or open a terminal and type its name.</p>
     <button id="first" class="primary">Choose folder…</button> <button id="first-terminal">Open terminal</button>
   </section>
   <section id="work" hidden>
     <div id="bar"><input id="name" maxlength="80" spellcheck="false" autocomplete="off" aria-label="Agent name" title="Click to rename"><span id="copy" hidden></span><span id="folder"><bdi dir="ltr"></bdi></span><button id="close">Close agent</button></div>
     <p id="unwatched" role="status" hidden><b>Not watched.</b> <span></span></p>
+    <p id="notice" role="status" hidden><b></b> <span></span> <button id="reopen"></button></p>
     <div id="danger" role="alertdialog" aria-labelledby="danger-title" hidden>
       <div class="art">{{alert}}</div>
       <div class="body">

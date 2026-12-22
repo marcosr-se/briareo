@@ -56,6 +56,8 @@ nav .finished i::before { content: "✓"; }
 nav .unwatched i { background: none; border: 2px solid var(--amber); }
 nav .terminal i { width: 14px; height: 14px; background: none; font: 700 10.5px/14px var(--mono); color: var(--muted); }
 nav .terminal i::before { content: ">_"; margin-left: -1px; }
+nav .failed i { background: var(--amber); }
+nav .failed small { color: var(--amber); }
 nav .exited { opacity: .6; }
 nav > div { position: relative; flex: none; }
 /* "-" takes the agent out of the way and "×" closes it once it is there. */
@@ -112,8 +114,10 @@ h2 { font-size: 19px; font-weight: 600; }
 /* The end of the path is what tells one copy from another, so the start is what gets cut. */
 #folder.tail { direction: rtl; text-align: left; }
 #close { border: 0; color: var(--muted); font-size: 13px; padding: 4px 8px; }
-#unwatched { margin-bottom: 6px; padding: 9px 20px; font-size: 13px; overflow-wrap: anywhere; background: var(--amber-bg); border-block: 1px solid #5A4B33; }
-#unwatched b { color: var(--amber); font-weight: 600; }
+#unwatched, #notice { margin-bottom: 6px; padding: 9px 20px; font-size: 13px; overflow-wrap: anywhere; background: var(--amber-bg); border-block: 1px solid #5A4B33; }
+#unwatched b, #notice b { color: var(--amber); font-weight: 600; }
+#notice button { margin-left: 8px; padding: 4px 12px; border-color: #5A4B33; }
+#notice button:hover { background: #2A2115; }
 #away { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--muted); }
 #terminals { flex: 1; min-height: 0; position: relative; }
 .pane { position: absolute; inset: 4px 4px 6px 20px; visibility: hidden; }
