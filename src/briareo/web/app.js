@@ -57,14 +57,15 @@ function add(info) {
   box.append(head, unwatched, notice, screen);
   box.addEventListener("focusin", () => focusOn(info.id));
   $("terminals").append(box);
-  const term = new Terminal({ theme: THEME, fontFamily: "Menlo, monospace", fontSize: 13, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false });
+  const term = new Terminal({ theme: THEME, fontFamily: "Menlo, monospace", fontSize: 13, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false, macOptionClickForcesSelection: true });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
 
-  const agent = { info, button, side, row, box, head, unwatched, notice, term, fit, calls: Promise.resolve() };
+  const agent = { info, button, side, row, box, screen, head, unwatched, notice, term, fit, calls: Promise.resolve() };
   agents.set(info.id, agent);
   minimize(agent, false);
   draggable(agent);
+  offerSelection(agent);
   // While you type a name the new agent waits in the list, so as not to take the keys.
   if (!editing) show(info.id);
   term.open(screen);
@@ -237,6 +238,7 @@ function render() {
   $("bar").hidden = !agent;
   $("away").hidden = Boolean(agent) || !count;
   renderPicker();
+  renderSend();
   if (agent) {
     const { name, folder, copy, terminal } = agent.info;
     $("close").textContent = terminal ? "Close terminal" : "Close agent";
@@ -415,12 +417,16 @@ function renderChoices(choices) {
 
 // The list is only made again for another folder, so as not to lose what you are typing.
 let picked = null;  // the folder that the list is for
+// What is asked over the terminals gets the keys, unless a dangerous command has hidden it.
+function blockWork() {
+  $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden);
+}
 function renderPicker() {
   // One question at a time, and a dangerous command goes before them.
   const open = Boolean(picking) && $("choice").hidden;
   const visible = open && !document.body.classList.contains("danger");
   $("picker").hidden = !open;
-  $("work").inert = visible;
+  blockWork();
   if (!open) { picked = null; return; }
   $("picker-error").textContent = picking.error;
   if (picked === picking.id) return;

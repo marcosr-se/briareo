@@ -164,9 +164,24 @@ h2 { font-size: 19px; font-weight: 600; }
 #picker .actions { display: flex; justify-content: flex-end; margin-top: 6px; }
 #picker-cancel { border-color: transparent; color: var(--muted); }
 
+.send { position: absolute; z-index: 3; padding: 4px 11px; font-size: 13px; background: #101C18; box-shadow: 0 6px 24px #000A; }
+#send { position: absolute; inset: 0; z-index: 4; display: flex; overflow-y: auto; padding: 24px; background: #0B1311D9; }
+#send-form { width: 100%; max-width: 600px; margin: auto; padding: 20px; background: #101C18; border: 1px solid var(--line); border-radius: 12px; }
+#send-to { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+#send-to button { padding: 6px 12px; font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+#send-to [aria-pressed="true"] { border-color: var(--green); }
+#send-note { width: 100%; padding: 8px 12px; font: inherit; font-size: 13px; color: var(--text); background: none; border: 1px solid var(--line); border-radius: 8px; user-select: text; -webkit-user-select: text; }
+#send-note:focus { outline: none; border-color: var(--green); }
+#send-text { margin-top: 10px; max-height: 260px; overflow: auto; padding: 10px 12px; font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border-radius: 8px; user-select: text; -webkit-user-select: text; }
+#send-problem { margin-top: 10px; font-size: 13px; color: var(--amber); }
+#send-problem:empty { display: none; }
+#send .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+#send-cancel { border-color: transparent; color: var(--muted); }
+#send-go:disabled { opacity: .45; }
+
 #choice { margin: 8px 20px 12px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 /* A dangerous command goes first, and needs the room. */
-body.danger #choice, body.danger #picker { display: none; }
+body.danger #choice, body.danger #picker, body.danger #send { display: none; }
 #choice h2 { font-size: 16px; overflow-wrap: anywhere; }
 #choice p { margin-top: 4px; font-size: 13px; color: var(--muted); }
 #choice-folder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

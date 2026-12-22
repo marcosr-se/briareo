@@ -28,6 +28,8 @@ const answers = {
   snapshot: async () => (START),
   poll: async () => { if (!waiting.length) await new Promise((then) => { deliver = then; }); return waiting.splice(0); },
   output: () => new Promise(() => {}),
+  quote: async (id, text) => `From ${id}:\\n\\n${text.trim()}`,
+  hand_over: async (...args) => { calls.push(["hand_over", ...args]); return window.refusal ?? ""; },
 };
 window.pywebview = { api: new Proxy({}, { get: (_, name) => answers[name] ?? (async (...args) => { calls.push([name, ...args]); }) }) };
 """
@@ -320,3 +322,71 @@ def test_many_closed_ones_fold_into_a_line(page):
     assert not it.shown("#offers-list")
     it.click("#dismiss")
     assert it.calls("dismiss") == [[]]
+
+
+def select(it, id, text="the bug is here"):
+    it.js(f"void agents.get({id!r}).term.write({text!r}, () => {{ window.written = true; }})")
+    it.until("window.written")
+    it.js(f"void agents.get({id!r}).term.selectAll()")
+
+
+def ready(it, *ids):
+    """These have asked their terminal to mark what is pasted, as the agents do."""
+    for id in ids:
+        it.js(f"void agents.get({id!r}).term.write('\\x1b[?2004h')")
+        it.until(f"agents.get({id!r}).term.modes.bracketedPasteMode")
+
+
+def test_a_selection_is_sent_after_seeing_it(page):
+    it = page(info("a"), info("b"), info("t", terminal=True, state="open"), info("c"))
+    ready(it, "b", "c")
+    assert not it.js("[...document.querySelectorAll('button.send')].some((one) => !one.hidden)")
+    select(it, "a")
+    it.js("void agents.get('a').box.querySelector('.send').click()")
+    it.until("!$('send').hidden")
+    assert it.js("$('work').inert") and it.text("#send-text") == "From a:\n\nthe bug is here"
+    assert it.js("[...$('send-to').children].map((one) => one.textContent)") == ["b · Claude Code", "c · Claude Code"]
+    it.js("void ($('send-to').children[1].click(), $('send-note').value = 'fix it', $('send-form').requestSubmit())")
+    it.until("$('send').hidden")
+    assert it.calls("hand_over") == [["a", "c", it.js("sending.text"), "fix it"]]
+    assert it.js("active") == "c" and not it.js("$('work').inert")
+
+
+def test_it_says_why_a_text_cannot_go(page):
+    it = page(info("a"), info("b", state="waiting for you"))
+    select(it, "a")
+    it.js("void openSend('a')")
+    it.until("!$('send').hidden")
+    assert "Answer it first" in it.text("#send-problem") and it.js("$('send-go').disabled")
+    it.receive("agent", agent=info("b"))
+    assert "not ready" in it.text("#send-problem") and it.js("$('send-go').disabled")
+    ready(it, "b")
+    it.receive("agent", agent=info("b", state="not watched", watched=False, provider="OpenCode"))
+    assert it.text("#send-go") == "Paste" and "press Enter" in it.text("#send-problem")
+    it.receive("agent", agent=info("b"))
+    assert it.text("#send-go") == "Send" and it.text("#send-problem") == ""
+    it.js("void (window.refusal = 'No.', $('send-form').requestSubmit())")
+    it.until("$('send-problem').textContent === 'No.'")
+    assert it.shown("#send")
+    it.receive("removed", id="b")
+    assert "no agent" in it.text("#send-problem") and it.js("$('send-go').disabled")
+    it.click("#send-cancel")
+    assert not it.shown("#send") and not it.js("$('work').inert")
+
+
+def test_with_one_agent_there_is_nobody_to_send_to(page):
+    it = page(info("a"), info("t", terminal=True, state="open"))
+    select(it, "a")
+    assert it.js("agents.get('a').box.querySelector('.send').hidden")
+
+
+def test_a_danger_goes_before_what_you_were_sending(page):
+    it = page(info("a"), info("b"))
+    select(it, "a")
+    it.js("void openSend('a')")
+    it.until("!$('send').hidden")
+    danger = {"id": "1", "agent": "b", "subagent": "", "detail": "rm -rf ~", "why": "Deletes it all."}
+    it.receive("agent", agent=info("b", state="dangerous command", dangers=[danger]))
+    assert it.shown("#danger") and not it.shown("#send") and not it.js("$('work').inert")
+    it.receive("agent", agent=info("b"))
+    assert it.shown("#send")

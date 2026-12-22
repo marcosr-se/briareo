@@ -47,6 +47,16 @@
     <p id="choice-text"></p>
     <div class="actions"><button id="choice-copy" class="primary">Isolated copy</button><button id="choice-same">Same folder</button><button id="choice-cancel">Cancel</button></div>
   </section>
+  <section id="send" role="dialog" aria-labelledby="send-title" hidden>
+    <form id="send-form">
+      <h2 id="send-title">Send to</h2>
+      <div id="send-to" role="group" aria-labelledby="send-title"></div>
+      <input id="send-note" maxlength="2000" autocomplete="off" aria-label="Your message" placeholder="Add a message (optional)">
+      <pre id="send-text" tabindex="0" aria-label="The text"></pre>
+      <p id="send-problem" role="status"></p>
+      <div class="actions"><button type="button" id="send-cancel">Cancel</button><button id="send-go" class="primary">Send</button></div>
+    </form>
+  </section>
   <section id="empty" hidden>
     <div class="art">{{logo}}</div>
     <h2 id="empty-title">Start your first agent</h2>
