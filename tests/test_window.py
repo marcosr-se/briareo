@@ -112,11 +112,13 @@ def test_an_agent_that_waits_does_not_call_like_a_warning(noted_api, sent, reaso
     assert dock == [] and len(sent) == 1
 
 
-@pytest.mark.parametrize("value", [None, 1, True, [], {}])
-def test_only_an_id_is_an_agent_in_front(noted_api, value):
+@pytest.mark.parametrize("value, seen", [
+    (["a", "b"], {"a", "b"}), ([], set()), (None, set()), ("a", set()), (1, set()), (True, set()), ({"a": 1}, set()), ([1, None, ["a"], "a"], {"a"}),
+])
+def test_only_ids_are_agents_in_sight(noted_api, value, seen):
     api, _ = noted_api
     api.look(value)
-    assert api._hub.viewed is None
+    assert api._hub.viewed == seen
 
 
 def test_the_app_ends_whatever_was_left_waiting(monkeypatch, tmp_path):

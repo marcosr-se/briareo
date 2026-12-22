@@ -33,7 +33,7 @@ def page() -> str:
     html = read("index.html")
     html = html.replace("{{logo}}", read("logo.svg")).replace("{{alert}}", read("alert.svg"))
     html = html.replace("/*{{css}}*/", read("vendor/xterm.css") + read("style.css"))
-    scripts = ";\n".join(read(name) for name in ("vendor/xterm.js", "vendor/addon-fit.js", "app.js"))
+    scripts = ";\n".join(read(name) for name in ("vendor/xterm.js", "vendor/addon-fit.js", "app.js", "panels.js"))
     return html.replace("/*{{js}}*/", scripts.replace("</script", "<\\/script"))
 
 
@@ -187,8 +187,8 @@ class Api:
     def resize(self, agent_id: str, cols: int, rows: int) -> None:
         self._hub.resize(agent_id, int(cols), int(rows))
 
-    def look(self, agent_id: str | None) -> None:
-        self._hub.look(agent_id if isinstance(agent_id, str) else None)
+    def look(self, agent_ids: list[str]) -> None:
+        self._hub.look([id for id in agent_ids if isinstance(id, str)] if isinstance(agent_ids, list) else [])
 
     def decide(self, agent_id: str, tool_use_id: str, allow: bool) -> None:
         self._hub.decide(agent_id, tool_use_id, allow is True)

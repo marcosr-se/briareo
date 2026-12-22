@@ -686,10 +686,10 @@ def test_what_you_do_in_the_window_does_not_wait_for_a_noisy_terminal(hub, tmp_p
     agent, page = asking(hub, tmp_path), hub.snapshot()["page"]
     hub.start(agent.id, 80, 24)
     until((tmp_path / "printed").exists, 30)
-    doing = threading.Thread(target=lambda: (hub.set_quiet(True), hub.look(agent.id), hub.write(agent.id, "\r")), daemon=True)
+    doing = threading.Thread(target=lambda: (hub.set_quiet(True), hub.look([agent.id]), hub.write(agent.id, "\r")), daemon=True)
     doing.start()
     doing.join(5)
-    assert not doing.is_alive() and hub.viewed == agent.id
+    assert not doing.is_alive() and hub.viewed == {agent.id}
     messages = {m["kind"]: m for m in hub.poll(page, 0)}
     assert messages["quiet"]["quiet"] is True and messages["agent"]["agent"]["state"] == WORKING
 
@@ -699,11 +699,11 @@ def test_finished_lasts_until_you_look_or_it_works_again(hub, tmp_path, calls):
     append(agent.log, session("Stop"))
     until(lambda: calls == [FINISHED])
     assert shown(hub, agent) == FINISHED
-    hub.look(None)
+    hub.look([])
     assert shown(hub, agent) == FINISHED
-    hub.look(agent.id)
+    hub.look([agent.id])
     assert shown(hub, agent) == IDLE
-    hub.look(None)
+    hub.look([])
     append(agent.log, session("Stop"))
     waits(hub, agent, FINISHED)
     append(agent.log, session("UserPromptSubmit"))
@@ -721,7 +721,7 @@ def test_only_a_turn_that_ends_is_finished(hub, tmp_path, calls, name):
 
 def test_the_agent_in_front_does_not_call(hub, tmp_path, calls):
     front, other = hub.add(tmp_path), hub.add(tmp_path)
-    hub.look(front.id)
+    hub.look([front.id])
     for agent in (front, other):
         append(agent.log, session("Stop"))
     until(lambda: calls == [FINISHED])
@@ -749,8 +749,8 @@ def test_a_burst_calls_once_until_you_look(hub, tmp_path, calls, monkeypatch):
 
     burst()
     assert calls == [ASKING]
-    hub.look(agent.id)
-    hub.look(None)
+    hub.look([agent.id])
+    hub.look([])
     burst()
     assert calls == [ASKING, ASKING]
     # One that is still waiting when the pause ends does call.

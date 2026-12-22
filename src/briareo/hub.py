@@ -159,7 +159,7 @@ class Hub:
                  on_waiting: Callable[[str, str], None] = lambda agent, reason: None) -> None:
         self.log_dir, self.command = log_dir, command
         self.on_alarm, self.on_waiting = on_alarm, on_waiting
-        self.viewed: str | None = None  # the agent you have in front, as far as the page has said
+        self.viewed: frozenset[str] = frozenset()  # the agents you have in sight, as far as the page has said
         self.agents: dict[str, Agent] = {}
         self._mailbox = Mailbox(page=0)
         self._usage: dict = {}
@@ -189,7 +189,7 @@ class Hub:
         with self._lock:
             self._mailbox.close()
             self._mailbox = Mailbox(self._mailbox.page + 1)
-            self.viewed = None  # until the new page says so
+            self.viewed = frozenset()  # until the new page says so
             for agent in self.agents.values():
                 agent.output.close()
                 agent.output = Output()
@@ -464,18 +464,16 @@ class Hub:
                 self._settle(agent, WORKING if agent.state == ASKING else agent.state)
                 self._changed(agent)
 
-    def look(self, agent_id: str | None) -> None:
-        """You have this agent in front, or none. It only says what not to call you about."""
+    def look(self, agent_ids: list[str]) -> None:
+        """You have these agents in sight, or none. It only says what not to call you about."""
         with self._lock:
-            self.viewed = agent_id
-            agent = self.agents.get(agent_id)
-            if agent is None:
-                return
-            agent.due = None
-            agent.called.clear()
-            if agent.finished:
-                agent.finished = False
-                self._changed(agent)
+            self.viewed = frozenset(agent_ids)
+            for agent in [self.agents[id] for id in agent_ids if id in self.agents]:
+                agent.due = None
+                agent.called.clear()
+                if agent.finished:
+                    agent.finished = False
+                    self._changed(agent)
 
     def resize(self, agent_id: str, cols: int, rows: int) -> None:
         with self._lock:
@@ -528,7 +526,7 @@ class Hub:
         self.on_alarm(self.pending(), new)
         if (reason := agent.why_waiting()) != agent.reason:
             agent.reason, agent.due = reason, None
-            if reason and agent.id != self.viewed:
+            if reason and agent.id not in self.viewed:
                 agent.due = max(time.monotonic() + CALL_DELAY, agent.called.get(reason, float("-inf")) + CALL_PAUSE)
 
     def _call(self, agent: Agent) -> None:
@@ -724,7 +722,7 @@ class Hub:
         if agent.state != FAILED:
             agent.notice = None
         if name == "Stop":
-            agent.finished = agent.state == IDLE and agent.id != self.viewed
+            agent.finished = agent.state == IDLE and agent.id not in self.viewed
         elif name == "Interrupt" or agent.state != IDLE:
             agent.finished = False
         self._changed(agent, new)

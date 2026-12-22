@@ -35,17 +35,40 @@ function add(info) {
 
   const box = document.createElement("div");
   box.className = "pane";
+  const head = document.createElement("div");
+  head.className = "head";
+  const away = document.createElement("button");
+  away.textContent = "−";
+  away.title = "Minimize: it keeps working";
+  away.onclick = () => putAway(info.id);
+  head.append(document.createElement("i"), document.createElement("b"), document.createElement("span"), away);
+  const screen = document.createElement("div");
+  screen.className = "screen";
+  const [unwatched, notice] = ["unwatched", "notice"].map((kind) => {
+    const strip = document.createElement("p");
+    strip.className = `strip ${kind}`;
+    strip.setAttribute("role", "status");
+    strip.append(document.createElement("b"), " ", document.createElement("span"));
+    return strip;
+  });
+  const again = document.createElement("button");
+  again.onclick = () => call("reopen", info.id);
+  notice.append(" ", again);
+  box.append(head, unwatched, notice, screen);
+  box.addEventListener("focusin", () => focusOn(info.id));
   $("terminals").append(box);
   const term = new Terminal({ theme: THEME, fontFamily: "Menlo, monospace", fontSize: 13, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
 
-  const agent = { info, button, side, row, box, term, fit, calls: Promise.resolve() };
+  const agent = { info, button, side, row, box, head, unwatched, notice, term, fit, calls: Promise.resolve() };
   agents.set(info.id, agent);
   minimize(agent, false);
+  draggable(agent);
   // While you type a name the new agent waits in the list, so as not to take the keys.
   if (!editing) show(info.id);
-  term.open(box);
+  term.open(screen);
+  update(info);
   fit.fit();
   term.onData((data) => callInOrder(agent, "write", data));
   term.onBinary((data) => callInOrder(agent, "write", data));
@@ -53,7 +76,6 @@ function add(info) {
   term.attachCustomKeyEventHandler((event) => !event.metaKey);
   callInOrder(agent, "start", term.cols, term.rows);
   feed(agent);
-  update(info);
   if (!editing) term.focus();
 }
 
@@ -80,9 +102,7 @@ function minimize(agent, minimized) {
   $(minimized ? "minimized" : "agents").append(row);
   side.textContent = minimized ? "×" : "−";
   side.onclick = () => {
-    if (minimized) { call("close", id); return; }
-    minimize(agent, true);
-    if (active === id) show(another());
+    if (minimized) call("close", id); else putAway(id);
   };
   label(agent);
 }
@@ -95,29 +115,42 @@ function label({ info, button, side, minimized }) {
   side.setAttribute("aria-label", `${minimized ? "Close" : "Minimize"} ${name}`);
 }
 
-const another = () => [...agents].find(([, agent]) => !agent.minimized)?.[0] ?? null;
+function putAway(id) {
+  minimize(agents.get(id), true);
+  takeAway(id);
+  if (active === id) show(another()); else place();
+}
+
+const another = () => panels.ids.find((id) => agents.has(id)) ?? null;
 
 function show(id) {
   if (agents.get(id)?.minimized) minimize(agents.get(id), false);
+  if (id) bring(id);
+  focusOn(id);
+  place();
+  const agent = agents.get(id);
+  if (agent?.term.element) agent.term.focus();
+}
+
+// The one that gets your keys. The panels stay where they are.
+function focusOn(id) {
+  if (id && active === id) return;
   active = id;
   for (const [key, agent] of agents) {
-    agent.box.classList.toggle("active", key === id);
+    agent.box.classList.toggle("front", key === id && $("terminals").classList.contains("several"));
     agent.button.setAttribute("aria-current", key === id);
   }
   render();
-  look();
-  const agent = agents.get(id);
-  if (agent?.term.element) { agent.fit.fit(); agent.term.focus(); }
 }
 
-// Tells Briareo which agent you have in front, so that it does not call you about that one.
+// Tells Briareo which agents you have in sight, so that it does not call you about them.
 // It does not wait behind other calls: saying late that you have left would lose a call.
 let looking;
 let looks = Promise.resolve();
 function look() {
-  const now = connected && document.hasFocus() && !document.hidden ? active : null;
-  if (now === looking) return;
-  looking = now;
+  const now = connected && document.hasFocus() && !document.hidden ? inSight() : [];
+  if (now.join() === looking) return;
+  looking = now.join();
   looks = looks.then(() => window.pywebview.api.look(now)).catch((error) => console.error("look", error));
 }
 for (const event of ["focus", "blur"]) window.addEventListener(event, look);
@@ -134,8 +167,30 @@ function update(info) {
   }
   label(agent);
   const current = { "dangerous command": "waiting", "waiting for you": "asking", "not watched": "unwatched", open: "terminal", "stopped by an error": "failed" }[info.state] ?? info.state;
-  for (const kind of ["starting", "working", "waiting", "asking", "idle", "finished", "unwatched", "terminal", "failed", "exited"]) agent.button.classList.toggle(kind, kind === current);
+  for (const kind of ["starting", "working", "waiting", "asking", "idle", "finished", "unwatched", "terminal", "failed", "exited"]) {
+    for (const part of [agent.button, agent.head]) part.classList.toggle(kind, kind === current);
+  }
+  drawPanel(agent);
   render();
+}
+
+// What the panel of an agent says over its terminal, whether it has your keys or not.
+function drawPanel({ info: { name, provider, watched, state, notice: said, copy }, head, unwatched, notice }) {
+  const [, title, who] = head.children;
+  title.textContent = title.title = name;
+  who.textContent = [provider, ...(copy ? ["copy"] : [])].join(" · ");
+  unwatched.hidden = state !== "not watched";
+  unwatched.children[0].textContent = "Not watched.";
+  unwatched.children[1].textContent = watched
+    ? `Briareo can't see this agent. If ${provider} is asking whether you trust this folder, answer in the terminal: Briareo can only watch after that.`
+    : `Briareo can't see or stop what ${provider} runs.`;
+  notice.hidden = !said;
+  if (!said) return;
+  const [heading, text, button] = notice.children;
+  heading.textContent = said.title;
+  text.textContent = said.text;
+  button.textContent = said.button ?? "";
+  button.hidden = !said.button;
 }
 
 function remove(id) {
@@ -145,8 +200,9 @@ function remove(id) {
   agent.box.remove();
   agent.row.remove();
   agents.delete(id);
+  takeAway(id);
   if (editing === id) editing = null;
-  if (active === id) show(another());
+  if (active === id) show(another()); else place();
   render();
 }
 
@@ -180,23 +236,10 @@ function render() {
   const agent = agents.get(active);
   $("bar").hidden = !agent;
   $("away").hidden = Boolean(agent) || !count;
-  $("unwatched").hidden = agent?.info.state !== "not watched";
-  const notice = agent?.info.notice;
-  $("notice").hidden = !notice;
-  if (notice) {
-    const [title, text, button] = $("notice").children;
-    title.textContent = notice.title;
-    text.textContent = notice.text;
-    button.textContent = notice.button ?? "";
-    button.hidden = !notice.button;
-  }
   renderPicker();
   if (agent) {
-    const { name, folder, copy, provider, watched, terminal } = agent.info;
+    const { name, folder, copy, terminal } = agent.info;
     $("close").textContent = terminal ? "Close terminal" : "Close agent";
-    $("unwatched").lastElementChild.textContent = watched
-      ? `Briareo can't see this agent. If ${provider} is asking whether you trust this folder, answer in the terminal: Briareo can only watch after that.`
-      : `Briareo can't see or stop what ${provider} runs.`;
     if (!editing) $("name").value = name;
     $("folder").firstChild.textContent = $("folder").title = folder;
     $("folder").classList.toggle("tail", Boolean(copy));
@@ -219,7 +262,7 @@ function render() {
     $("allow").disabled = true;
     setTimeout(() => { $("allow").disabled = false; }, 600);
   }
-  if (agent?.term.element) requestAnimationFrame(() => agent.fit.fit());
+  requestAnimationFrame(() => place());
 }
 
 function decide(allow) {
@@ -452,7 +495,9 @@ $("first").onclick = create;
 const openTerminal = () => call("terminal");
 $("terminal").onclick = openTerminal;
 $("first-terminal").onclick = openTerminal;
-$("reopen").onclick = () => active && call("reopen", active);
+$("one").onclick = () => seeAll(false);
+$("all").onclick = () => seeAll(true);
+$("reset").onclick = () => resetPanels();
 $("close").onclick = () => active && call("close", active);
 $("quiet").onclick = toggleQuiet;
 $("dismiss").onclick = () => call("dismiss");
@@ -465,5 +510,5 @@ document.addEventListener("keydown", (event) => {
   const agent = [...agents.keys()][Number(event.key) - 1];
   if (agent) { event.preventDefault(); show(agent); }
 });
-new ResizeObserver(() => agents.get(active)?.fit.fit()).observe($("terminals"));
+new ResizeObserver(() => place()).observe($("terminals"));
 window.addEventListener("pywebviewready", listen, { once: true });

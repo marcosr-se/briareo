@@ -55,9 +55,7 @@
     <button id="first" class="primary">Choose folder…</button> <button id="first-terminal">Open terminal</button>
   </section>
   <section id="work" hidden>
-    <div id="bar"><input id="name" maxlength="80" spellcheck="false" autocomplete="off" aria-label="Agent name" title="Click to rename"><span id="copy" hidden></span><span id="folder"><bdi dir="ltr"></bdi></span><button id="close">Close agent</button></div>
-    <p id="unwatched" role="status" hidden><b>Not watched.</b> <span></span></p>
-    <p id="notice" role="status" hidden><b></b> <span></span> <button id="reopen"></button></p>
+    <div id="bar"><input id="name" maxlength="80" spellcheck="false" autocomplete="off" aria-label="Agent name" title="Click to rename"><span id="copy" hidden></span><span id="folder"><bdi dir="ltr"></bdi></span><button id="reset" title="Let Briareo place the agents again" hidden>Reset layout</button><div id="view" role="group" aria-label="Agents in sight" hidden><button id="one">One</button><button id="all">All</button></div><button id="close">Close agent</button></div>
     <div id="danger" role="alertdialog" aria-labelledby="danger-title" hidden>
       <div class="art">{{alert}}</div>
       <div class="body">

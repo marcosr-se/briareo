@@ -18,6 +18,7 @@ STANDIN = """
 window.requestAnimationFrame = (then) => setTimeout(then, 0);  // there are no frames out of sight
 Document.prototype.hasFocus = () => true;
 Object.defineProperty(Document.prototype, "hidden", { get: () => false });
+Element.prototype.setPointerCapture = () => {};  // these pointers are not real
 window.calls = []; window.failures = []; window.waiting = [];
 window.addEventListener("error", (event) => failures.push(event.message));
 console.error = (...what) => failures.push(what.map(String).join(" "));
@@ -153,3 +154,140 @@ def test_the_picker_asks_and_keeps_what_you_type(page):
     assert it.text("#picker-error") == "mine was not found." and it.js("$('picker-command').value") == "mine"
     it.click("#picker-list button")
     assert it.calls("pick") == [["c", "claude"]]
+
+
+ORDER = "inSight().map((id) => agents.get(id).info.name)"
+
+
+def drag(it, selector, to, at=0):
+    """Take something by its middle, to a point of the terminals given as fractions."""
+    it.js(f"""(() => {{
+      const thing = document.querySelectorAll({selector!r})[{at}], from = thing.getBoundingClientRect(), all = $("terminals").getBoundingClientRect();
+      const send = (type, x, y) => thing.dispatchEvent(new PointerEvent(type, {{ bubbles: true, clientX: x, clientY: y, pointerId: 1 }}));
+      const start = [from.left + from.width / 2, from.top + from.height / 2];
+      const end = [all.left + all.width * {to[0]}, all.top + all.height * {to[1]}];
+      send("pointerdown", ...start); send("pointermove", ...end); send("pointerup", ...end);
+    }})()""")
+
+
+def rect(it, id):
+    left, top, width, height = it.js(f"""(() => {{
+      const box = agents.get({id!r}).box.getBoundingClientRect(), all = $("terminals").getBoundingClientRect();
+      return [(box.left - all.left) / all.width, (box.top - all.top) / all.height, box.width / all.width, box.height / all.height];
+    }})()""")
+    return left, top, width, height
+
+
+def test_one_agent_has_all_the_room(page):
+    it = page(info("a"))
+    assert rect(it, "a") == (0, 0, 1, 1)
+    assert not it.shown(".head") and not it.shown("#view") and it.shown("#activity")
+
+
+def test_the_newest_is_the_big_one_and_four_fit(page):
+    it = page(info("a"), info("b"), info("c"))
+    assert it.js(ORDER) == ["c", "b", "a"]
+    big, second, third = (rect(it, id) for id in "cba")
+    assert big[2] > 0.5 and big[3] == 1
+    assert second[0] == third[0] > big[2] and second[1] == 0 and third[1] > second[3]
+    assert not it.shown("#activity")
+    it.receive("added", agent=info("d"))
+    it.receive("added", agent=info("e"))
+    assert it.js(ORDER) == ["e", "d", "c", "b"]
+    assert it.js("[...agents.values()].filter(({box}) => box.checkVisibility({visibilityProperty: true})).length") == 4
+    # When one leaves, the one that waited has room.
+    it.receive("removed", id="d")
+    assert it.js(ORDER) == ["e", "c", "b", "a"]
+    assert all(cols > 20 for cols in it.js("inSight().map((id) => agents.get(id).term.cols)"))
+
+
+def test_choosing_one_makes_it_big_but_typing_in_it_does_not_move_it(page):
+    it = page(info("a"), info("b"), info("c"))
+    it.js("void agents.get('a').term.focus()")
+    assert it.js("active") == "a" and it.js(ORDER) == ["c", "b", "a"]
+    assert it.js("$('name').value") == "a"
+    it.js("void agents.get('a').button.click()")
+    assert it.js(ORDER) == ["a", "b", "c"]
+
+
+def test_what_you_move_stays_until_you_ask(page):
+    it = page(info("a"), info("b"), info("c"))
+    assert not it.shown("#reset")
+    drag(it, ".pane.active > .head", (0.8, 0.9), at=2)  # c, the big one, onto a
+    assert it.js(ORDER) == ["a", "b", "c"] and it.shown("#reset")
+    it.js("void agents.get('c').button.click()")
+    it.receive("added", agent=info("d"))
+    assert it.js(ORDER) == ["a", "b", "c", "d"] and it.js("active") == "d"
+    it.receive("added", agent=info("e"))
+    assert it.js(ORDER) == ["a", "b", "c", "e"]
+    it.click("#reset")
+    assert it.js(ORDER)[0] == "e" and not it.shown("#reset")
+
+
+def test_the_sizes_can_be_changed_but_nothing_disappears(page):
+    it = page(info("a"), info("b"), info("c"))
+    drag(it, ".divider", (0.3, 0.5))
+    assert rect(it, "c")[2] == pytest.approx(0.3, abs=0.01)
+    drag(it, ".divider.row", (0.8, 0.7))
+    assert rect(it, "b")[3] == pytest.approx(0.7, abs=0.01)
+    drag(it, ".divider", (0.0, 0.5))
+    drag(it, ".divider.row", (0.8, 1.0))
+    assert rect(it, "c")[2] > 0.2 and rect(it, "a")[3] > 0.1
+    # The agents are told their size once the change is over, not while it lasts.
+    assert len([call for call in it.calls("resize") if call[0] == "c"]) <= 6
+
+
+def test_a_drop_outside_or_on_itself_changes_nothing(page):
+    it = page(info("a"), info("b"))
+    drag(it, ".pane.active > .head", (0.1, 0.5), at=1)
+    drag(it, ".pane.active > .head", (0.5, -3), at=1)
+    assert it.js(ORDER) == ["b", "a"] and not it.shown("#reset")
+    assert it.js("document.querySelectorAll('.over, .moving').length") == 0
+
+
+def test_one_and_all(page):
+    it = page(info("a"), info("b"))
+    it.click("#one")
+    assert it.js(ORDER) == ["b"] and rect(it, "b") == (0, 0, 1, 1) and it.shown("#activity")
+    it.js("void agents.get('a').button.click()")
+    assert it.js(ORDER) == ["a"]
+    it.click("#all")
+    assert it.js(ORDER) == ["a", "b"]
+
+
+def test_minimized_ones_leave_their_place(page):
+    it = page(info("a"), info("b"), info("c"))
+    it.click(".pane.front .head button")
+    assert it.js(ORDER) == ["b", "a"] and it.text("#minimized b") == "c"
+    it.click("#minimized .open")
+    assert it.js(ORDER) == ["c", "b", "a"]
+
+
+def test_each_panel_says_whether_it_is_watched(page):
+    it = page(info("a", provider="OpenCode", watched=False, state="not watched"), info("b"))
+    assert it.js("active") == "b"
+    assert it.js("agents.get('a').unwatched.checkVisibility({visibilityProperty: true})")
+    assert it.js("agents.get('a').unwatched.textContent") == "Not watched. Briareo can't see or stop what OpenCode runs."
+    assert not it.js("agents.get('b').unwatched.checkVisibility({visibilityProperty: true})")
+
+
+def test_briareo_knows_which_ones_you_see(page):
+    it = page(info("a"), info("b"))
+    it.until("calls.some(([name, ids]) => name === 'look' && ids?.length === 2)")
+    it.click("#one")
+    it.until("calls.filter(([name]) => name === 'look').at(-1)[1].length === 1")
+    assert it.calls("look")[-1] == [["b"]]
+
+
+def test_a_danger_goes_over_all_the_panels(page):
+    it = page(info("a"), info("b"), info("c"))
+    danger = {"id": "1", "agent": "a", "subagent": "", "detail": "rm -rf ~", "why": "Deletes it all."}
+    it.receive("agent", agent=info("a", state="dangerous command", dangers=[danger]))
+    card, terminals = it.js("[$('danger'), $('terminals')].map((one) => { const { top, bottom, width } = one.getBoundingClientRect(); return [top, bottom, width]; })")
+    assert card[1] <= terminals[0] and card[2] > 900
+    assert it.js(ORDER) == ["c", "b", "a"]
+
+
+def test_a_narrow_window_shows_one(page):
+    it = page(info("a"), info("b"), size=(720, 460))
+    assert it.js(ORDER) == ["b"] and rect(it, "b") == (0, 0, 1, 1)
