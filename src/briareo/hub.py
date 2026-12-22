@@ -338,11 +338,18 @@ class Hub:
         self.send("agent", agent=agent.describe())
         self.on_alarm(self.pending(), new)
 
-    def _release(self, agent: Agent) -> None:
-        """The turn is over: any hook still waiting gets a no."""
-        for tool_use_id in agent.dangers:
+    def _release(self, agent: Agent, over: Callable[[str], bool] = lambda subagent: True) -> None:
+        """Who asked is no longer there: any hook still waiting gets a no.
+
+        Subagents outlive the turn that launched them, so over says which ones are gone.
+        The agent itself is "".
+        """
+        gone = [id for id, danger in agent.dangers.items() if over(danger["subagent"])]
+        for tool_use_id in gone:
             write_answer(agent.log, tool_use_id, False)
-        agent.dangers.clear()
+            del agent.dangers[tool_use_id]
+        if gone and not agent.dangers and agent.state == WAITING:
+            agent.state = WORKING
 
     def _exited(self, agent: Agent, code: int) -> None:
         with self._lock:
@@ -384,17 +391,25 @@ class Hub:
         self._follow_conversation(agent, event)
         if agent.state == EXITED:
             return
-        new = None
+        new, subagent = None, event.get("subagent", "")
         match event.get("event"):
             case "PreToolUse":
                 if reason := critical_reason(event):
-                    new = {"id": event.get("id", ""), "agent": agent.name, "detail": event["detail"], "why": reason}
+                    new = {"id": event.get("id", ""), "agent": agent.name, "subagent": subagent,
+                           "detail": event["detail"], "why": reason}
                     agent.dangers[new["id"]] = new
                 self.send("activity", agent=agent.name, ts=event["ts"], tool=event["tool"],
                           detail=event["detail"][:300], findings=event["findings"])
             case "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":
                 agent.dangers.pop(event.get("id", ""), None)
-            case "UserPromptSubmit" | "Interrupt" | "Stop" | "SessionStart" | "SessionEnd":
+            case "UserPromptSubmit":  # also sent when a subagent reports back, with others still at work
+                self._release(agent, lambda asker: not asker)
+            case "Stop":
+                running = event.get("running", [])
+                self._release(agent, lambda asker: asker not in running)
+            case "SubagentStop":
+                self._release(agent, lambda asker: asker == subagent)
+            case "Interrupt" | "SessionStart" | "SessionEnd":
                 self._release(agent)
         state = state_after(event, agent.state)
         # A command running in parallel must not hide one that still needs an answer.

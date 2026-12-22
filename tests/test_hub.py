@@ -472,3 +472,39 @@ def test_quiet_does_not_touch_the_warnings(hub, tmp_path):
     assert agent.state == WAITING and list(agent.dangers) == ["t1"]
     assert hub.alarms == [(1, True)]  # changing it does not repeat the warning
     assert not agent.log.with_suffix(".answers").exists()
+
+
+def sub(event, subagent="s1"):
+    """The same event, from a subagent."""
+    return event | {"subagent": subagent}
+
+
+def stop(*running):
+    """The end of a turn, with the subagents that go on in the background."""
+    tasks = [{"id": id, "type": "subagent", "status": "running"} for id in running]
+    return build_event({"hook_event_name": "Stop", "background_tasks": tasks})
+
+
+def test_a_turn_that_ends_does_not_answer_for_a_subagent(hub, tmp_path):
+    agent = hub.add(tmp_path)
+    append(agent.log, sub(tool("rm -rf ~", "1")))
+    append(agent.log, tool("rm -rf /", "2"))
+    until(lambda: len(agent.dangers) == 2)
+    append(agent.log, stop("s1"))
+    until(lambda: list(agent.dangers) == ["1"])
+    append(agent.log, session("UserPromptSubmit"))  # another subagent has reported back
+    append(agent.log, sub(tool("ls", "3"), "s2"))
+    time.sleep(0.4)
+    assert agent.state == WAITING and list(agent.dangers) == ["1"]
+    assert not answer_path(agent.log, "1").exists() and answer_path(agent.log, "2").read_text() == "deny"
+
+
+@pytest.mark.parametrize("end", [
+    stop(), stop("s2"), sub(session("SubagentStop")), session("Interrupt"), session("SessionEnd")])
+def test_a_subagent_that_is_gone_leaves_no_warning(hub, tmp_path, end):
+    agent = hub.add(tmp_path)
+    append(agent.log, sub(tool("rm -rf ~", "1")))
+    until(lambda: agent.dangers)
+    append(agent.log, end)
+    until(lambda: not agent.dangers)
+    assert answer_path(agent.log, "1").read_text() == "deny" and agent.state != WAITING

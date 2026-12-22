@@ -22,7 +22,7 @@ from .usage import usage_path
 HOOK_EVENTS = (
     "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
     "PostToolUseFailure", "PermissionRequest", "PermissionDenied", "Notification",
-    "Interrupt", "Stop", "SessionEnd",
+    "Interrupt", "Stop", "SubagentStop", "SessionEnd",
 )
 
 WORKING, WAITING, IDLE, EXITED = "working", "needs you", "idle", "exited"
@@ -87,6 +87,8 @@ def build_event(payload: dict) -> dict:
         event["id"] = payload["tool_use_id"]
     if session := valid_session(payload.get("session_id")):
         event["session"] = session
+    if payload.get("agent_id"):
+        event["subagent"] = payload["agent_id"]
     if name == "PreToolUse":
         tool, tool_input = payload.get("tool_name", ""), payload.get("tool_input") or {}
         event |= {
@@ -94,6 +96,10 @@ def build_event(payload: dict) -> dict:
             "detail": summarize(tool_input),
             "findings": [vars(f) for f in assess(tool, tool_input)],
         }
+    elif name == "Stop":
+        # The turn is over, but these go on, and Claude takes another turn when they end.
+        event["running"] = [task.get("id") for task in payload.get("background_tasks") or []
+                            if isinstance(task, dict) and (task.get("type"), task.get("status")) == ("subagent", "running")]
     elif name == "SessionStart":
         event["source"] = payload.get("source", "")
     elif name == "Notification":
