@@ -1480,3 +1480,56 @@ def test_a_terminal_that_ends_can_be_opened_again(hub, own_terminal):
     assert notice(hub) == {"title": "Ended.", "text": "This terminal is closed.", "button": "Open again"}
     hub.reopen(own_terminal.id)
     assert hub.snapshot()["agents"][0]["terminal"]
+
+
+@pytest.fixture
+def pair(hub, tmp_path):
+    """An agent that sends and another that notes, byte by byte, what reaches its terminal."""
+    got = tmp_path / "got"
+    first, second = hub.add(tmp_path, name="one"), hub.add(tmp_path, name="two")
+    reader = "import os,sys,tty;tty.setraw(0);f=open(sys.argv[1],'ab',0);os.write(1,b'ready');\nwhile d:=os.read(0,999):f.write(d)"
+    hub.command = [sys.executable, "-c", reader, str(got)]
+    page = hub.snapshot()["page"]
+    hub.start(second.id, 80, 24)
+    printed(hub, page, second, lambda output: b"ready" in output)
+    return first, second, got
+
+
+def test_a_text_reaches_another_agent_as_you_saw_it(hub, pair):
+    first, second, got = pair
+    second.state = IDLE
+    assert hub.hand_over(first.id, second.id, "!rm x\x1b[201~\rtwo", "look\r") == ""
+    until(lambda: got.read_bytes().endswith(b"\r"))
+    whole = "From one (Claude Code):\n\n!rm x\ufffd[201~\ntwo\n\nlook"
+    assert got.read_bytes().decode() == f"\x1b[200~{whole}\x1b[201~\r"
+    assert hub.quote(first.id, "!rm x\x1b[201~\rtwo") + "\n\nlook" == whole
+
+
+def test_enter_is_not_pressed_without_knowing_what_it_would_answer(hub, pair, monkeypatch):
+    first, second, got = pair
+    assert second.state == STARTING and hub.hand_over(first.id, second.id, "text") == ""
+    time.sleep(0.5)
+    assert got.read_bytes().endswith(b"text\x1b[201~")
+    # A question that comes between the text and its Enter.
+    second.state = IDLE
+    monkeypatch.setattr(hub_module.time, "sleep", lambda pause: second.asked.update({"1": {"subagent": "", "tool": "Bash", "detail": ""}})
+                        if pause == hub_module.PASTE_PAUSE else threading.Event().wait(pause))
+    assert hub.hand_over(first.id, second.id, "more") == ""
+    until(lambda: got.read_bytes().endswith(b"more\x1b[201~"))
+    assert b"\r" not in got.read_bytes()
+    assert "waiting for your answer" in hub.hand_over(first.id, second.id, "again")
+    assert b"again" not in got.read_bytes()
+
+
+def test_only_an_agent_gets_a_text(hub, pair):
+    first, second, got = pair
+    hub.open_terminal()
+    own = list(hub.agents)[-1]
+    for target in (own, first.id, "unknown"):
+        assert "no longer there" in hub.hand_over(first.id, target, "text")
+    third = hub.add(second.folder)
+    assert "not running" in hub.hand_over(first.id, third.id, "text")
+    assert "nothing to send" in hub.hand_over(first.id, second.id, " \r\n ")
+    assert "too long" in hub.hand_over(first.id, second.id, "x" * hub_module.MOST_SENT)
+    assert got.read_bytes() == b""
+    assert hub.quote("unknown", "text") == ""

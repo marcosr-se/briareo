@@ -19,13 +19,17 @@ from .events import (
     LogReader, conversation_after, critical_reason, state_after, write_answer,
 )
 from .mailbox import Mailbox, Output
-from .names import clean, unique, visible
+from .names import clean, readable, unique, visible
 from .pty_process import PtyProcess
 from .saved import MAX_CONVERSATIONS, Conversation, Saved
 from .usage import read_usage, usage_path
 
 # Seconds from launch without hearing from an agent until the window says it is not watched.
 WATCH_TIMEOUT = 30
+# In these states an agent takes what you write as a message, not as the answer to a question.
+CAN_ENTER = (IDLE, WORKING, FAILED)
+MOST_SENT = 50_000  # characters of a text that goes from one agent to another
+PASTE_PAUSE = 0.3  # seconds from the text to its Enter
 # Seconds until an agent that waits calls you, in case it stops waiting by itself, and
 # between calls for the same reason while you have not looked at it.
 CALL_DELAY, CALL_PAUSE = 1, 30
@@ -483,6 +487,41 @@ class Hub:
             agent.process.write(text.encode())
             if agent.asked and text in agent.provider.answers:
                 self._answered(agent)
+
+    def quote(self, agent_id: str, text: str) -> str:
+        """What another agent would get if you sent it this text of yours."""
+        agent = self.agents.get(agent_id)
+        # It never starts with the text itself: in some agents a first "!" or "/" is an order.
+        return f"From {agent.name} ({agent.provider.name}):\n\n{readable(text)}" if agent else ""
+
+    def hand_over(self, from_id: str, to_id: str, text: str, note: str = "") -> str:
+        """Send a text of one agent to another, as if you pasted it. Returns why not, if it cannot be.
+
+        Enter is only pressed if Briareo knows that it will not answer a question by doing so.
+        """
+        whole = "\n\n".join(filter(None, (self.quote(from_id, text), readable(note))))
+        with self._lock:
+            agent = self.agents.get(to_id)
+            if from_id not in self.agents or agent is None or to_id == from_id or not agent.provider.agent:
+                return "That agent is no longer there."
+            if agent.process is None or agent.state == EXITED:
+                return f"{agent.name} is not running."
+            if not readable(text):
+                return "There is nothing to send."
+            if len(whole) > MOST_SENT:
+                return f"That is too long. The most is {MOST_SENT} characters."
+            if agent.dangers or agent.asked:
+                return f"{agent.name} is waiting for your answer. Answer it first."
+            enter = agent.provider.watched and agent.state in CAN_ENTER
+            process = agent.process
+        process.write(b"\x1b[200~" + whole.encode() + b"\x1b[201~")
+        if enter:
+            time.sleep(PASTE_PAUSE)  # together with the text it would be one more line of it
+            with self._lock:
+                enter = not agent.dangers and not agent.asked and agent.state in CAN_ENTER
+        if enter:
+            process.write(b"\r")
+        return ""
 
     def _answered(self, agent: Agent) -> None:
         """You have probably answered a permission in the terminal.

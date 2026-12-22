@@ -33,7 +33,7 @@ def page() -> str:
     html = read("index.html")
     html = html.replace("{{logo}}", read("logo.svg")).replace("{{alert}}", read("alert.svg"))
     html = html.replace("/*{{css}}*/", read("vendor/xterm.css") + read("style.css"))
-    scripts = ";\n".join(read(name) for name in ("vendor/xterm.js", "vendor/addon-fit.js", "app.js", "panels.js"))
+    scripts = ";\n".join(read(name) for name in ("vendor/xterm.js", "vendor/addon-fit.js", "app.js", "panels.js", "send.js"))
     return html.replace("/*{{js}}*/", scripts.replace("</script", "<\\/script"))
 
 
@@ -186,6 +186,14 @@ class Api:
 
     def write(self, agent_id: str, text: str) -> None:
         self._hub.write(agent_id, text)
+
+    def quote(self, agent_id: str, text: str) -> str:
+        return self._hub.quote(agent_id, text) if isinstance(text, str) else ""
+
+    def hand_over(self, from_id: str, to_id: str, text: str, note: str) -> str:
+        if not isinstance(text, str) or not isinstance(note, str):
+            return "There is nothing to send."
+        return self._hub.hand_over(from_id, to_id, text, note)
 
     def resize(self, agent_id: str, cols: int, rows: int) -> None:
         self._hub.resize(agent_id, int(cols), int(rows))
