@@ -13,6 +13,7 @@ A macOS app for running several coding agents at once, from any maker, and keepi
 - Click the name of an agent, above its terminal, to change it. If you open Claude Code in a project where another agent is at work, Briareo offers an **isolated copy**, so that they don't overwrite each other's files.
 - The sidebar shows how much of your Claude subscription you have used, both in the current 5-hour session and in the week, and when each one resets.
 - When an agent can't start, closes or stops because of an error, it says what happened and what to do, with a button to open it again.
+- The red button only closes the window: the agents go on, their warnings still reach you, and the Dock icon brings everything back as it was. `⌘Q` stops them and quits.
 - When you open it again, it offers to resume the conversations from last time, one by one or all together. Nothing is resumed until you ask.
 - Every tool call of a watched agent shows up live in the activity panel.
 - Risky commands come with a short explanation of why they are risky.
