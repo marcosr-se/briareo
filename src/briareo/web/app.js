@@ -62,8 +62,8 @@ function update(info) {
   const [, name, state] = agent.button.children;
   name.textContent = info.name;
   state.textContent = info.state;
-  const current = info.state === "needs you" ? "waiting" : info.state;
-  for (const kind of ["working", "waiting", "idle", "exited"]) agent.button.classList.toggle(kind, kind === current);
+  const current = { "needs you": "waiting", "not watched": "unwatched" }[info.state] ?? info.state;
+  for (const kind of ["starting", "working", "waiting", "idle", "unwatched", "exited"]) agent.button.classList.toggle(kind, kind === current);
   render();
 }
 
@@ -78,15 +78,31 @@ function remove(id) {
   render();
 }
 
+// Only agents known to be alive and watched are good. Any other state is named.
+const GOOD = ["working", "idle", "needs you"];
+
+function summary(warnings) {
+  if (warnings) return `${warnings} warning${warnings > 1 ? "s" : ""}`;
+  if (!connected) return "Connecting…";
+  if (!agents.size) return "No agents yet";
+  const others = new Map();
+  for (const { info } of agents.values()) {
+    if (!GOOD.includes(info.state)) others.set(info.state, (others.get(info.state) ?? 0) + 1);
+  }
+  if (agents.size === 1) return `1 agent, ${[...others.keys()][0] ?? "all good"}`;
+  const states = [...others].map(([state, count]) => `${count} ${state}`);
+  return `${agents.size} agents, ${states.join(", ") || "all good"}`;
+}
+
 function render() {
   const pending = [...agents.values()].flatMap(({ info }) => info.dangers.map((danger) => ({ ...danger, owner: info.id })));
   document.body.classList.toggle("danger", pending.length > 0);
   const count = agents.size;
-  $("summary").textContent = pending.length ? `${pending.length} warning${pending.length > 1 ? "s" : ""}`
-    : !connected ? "Connecting…" : count ? `${count} agent${count > 1 ? "s" : ""}, all good` : "No agents yet";
+  $("summary").textContent = summary(pending.length);
   $("empty").hidden = count > 0 || !connected;
   $("work").hidden = count === 0;
   const agent = agents.get(active);
+  $("unwatched").hidden = agent?.info.state !== "not watched";
   if (agent) { $("name").textContent = agent.info.name; $("folder").textContent = agent.info.folder; }
 
   // The agent on screen goes first, then the oldest warning.

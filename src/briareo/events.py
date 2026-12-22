@@ -26,6 +26,8 @@ HOOK_EVENTS = (
 )
 
 WORKING, WAITING, IDLE, EXITED = "working", "needs you", "idle", "exited"
+# Before its first event, and when Briareo gets none or cannot read them.
+STARTING, NOT_WATCHED = "starting", "not watched"
 
 # If the hook ran out of time, Claude Code would block the command without asking. That
 # is why it stops waiting earlier and hands the question over to Claude Code's prompt.

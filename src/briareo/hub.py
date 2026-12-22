@@ -14,7 +14,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .events import (
-    EXITED, IDLE, WORKING, LogReader, critical_reason, settings_for, state_after, write_answer,
+    EXITED, NOT_WATCHED, STARTING, WORKING,
+    LogReader, critical_reason, settings_for, state_after, write_answer,
 )
 from .pty_process import PtyProcess
 from .usage import read_usage, usage_path
@@ -22,6 +23,8 @@ from .usage import read_usage, usage_path
 # The first version that can block a command when the hook that checks it fails.
 MINIMUM_VERSION = (2, 1, 295)
 VERSION_TIMEOUT = 10
+# Seconds from launch without hearing from an agent until the window says it is not watched.
+WATCH_TIMEOUT = 30
 
 
 def default_log_dir() -> Path:
@@ -76,12 +79,13 @@ class Agent:
         self.id = uuid.uuid4().hex[:8]
         self.folder = folder
         self.name = folder.name or str(folder)
-        self.state = IDLE
+        self.state = STARTING
         self.log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.id}.jsonl"
         self.reader = LogReader(self.log)
         self.process: PtyProcess | None = None
         self.size = (80, 24)
         self.tried = False  # an agent is launched once, whether that works or not
+        self.launched: float | None = None
         self.problem = ""  # why it could not start
         self.dangers: dict[str, dict] = {}
 
@@ -195,6 +199,7 @@ class Hub:
                 self._exited(agent, 1)
                 return
             argv = self.command or ["claude", "--settings", settings_for(agent.log)]
+            agent.launched = time.monotonic()
             agent.process = PtyProcess(
                 argv, str(agent.folder), self._env, *agent.size,
                 on_output=lambda data: self.send("output", id=agent.id, data=base64.b64encode(data).decode()),
@@ -268,12 +273,19 @@ class Hub:
             latest = read_usage(usage_path(self.log_dir))
             with self._lock:
                 for agent in self.agents.values():
-                    for event in agent.reader.read_new():
-                        self._handle(agent, event)
+                    self._follow(agent)
                 if latest and latest != self._usage:
                     self._usage = latest
                     self.send("usage", usage=latest)
             time.sleep(0.15)
+
+    def _follow(self, agent: Agent) -> None:
+        for event in agent.reader.read_new():
+            self._handle(agent, event)
+        if (agent.state == STARTING and agent.launched is not None
+                and time.monotonic() - agent.launched > WATCH_TIMEOUT):
+            agent.state = NOT_WATCHED
+            self._changed(agent)
 
     def _handle(self, agent: Agent, event: dict) -> None:
         if agent.state == EXITED:

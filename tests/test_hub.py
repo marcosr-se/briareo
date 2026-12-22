@@ -6,7 +6,9 @@ import time
 import pytest
 
 from briareo import hub as hub_module
-from briareo.events import EXITED, IDLE, WAITING, WORKING, answer_path, append, build_event
+from briareo.events import (
+    EXITED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING, answer_path, append, build_event,
+)
 from briareo.hub import Hub, Mailbox
 
 
@@ -243,3 +245,38 @@ def test_a_reload_makes_the_program_repaint(hub, tmp_path):
     assert b"ready" in shown()
     hub.start(agent.id, 80, 24)
     assert shown().split(b"\r\n")[:2] == [b"23 80", b"24 80"]
+
+
+def test_an_agent_is_starting_until_its_session_starts(hub, tmp_path):
+    agent = hub.add(tmp_path)
+    hub.start(agent.id, 80, 24)
+    assert hub.snapshot()["agents"][0]["state"] == STARTING
+    append(agent.log, session("SessionStart"))
+    until(lambda: agent.state == IDLE)
+
+
+def test_a_silent_agent_is_not_watched_until_it_speaks(hub, tmp_path, monkeypatch):
+    monkeypatch.setattr(hub_module, "WATCH_TIMEOUT", 0.5)
+    agent, not_launched = hub.add(tmp_path), hub.add(tmp_path)
+    page = hub.snapshot()["page"]
+    time.sleep(0.8)
+    assert agent.state == STARTING  # the time counts from the launch
+    hub.start(agent.id, 80, 24)
+    until(lambda: agent.state == NOT_WATCHED)
+    assert not_launched.state == STARTING
+    assert [m["agent"]["state"] for m in drain(hub, page) if m["kind"] == "agent"] == [NOT_WATCHED]
+    append(agent.log, session("SessionStart"))
+    until(lambda: agent.state == IDLE)
+    time.sleep(0.4)
+    assert agent.state == IDLE
+
+
+def test_a_closed_agent_stays_exited(hub, tmp_path, monkeypatch):
+    monkeypatch.setattr(hub_module, "WATCH_TIMEOUT", 0.5)
+    hub.command = ["true"]
+    agent = hub.add(tmp_path)
+    hub.start(agent.id, 80, 24)
+    until(lambda: agent.state == EXITED)
+    append(agent.log, session("SessionStart"))
+    time.sleep(1)
+    assert agent.state == EXITED
