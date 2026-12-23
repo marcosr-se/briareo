@@ -10,8 +10,12 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from dataclasses import dataclass
 from posixpath import normpath
+
+from . import powershell
+from .powershell import windows_path
 
 INFO, WARNING, CRITICAL = "info", "warning", "critical"
 _ORDER = {INFO: 0, WARNING: 1, CRITICAL: 2}
@@ -34,6 +38,7 @@ RULES = {
     "briareo-itself": (CRITICAL, "Stops Briareo, or changes it or what it stores, so it could stop warning you."),
     "keychain": (CRITICAL, "Reads the passwords in your keychain."),
     "agent-without-permissions": (CRITICAL, "Starts another agent that does not ask for permission."),
+    "windows-protection": (CRITICAL, "Turns off something that protects Windows."),
     "moves-main-folder": (WARNING, "Moves one of the main folders of your home, where your apps look for your things."),
     "rm-rf": (WARNING, "Deletes folders without confirmation. They do not go to the Trash."),
     "sudo": (WARNING, "Asks for administrator rights, so a mistake affects the whole system."),
@@ -48,6 +53,16 @@ RULES = {
     "secrets": (WARNING, "Touches a file that usually holds passwords or keys."),
     "unread": (WARNING, "Briareo couldn't fully read this command."),
 }
+# The same, as it is said on Windows.
+_ON_WINDOWS = {
+    "starts-with-the-mac": "Changes what your computer starts by itself.",
+    "ssh-access": "Changes who can enter this computer, or what runs when somebody does.",
+    "keychain": "Reads the passwords that Windows keeps.",
+    "rm-rf": "Deletes folders without confirmation. They do not go to the Recycle Bin.",
+    "backups": "Deletes or stops the backups of Windows.",
+}
+if sys.platform == "win32":
+    RULES |= {rule: (RULES[rule][0], why) for rule, why in _ON_WINDOWS.items()}
 
 
 @dataclass(frozen=True)
@@ -145,22 +160,26 @@ _DELETING = {"rm", "shred", "rimraf"}
 _HOME_VARIABLE = re.compile(r"\$(?:ENV\{['\"]?HOME['\"]?\}|\{process\.env\.HOME\}|\{?HOME\}?)|#\{(?:Dir\.home|ENV\[['\"]HOME['\"]\])\}")
 _BODY = re.compile(r"\s*+(\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*+\})*+\})*+\}|\((?:[^()]|\((?:[^()]|\([^()]*+\))*+\))*+\))")  # of a function
 _STDIN = {"-", "/dev/stdin"}
-_EVERYTHING = {"*", "**", ".*", ".?*", "?*", ".[!.]*", ".[^.]*"}
+_EVERYTHING = {"*", "*.*", "**", ".*", ".?*", "?*", ".[!.]*", ".[^.]*"}
 _ANY_HOME = re.compile(r"/(?:users/(?!shared(?:/|$))[^/]+|home/[^/]+|root|var/root)(?=/|$)")
+# The first disk of Windows, as Windows writes it, and as the shells that come from Unix do.
+_FIRST_DISK = re.compile(r"(?i)c:(?=[/\\]|$)|/(?:cygdrive/|mnt/)?c(?=/users/)" + (r"|/c(?=/|$)" if sys.platform == "win32" else ""))
+_DISK = re.compile(r"(?i)[a-z]:(?=[/\\]|$)")
 _SAME_DISK = re.compile(r"/(?:system/volumes/data|private)(?=/)")
-_MAIN_FOLDER = re.compile(r"~/[^/]+|/(?!tmp$)[^/]+|/(?:usr|system|library|volumes)/[^/]+")
+_MAIN_FOLDER = re.compile(r"~/[^/]+|/(?!tmp$)[^/]+|/(?:usr|system|library|volumes|windows)/[^/]+|~/appdata/[^/]+")
 _ABOVE = re.compile(r"\.\.(?:/\.\.)*+")
 _PROTECTED = re.compile(r"""
       (?P<shell_startup> ^(?:~/)?\.(?:zshrc|zshenv|zprofile|zlogin|zlogout|bashrc|bash_profile|bash_login|bash_logout|profile)$
-        | ^~/\.config/fish/(?:config\.fish$|conf\.d/) | ^/etc/(?:zshrc|zshenv|zprofile|zlogin|profile|bashrc)$ )
-    | (?P<starts_with_the_mac> (?:^|/)library/launch(?:agents|daemons)(?:/|$) )
+        | (?:^|/)(?:windows)?powershell/(?:[^/]*_)?profile\.ps1$ | ^~/\.config/fish/(?:config\.fish$|conf\.d/) | ^/etc/(?:zshrc|zshenv|zprofile|zlogin|profile|bashrc)$ )
+    | (?P<starts_with_the_mac> (?:^|/)library/launch(?:agents|daemons)(?:/|$) | /start\ menu/programs/startup(?:/|$)
+        | \bhk(?:cu|lm|ey_current_user|ey_local_machine):?/software/(?:wow6432node/)?microsoft/windows(?:\ nt)?/currentversion/(?:run(?:once)?|winlogon)(?:/|$) )
     | (?P<git_hook> (?:^|/)\.git/hooks(?:/|$) )
     | (?P<git_settings> (?:^|/)\.git/config$ | ^~/\.gitconfig$ | ^~/\.config/git/config$ )
-    | (?P<claude_settings> (?:^|/)\.claude/settings[^/]*$ | (?:^|/)\.claude/hooks/ | ^~/\.claude\.json$ | ^~/\.claude/plugins/ )
+    | (?P<claude_settings> (?:^|/)\.claude/settings[^/]*$ | (?:^|/)\.claude/hooks/ | ^~/\.claude\.json$ | ^~/\.claude/plugins/ | ^/program\ files/claudecode(?:/|$) )
     | (?P<opencode_settings> (?:^|/)opencode\.jsonc?$ | (?:^|/)\.opencode(?:$|/(?:plugins?(?:/|$)|config\.json)) | ^~/\.config/opencode/(?:plugins?(?:/|$)|config\.json) )
     | (?P<ssh_access> ^~/\.ssh/(?:authorized_keys2?|rc)$ )
-    | (?P<briareo_itself> ^~?/applications/briareo\.app(?:/|$) | ^~/\.local/state/briareo(?:/|$) )
-    | (?P<disk> ^/dev/r?(?:disk|sd|hd|nvme) )""", re.VERBOSE)
+    | (?P<briareo_itself> ^~?/applications/briareo\.app(?:/|$) | ^~/\.local/state/briareo(?:/|$) | ^(?:~/appdata/local(?:/programs)?|/program\ files)/briareo(?:/|$) )
+    | (?P<disk> ^/dev/r?(?:disk|sd|hd|nvme) | ^/physicaldrive\d )""", re.VERBOSE)
 _SECRETS = re.compile(
     r"(?:^|[/=@:])(?:\.env(?!\.example|\.sample|\w)|\.ssh(?:/|$)|\.aws/credentials|\.netrc\b|id_(?:rsa|ed25519)\b(?!\.pub))", re.IGNORECASE)
 _KEYCHAIN = re.compile(r"\blibrary/keychains/", re.IGNORECASE)
@@ -189,6 +208,14 @@ class _Unreadable(Exception):
 
 class _TooMuch(Exception):
     """Reading it all would take too long."""
+
+
+def _rooted(path: str) -> str:
+    """A path of Windows, written as those of the others."""
+    if first := _FIRST_DISK.match(path):
+        return windows_path(path[first.end():]) or "/"
+    return "/" + windows_path(path) if _DISK.match(path) else path
+
 
 # With a "g" before, they are the ones of GNU.
 _GNU = {"rm", "find", "cp", "mv", "ln", "chmod", "chown", "truncate", "shred", "sed", "awk", "dd", "tee", "xargs", "install", "env", "unlink"}
@@ -225,6 +252,8 @@ class _Reader:
     the output of the simplest programs, as far as they can be known without running anything.
     """
 
+    Unreadable = _Unreadable
+
     def __init__(self, folder: str | os.PathLike[str] | None, found: dict[str, None]) -> None:
         self.found = found  # the rules, in order
         # Where in the command itself the critical ones were found, and since where it is being read.
@@ -232,15 +261,17 @@ class _Reader:
         self.whole, self.begin, self.reached = "", 0, 0
         self.text, self.at, self.document = "", 0, None
         self.depth, self.left = 0, _MOST_WORK
-        self.home = normpath(os.path.expanduser("~")).lower()
+        self.home = normpath(_rooted(os.path.expanduser("~"))).lower()
         self.variables = {"HOME": "~", "IFS": " ", "TMPDIR": "/tmp", "USER": "user", "LOGNAME": "user"}
         self.files: dict[str, str] = {}
         self.functions: dict[str, str] = {}
         self.calling: set[str] = set()
+        self.shell_variables: dict[str, str] = {}  # those of PowerShell and cmd
         self.here = "."
-        folder = str(folder) if isinstance(folder, (str, os.PathLike)) else ""
+        folder = _rooted(str(folder)) if isinstance(folder, (str, os.PathLike)) else ""
         self.here = self.folder = self._place(folder) if folder[:1] == "/" else "."
-        self.state = self._place(os.environ.get("XDG_STATE_HOME") or "~/.local/state") + "/briareo"
+        self.state = self._place((os.environ.get("LOCALAPPDATA") or "~/AppData/Local") if sys.platform == "win32"
+                                 else os.environ.get("XDG_STATE_HOME") or "~/.local/state") + "/briareo"
 
     def _spend(self, work: int) -> None:
         self.left -= work + 10
@@ -271,6 +302,31 @@ class _Reader:
             self.text, self.at, self.document, self.depth = outside
             if not same_shell:
                 self.here = here
+
+    def powershell(self, text: str, given: str | None = None) -> str:
+        """The same with a piece of PowerShell, which is given to it by another command or by the tool."""
+        depth = self.depth
+        try:
+            return powershell.PowerShell(self, text, given).run()
+        except _Unreadable:
+            self._find("unread")
+            return _UNKNOWN
+        finally:
+            self.depth = depth
+
+    def command_line(self, text: str) -> None:
+        """What Windows is told to run, in one text."""
+        powershell.cmd(self, text)
+
+    def changes(self, path: str, contents: str | None) -> None:
+        """A file is written with this, if it is known."""
+        self._write(path)
+        self.files[self._place(path)] = _UNKNOWN if contents is None else contents
+
+    def locks(self, path: str) -> None:
+        place = self._place(path)
+        if place == "~" or place[:2] == "~/" and _MAIN_FOLDER.fullmatch(place):
+            self._find("locks-main-folder")
 
     def _define(self, name: str, at: int) -> None:
         if body := _BODY.match(self.text, at):
@@ -715,6 +771,8 @@ class _Reader:
                 self._open(arg)
         if name in _SHELLS:
             return self._shell(args, stdin)
+        if name in powershell.PROGRAMS and (out := powershell.windows_program(self, name, args, stdin)) is not None:
+            return out
         if word in self.functions and word not in self.calling:
             self.calling.add(word)
             self._arguments(args)
@@ -1152,6 +1210,7 @@ class _Reader:
     def _place(self, path: str) -> str:
         """A path always written in the same way: from "~", which is any home, from "/" or, if
         the folder where it runs is not known, from there."""
+        path = _rooted(path)
         if path[:1] not in ("/", "~"):
             path = f"{self.here}/{path}"
         self._spend(len(path))
@@ -1182,7 +1241,7 @@ class _Reader:
         elif (place + "/").startswith(self.state + "/"):
             self._find("briareo-itself")
 
-    def call(self, tool_input: dict) -> None:
+    def call(self, tool_input: dict, in_powershell: bool = False) -> None:
         command, workdir = tool_input.get("command"), tool_input.get("workdir")
         if workdir and isinstance(workdir, str):
             self.here = self._place(workdir)
@@ -1195,7 +1254,11 @@ class _Reader:
                 self._find("unread")
         else:
             self.whole = command_of(tool_input).translate(_CONTROL)
-            self.run(self.whole)
+            if in_powershell:
+                self.text = self.whole
+                self.powershell(self.whole)
+            else:
+                self.run(self.whole)
         # Each tool names what it runs in its own way.
         for given in (tool_input, *(value for value in tool_input.values() if isinstance(value, dict))):
             for key in _COMMANDS if given is tool_input else ("command", *_COMMANDS):
@@ -1234,19 +1297,34 @@ def _unescaped(text: str) -> str:
     return re.sub(r"\\(.)", r"\1", text)
 
 
-def assess(tool_input: dict, folder: str | os.PathLike[str] | None = None) -> list[Finding]:
+def _languages(tool: str) -> tuple[bool, ...]:
+    """Whether what a tool runs is PowerShell. If its name does not say it, on Windows it could be either."""
+    name = tool.lower()
+    if name in ("powershell", "pwsh"):
+        return (True,)
+    return (False,) if sys.platform != "win32" or name == "bash" else (False, True)
+
+
+def _read(tool_input: dict, folder: str | os.PathLike[str] | None, in_powershell: bool) -> _Reader:
+    reader = _Reader(folder, {})
+    try:
+        reader.call(tool_input, in_powershell)
+    except (_TooMuch, *_MISTAKES):
+        # A mistake here must neither stop the agent nor go unnoticed.
+        reader.found["unread"] = None
+    return reader
+
+
+def assess(tool_input: dict, folder: str | os.PathLike[str] | None = None, tool: str = "") -> list[Finding]:
     """Assess a tool call, most serious finding first.
 
     What counts is what it carries and not the name of the tool, which each agent chooses:
-    a tool nobody has heard of must not run a command unseen. The folder is the one where the
+    a tool nobody has heard of must not run a command unseen. The name only says in which language
+    it is written, for the tools of the agents that are watched. The folder is the one where the
     agent is. Without it, what is above that folder is only known when it is written with "..".
     """
-    rules: dict[str, None] = {}
-    try:
-        _Reader(folder, rules).call(tool_input)
-    except (_TooMuch, *_MISTAKES):
-        # A mistake here must neither stop the agent nor go unnoticed.
-        rules["unread"] = None
+    read = [_read(tool_input, folder, language).found for language in _languages(tool)]
+    rules = {rule: None for found in read for rule in found if rule != "unread" or all("unread" in one for one in read)}
     if not rules.keys().isdisjoint(("rm-root", "rm-main-folder", "rm-above", "briareo-itself")):
         rules.pop("rm-rf", None)
     if "unread" in rules:
@@ -1254,16 +1332,12 @@ def assess(tool_input: dict, folder: str | os.PathLike[str] | None = None) -> li
     return sorted((Finding(rule, *RULES[rule]) for rule in rules), key=lambda f: -_ORDER[f.level])
 
 
-def critical_parts(tool_input: dict, folder: str | os.PathLike[str] | None = None) -> list[tuple[int, int]]:
+def critical_parts(tool_input: dict, folder: str | os.PathLike[str] | None = None, tool: str = "") -> list[tuple[int, int]]:
     """From where to where are the critical commands in the one of a tool call, as far as it is known."""
-    reader = _Reader(folder, {})
-    try:
-        reader.call(tool_input)
-    except (_TooMuch, *_MISTAKES):
-        pass  # those found until then
+    readers = [_read(tool_input, folder, language) for language in _languages(tool)]
     found: list[tuple[int, int]] = []
-    for start, end in sorted(set(reader.spots)):
-        end = start + len(reader.whole[start:end].rstrip(" \t\r\n;|&)"))
+    for start, end in sorted({spot for reader in readers for spot in reader.spots}):
+        end = start + len(readers[0].whole[start:end].rstrip(" \t\r\n;|&)"))
         if found and start <= found[-1][1]:
             found[-1] = found[-1][0], max(end, found[-1][1])
         elif end > start:

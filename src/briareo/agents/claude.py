@@ -132,11 +132,11 @@ def build_event(payload: dict) -> dict:
         event |= {
             "tool": tool,
             "detail": summarize(tool_input),
-            "findings": [vars(f) for f in assess({"workdir": here} | tool_input, os.environ.get("CLAUDE_PROJECT_DIR") or here)],
+            "findings": [vars(f) for f in assess({"workdir": here} | tool_input, os.environ.get("CLAUDE_PROJECT_DIR") or here, tool)],
         }
         if critical_reason(event):
             event["card"] = whole({"workdir": here} | tool_input, os.environ.get("CLAUDE_PROJECT_DIR") or here,
-                                  unsandboxed=tool_input.get("dangerouslyDisableSandbox") is True)
+                                  unsandboxed=tool_input.get("dangerouslyDisableSandbox") is True, tool=tool)
     elif name == "PermissionRequest":
         # It comes without the id of the call, which has to be found by its contents.
         event |= {"tool": str(payload.get("tool_name", ""))[:MAX_NAME], "detail": summarize(payload.get("tool_input") or {})}

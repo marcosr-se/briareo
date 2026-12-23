@@ -34,13 +34,13 @@ def _all_of(tool_input: dict) -> str:
     return "\n".join(found)
 
 
-def whole(tool_input: dict, folder: str | os.PathLike[str] | None, unsandboxed: bool = False) -> dict:
+def whole(tool_input: dict, folder: str | os.PathLike[str] | None, unsandboxed: bool = False, tool: str = "") -> dict:
     """What a tool is about to do, in parts that say whether they are dangerous, and how much was left out."""
     command = command_of(tool_input)
     only = bool(command) and set(tool_input) <= ASIDE
     text = command if only else _all_of(tool_input)
     # The rest are not one text in which a place can be pointed at.
-    spots = critical_parts(tool_input, folder) if only and isinstance(tool_input["command"], str) else []
+    spots = critical_parts(tool_input, folder, tool) if only and isinstance(tool_input["command"], str) else []
     lines = text.split("\n", MOST_LINES)
     end = min(MOST_TEXT, len(text) - len(lines[MOST_LINES]) if len(lines) > MOST_LINES else len(text))
     parts, at = [], 0

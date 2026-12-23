@@ -207,3 +207,10 @@ def test_a_safe_agent_has_its_own_caches():
     assert len(allowed) == 1 and os.path.isabs(allowed[0]) and "briareo" in allowed[0]
     assert {"UV_CACHE_DIR", "PIP_CACHE_DIR", "npm_config_cache"} == set(safe["env"])
     assert all(place.startswith(allowed[0] + "/") for place in safe["env"].values())
+
+
+def test_the_tool_says_in_which_language_its_command_is():
+    call = {"hook_event_name": "PreToolUse", "tool_use_id": "1", "cwd": "/work", "tool_input": {"command": "$d = $HOME; Remove-Item -Recurse $d"}}
+    assert [one["rule"] for one in build_event(call | {"tool_name": "PowerShell"})["findings"]] == ["rm-root"]
+    card = build_event(call | {"tool_name": "PowerShell"})["card"]
+    assert ["Remove-Item -Recurse $d", True] in card["parts"]
