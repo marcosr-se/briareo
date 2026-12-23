@@ -133,4 +133,6 @@ Safe mode limits the commands that Claude runs. It doesn't limit what they read,
 uv run pytest
 ```
 
-[xterm.js](https://xtermjs.org) is included under its MIT license.
+## License
+
+[MIT](LICENSE). [xterm.js](https://xtermjs.org) is included under its own MIT license.

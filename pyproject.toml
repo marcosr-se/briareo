@@ -3,6 +3,8 @@ name = "briareo"
 version = "0.7.1"
 description = "Run several coding agents at once and keep an eye on what they execute"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Marcos Raboso Castañeda", email = "218122818+marcosr-se@users.noreply.github.com" }
 ]
