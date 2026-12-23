@@ -34,7 +34,7 @@ async function openSend(from) {
   const selected = agents.get(from)?.term.getSelection();
   if (!selected) return;
   let quoted;
-  try { quoted = await window.pywebview.api.quote(from, selected); } catch (error) { console.error("quote", error); return; }
+  try { quoted = await ask("quote", from, selected); } catch (error) { console.error("quote", error); return; }
   if (!agents.has(from)) return;
   const list = targets(from);
   Object.assign(sending, { from, text: selected, to: list[0]?.[0] ?? null });
@@ -92,7 +92,7 @@ $("send-form").onsubmit = async (event) => {
   if (!from || $("send-go").disabled) return;
   $("send-go").disabled = true;  // so that it does not go twice
   let problem = "Briareo could not send it.";
-  try { problem = await window.pywebview.api.hand_over(from, to, text, $("send-note").value); } catch (error) { console.error("hand_over", error); }
+  try { problem = await ask("hand_over", from, to, text, $("send-note").value); } catch (error) { console.error("hand_over", error); }
   if (sending.from !== from) return;
   renderSend();
   if (problem) { $("send-problem").textContent = problem; return; }

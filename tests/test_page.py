@@ -13,6 +13,7 @@ if sys.platform != "darwin":
 import AppKit
 import WebKit
 from Foundation import NSDate, NSMakeRect, NSRunLoop
+from webview.platforms.cocoa import BrowserView
 
 STANDIN = """
 window.requestAnimationFrame = (then) => setTimeout(then, 0);  // there are no frames out of sight
@@ -31,7 +32,11 @@ const answers = {
   quote: async (id, text) => `From ${id}:\\n\\n${text.trim()}`,
   hand_over: async (...args) => { calls.push(["hand_over", ...args]); return window.refusal ?? ""; },
 };
-window.pywebview = { api: new Proxy({}, { get: (_, name) => answers[name] ?? (async (...args) => { calls.push([name, ...args]); }) }) };
+window.pywebview = { api: { call: async (code, name, args) => {
+  if (code !== "the-code") throw new Error(`${name} without the code`);
+  if (answers[name]) return answers[name](...args);
+  calls.push([name, ...args]);
+} } };
 """
 
 
@@ -53,7 +58,11 @@ class Page:
                  "settings": {"font": 13, "warn_usage": True, "awake": True}} | start
         AppKit.NSApplication.sharedApplication().setActivationPolicy_(2)  # neither a window nor an icon
         self.view = WebKit.WKWebView.alloc().initWithFrame_(NSMakeRect(0, 0, *size))
-        self.view.loadHTMLString_baseURL_(window.page(), None)
+        window._keep_the_page()
+        self.guard = BrowserView.BrowserDelegate.alloc().init()
+        self.view.setNavigationDelegate_(self.guard)
+        self.view.setUIDelegate_(self.guard)
+        self.view.loadHTMLString_baseURL_(window.page("the-code"), None)
         self.until("typeof listen === 'function' && document.readyState === 'complete'")
         # The page does not call Briareo until it is told that it can.
         self.js(f"void (0, eval)({json.dumps(STANDIN.replace('START', json.dumps(start)))})")
@@ -72,6 +81,10 @@ class Page:
 
     def until(self, code):
         spin(lambda: self.js(f"Boolean({code})"))
+
+    def wait(self, seconds):
+        end = NSDate.dateWithTimeIntervalSinceNow_(seconds)
+        spin(lambda: NSDate.date().compare_(end) > 0)
 
     def receive(self, kind, **message):
         self.js(f"void receive({json.dumps({'kind': kind} | message)})")
@@ -102,6 +115,50 @@ def page():
     yield make
     for one in made:
         assert one.js("failures") == []
+
+
+@pytest.mark.parametrize("go", [
+    "location.href = 'FILE'", "location.replace('FILE')", "location.reload()", "location.href = 'about:blank'",
+    "location.href = 'data:text/html,x'", "window.open('FILE')", "window.open('FILE', '_self')",
+    "document.body.append(Object.assign(document.createElement('a'), { id: 'link', href: 'FILE' })), document.getElementById('link').click()",
+    "document.body.append(Object.assign(document.createElement('a'), { id: 'link', href: 'FILE', target: '_blank' })), document.getElementById('link').click()",
+    "document.body.append(Object.assign(document.createElement('a'), { id: 'link', href: 'FILE', download: 'x' })), document.getElementById('link').click()",
+    "document.body.append(Object.assign(document.createElement('form'), { id: 'form', action: 'FILE' })), document.getElementById('form').submit()",
+])
+def test_no_other_page_takes_its_place(page, tmp_path, monkeypatch, go):
+    monkeypatch.setattr("webbrowser.open", lambda *args: pytest.fail("it left Briareo"))
+    other = tmp_path / "other.html"
+    other.write_text("<title>other</title>")
+    it = page(info("api"))
+    it.js(f"void ({go.replace('FILE', other.as_uri())})")
+    it.wait(0.3)
+    assert it.js("document.title") == "Briareo" and it.js("agents.size") == 1
+
+
+def test_nothing_from_outside_runs_or_loads_in_it(page):
+    it = page()
+    it.js("""void (window.blocked = [], document.addEventListener("securitypolicyviolation", (event) => blocked.push(event.effectiveDirective)),
+      document.body.insertAdjacentHTML("beforeend", `<img src="x:" onerror="window.ran = 1"><iframe src="https://example.invalid/"></iframe><base href="https://example.invalid/">`),
+      document.body.append(Object.assign(document.createElement("script"), { textContent: "window.ran = 2" })),
+      fetch("https://example.invalid/").catch(() => {}), new Image().src = "https://example.invalid/a.png")""")
+    it.until("blocked.length >= 5")
+    assert it.js("window.ran") is None
+    assert {"connect-src", "img-src", "frame-src", "base-uri"} <= set(it.js("blocked"))
+    assert it.js("blocked.some((one) => one.startsWith('script-src'))")
+
+
+@pytest.mark.parametrize("kind", ["dragenter", "dragover", "drop"])
+def test_a_file_dropped_on_it_is_not_opened(page, kind):
+    it = page(info("api"))
+    for place in ("document.body", "document.querySelector('.xterm textarea')"):
+        assert it.js(f"!{place}.dispatchEvent(new DragEvent('{kind}', {{ bubbles: true, cancelable: true }}))")
+
+
+def test_a_link_written_by_an_agent_does_nothing(page):
+    it = page(info("api"))
+    it.js("void (window.asked = [], window.confirm = (what) => asked.push(what), window.open = (what) => asked.push(what))")
+    it.js("void agents.get('api').term.options.linkHandler.activate(new MouseEvent('click'), 'https://example.invalid/')")
+    assert it.js("asked") == []
 
 
 def test_it_starts_empty_and_shows_what_comes(page):

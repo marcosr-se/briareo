@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- pywebview needs unsafe-eval to make its functions, and xterm.js writes its own styles. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{code}}' 'unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Briareo</title>
 <style>/*{{css}}*/</style>
 </head>
@@ -93,6 +95,6 @@
     <div id="activity"><h3>Activity</h3><div id="log"></div></div>
   </section>
 </main>
-<script>/*{{js}}*/</script>
+<script nonce="{{code}}">/*{{js}}*/</script>
 </body>
 </html>

@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -28,7 +29,8 @@ WAITS = {
 }
 
 
-def page() -> str:
+def page(code: str) -> str:
+    """The page, with the code that it has to say in all that it asks for."""
     def read(name: str) -> str:
         return (WEB / name).read_text(encoding="utf-8")
 
@@ -36,7 +38,25 @@ def page() -> str:
     html = html.replace("{{logo}}", read("logo.svg")).replace("{{alert}}", read("alert.svg"))
     html = html.replace("/*{{css}}*/", read("vendor/xterm.css") + read("style.css"))
     scripts = ";\n".join(read(name) for name in ("vendor/xterm.js", "vendor/addon-fit.js", "app.js", "panels.js", "send.js"))
-    return html.replace("/*{{js}}*/", scripts.replace("</script", "<\\/script"))
+    return html.replace("/*{{js}}*/", scripts.replace("</script", "<\\/script")).replace("{{code}}", code)
+
+
+def answer_to(api: Api, code: str) -> Callable[[object, object, object], object]:
+    """The only function that a page can reach, which only answers to the page of Briareo.
+
+    pywebview would let any page follow the attributes of an object that it is given, also the
+    private ones, so it is never given the Api.
+    """
+    known = {name: getattr(api, name) for name, it in vars(Api).items() if callable(it) and not name.startswith("_")}
+
+    def call(code_: object, name: object, args: object) -> object:
+        if not isinstance(code_, str) or not secrets.compare_digest(code_.encode("utf-8", "replace"), code.encode()):
+            return None
+        if not isinstance(name, str) or name not in known or not isinstance(args, list):
+            return None
+        return known[name](*args)
+
+    return call
 
 
 def notify(title: str, message: str) -> None:
@@ -96,7 +116,7 @@ class Dock:
 
 
 class Api:
-    """What the page can ask for. Names starting with _ are not exposed to it."""
+    """What the page can ask for, except the names starting with _. See answer_to()."""
 
     def __init__(self, folders: list[Path]) -> None:
         self._folders = folders
@@ -302,14 +322,48 @@ def _delegates() -> tuple[type, type]:
     return BriareoWindowDelegate, BriareoAppDelegate
 
 
+def _keep_the_page() -> None:
+    """Load the page once, and nothing else in its place: not a link, a dropped file or a reload.
+
+    Another page would have the same way to talk to Briareo. It has to be done before the
+    window exists, because its page starts to load at once.
+    """
+    if sys.platform != "darwin":
+        return
+    from webview.platforms.cocoa import BrowserView
+
+    BrowserView.BrowserDelegate = _page_keeper()
+
+
+@functools.cache
+def _page_keeper() -> type:
+    import WebKit
+    from webview.platforms.cocoa import BrowserView
+
+    class BriareoPageKeeper(BrowserView.BrowserDelegate):
+        def webView_decidePolicyForNavigationAction_decisionHandler_(self, view, action, answer):
+            first = not getattr(self, "loaded", False) and str(action.request().URL()) == "about:blank"
+            self.loaded = True
+            answer(WebKit.WKNavigationActionPolicyAllow if first else WebKit.WKNavigationActionPolicyCancel)
+
+        def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(self, view, config, action, features):
+            return None
+
+    return BriareoPageKeeper
+
+
 def run(folders: list[Path], after_start=None) -> None:
     api = Api(folders)
+    code = secrets.token_urlsafe(32)
+    webview.settings["ALLOW_FILE_URLS"] = False
+    _keep_the_page()
     window = webview.create_window(
-        "Briareo", html=page(), js_api=api, width=1240, height=780, min_size=(720, 460),
+        "Briareo", html=page(code), width=1240, height=780, min_size=(720, 460),
         background_color=BACKGROUND, text_select=True,
         localization={"global.quitConfirmation": "Quit Briareo? Running agents will stop.",
                       "global.quit": "Quit", "global.cancel": "Cancel"},
     )
+    window.expose(answer_to(api, code))
     api._window = window
     window.events.shown += lambda: (_dress(window), _outlive_the_window(window), api._dock.show(False))
     window.events.closed += api._hub.close_all

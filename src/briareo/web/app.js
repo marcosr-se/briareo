@@ -6,10 +6,12 @@ let shown = null;  // the warning on screen: {agent, id}
 let connected = false;  // whether what the page shows is up to date
 let page = null;  // the number Briareo gave to this load of the page
 
+const CODE = "{{code}}";  // Briareo only answers to the page that has it
+const ask = (name, ...args) => window.pywebview.api.call(CODE, name, args);
 const pause = (time) => new Promise((resolve) => setTimeout(resolve, time));
 
 const call = async (name, ...args) => {
-  try { await window.pywebview.api[name](...args); } catch (error) { console.error(name, error); }
+  try { await ask(name, ...args); } catch (error) { console.error(name, error); }
 };
 // What goes to a terminal waits for the call before it, so keystrokes always arrive in order.
 // Only that terminal waits: an answer to a warning must never be behind them.
@@ -57,7 +59,8 @@ function add(info) {
   box.append(head, unwatched, notice, screen);
   box.addEventListener("focusin", () => focusOn(info.id));
   $("terminals").append(box);
-  const term = new Terminal({ theme: THEME, fontFamily: "Menlo, monospace", fontSize: settings.font, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false, macOptionClickForcesSelection: true });
+  const term = new Terminal({ theme: THEME, fontFamily: "Menlo, monospace", fontSize: settings.font, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false, macOptionClickForcesSelection: true,
+    linkHandler: { activate() {} } });  // an agent can write any link
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
 
@@ -86,7 +89,7 @@ async function feed(agent) {
   const { id } = agent.info;
   while (agents.get(id) === agent) {
     try {
-      const data = await window.pywebview.api.output(page, id);
+      const data = await ask("output", page, id);
       if (data === null) return;
       if (data) await new Promise((digested) => agent.term.write(Uint8Array.from(atob(data), (char) => char.charCodeAt(0)), digested));
     } catch (error) {
@@ -152,7 +155,7 @@ function look() {
   const now = connected && document.hasFocus() && !document.hidden ? inSight() : [];
   if (now.join() === looking) return;
   looking = now.join();
-  looks = looks.then(() => window.pywebview.api.look(now)).catch((error) => console.error("look", error));
+  looks = looks.then(() => ask("look", now)).catch((error) => console.error("look", error));
 }
 for (const event of ["focus", "blur"]) window.addEventListener(event, look);
 document.addEventListener("visibilitychange", look);
@@ -542,7 +545,7 @@ const handlers = {
 async function listen() {
   for (;;) {
     try {
-      const snapshot = await window.pywebview.api.snapshot();
+      const snapshot = await ask("snapshot");
       page = snapshot.page;
       for (const id of [...agents.keys()]) remove(id);
       handlers.settings(snapshot);
@@ -556,7 +559,7 @@ async function listen() {
       handlers.choices(snapshot);
       handlers.quiet(snapshot);
       let messages;
-      while ((messages = await window.pywebview.api.poll(page))) {
+      while ((messages = await ask("poll", page))) {
         for (const message of messages) {
           try { handlers[message.kind](message); } catch (error) { console.error(message.kind, error); }
         }
@@ -574,7 +577,7 @@ async function listen() {
 const leaveSettings = () => { if (!$("options").hidden) openSettings(false); };
 const goTo = (id) => { leaveSettings(); show(id); };
 const resume = (id) => { leaveSettings(); return call("resume", id); };
-const create = () => { leaveSettings(); return window.pywebview.api.choose_folder(); };
+const create = () => { leaveSettings(); return ask("choose_folder"); };
 $("new").onclick = create;
 $("first").onclick = create;
 // The list of agents would cover the terminal too, and the terminal is the last thing you asked for.
@@ -611,4 +614,6 @@ document.addEventListener("keydown", (event) => {
   if (agent) { event.preventDefault(); goTo(agent); }
 });
 new ResizeObserver(() => place()).observe($("terminals"));
+// A file dropped here would be opened in place of the page.
+for (const kind of ["dragenter", "dragover", "drop"]) window.addEventListener(kind, (event) => event.preventDefault(), true);
 window.addEventListener("pywebviewready", listen, { once: true });

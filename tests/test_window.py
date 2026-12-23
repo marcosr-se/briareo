@@ -125,12 +125,47 @@ def test_the_app_ends_whatever_was_left_waiting(monkeypatch, tmp_path):
     done = []
     events = SimpleNamespace(shown=Event(None), closed=Event(None))
     monkeypatch.setattr(window, "default_log_dir", lambda: tmp_path)
-    monkeypatch.setattr(window.webview, "create_window", lambda *args, **options: SimpleNamespace(events=events))
+    monkeypatch.setattr(window.webview, "create_window", lambda *args, **options: SimpleNamespace(events=events, expose=lambda function: None))
     monkeypatch.setattr(window.webview, "start", lambda *args: done.append("window closed"))
     monkeypatch.setattr(window.Hub, "close_all", lambda hub: done.append("agents closed"))
     monkeypatch.setattr(window.os, "_exit", done.append)
     window.run([])
     assert done == ["window closed", "agents closed", 0]
+
+
+def test_only_the_page_with_the_code_is_answered(noted_api):
+    api, _ = noted_api
+    done = []
+    api._hub.write = lambda *args: done.append(args)
+    call = window.answer_to(api, "the code")
+    call("the code", "write", ["1", "ls"])
+    assert done == [("1", "ls")] and call("the code", "snapshot", [])["agents"] == []
+    for code in ("", "the cod", "the code ", "códe", None, True, 1, ["the code"], {}):
+        assert call(code, "write", ["1", "ls"]) is None and call(code, "snapshot", []) is None
+    assert len(done) == 1
+
+
+@pytest.mark.parametrize("name", ["_hub", "_hub.write", "_count", "__init__", "__class__", "write.__globals__", "nothing", "", None, 1, ["write"]])
+def test_the_page_reaches_nothing_but_what_it_can_ask_for(noted_api, name):
+    call = window.answer_to(noted_api[0], "the code")
+    assert call("the code", name, []) is None
+
+
+def test_every_page_has_its_own_code():
+    assert '"one"' in window.page("one") and "{{code}}" not in window.page("one")
+    assert window.page("one").replace("one", "two") == window.page("two").replace("one", "two")
+
+
+def test_pywebview_only_sees_the_function_that_asks_for_the_code(monkeypatch, tmp_path):
+    given, exposed = {}, []
+    events = SimpleNamespace(shown=Event(None), closed=Event(None))
+    monkeypatch.setattr(window, "default_log_dir", lambda: tmp_path)
+    monkeypatch.setattr(window.webview, "create_window", lambda *args, **options: given.update(options) or SimpleNamespace(events=events, expose=exposed.append))
+    monkeypatch.setattr(window.webview, "start", lambda *args: None)
+    monkeypatch.setattr(window.os, "_exit", lambda code: None)
+    window.run([])
+    assert "js_api" not in given and [one.__name__ for one in exposed] == ["call"]
+    assert window.webview.settings["ALLOW_FILE_URLS"] is False
 
 
 def open_both(api):
