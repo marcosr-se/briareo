@@ -409,6 +409,29 @@ def test_the_settings_are_shown_and_asked_for(page):
     assert not it.shown("#options") and not it.js("$('work').inert")
 
 
+@pytest.mark.parametrize("ask", [
+    "$('new').click()", "$('terminal').click()", "agents.get('a').button.click()",
+    "document.querySelector('#offers-list button').click()",
+    *(f"document.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', metaKey: true, shiftKey: {shift} }}))"
+      for key, shift in (("t", "false"), ("t", "true"), ("1", "false")))])
+def test_the_settings_leave_when_you_ask_for_something_else(page, ask):
+    it = page(info("a"), info("b"), offers=[offer("old")])
+    it.click("#settings")
+    assert it.shown("#options")
+    it.js(f"void {ask}")
+    assert not it.shown("#options") and not it.js("$('work').inert")
+
+
+def test_the_new_agent_is_asked_for_without_the_settings_over_it(page):
+    it = page(info("a"))
+    it.click("#settings")
+    it.click("#new")
+    it.receive("choices", choices=[{"id": "1", "folder": "~/x", "others": None, "provider": None, "error": "", "problem": "",
+                                    "providers": [{"id": "claude", "name": "Claude Code", "watched": True}]}])
+    assert it.shown("#picker") and not it.shown("#options")
+    assert it.js("document.activeElement === $('picker-list').firstChild")
+
+
 def test_the_text_changes_size_with_the_keyboard(page):
     it = page(info("a"))
     for key in ("+", "-", "0"):

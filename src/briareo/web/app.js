@@ -27,7 +27,7 @@ function add(info) {
   const button = document.createElement("button");
   button.append(document.createElement("i"), document.createElement("b"), document.createElement("small"));
   button.className = "open";
-  button.onclick = () => show(info.id);
+  button.onclick = () => goTo(info.id);
   const side = document.createElement("button");
   side.className = "side";
   const row = document.createElement("div");
@@ -389,7 +389,7 @@ function renderOffers(offers) {
   title.onclick = () => { unfolded = !unfolded; renderOffers(offers); };
   $("offers-list").hidden = long && !unfolded;
   $("resume-all").hidden = offers.length < 2;
-  $("resume-all").onclick = async () => { for (const { id } of offers) await call("resume", id); };
+  $("resume-all").onclick = async () => { for (const { id } of offers) await resume(id); };
   // The last one you closed goes first.
   $("offers-list").replaceChildren(...offers.toReversed().map(({ id, name, provider, folder, copy, talk, available }) => {
     const row = document.createElement("li");
@@ -400,7 +400,7 @@ function renderOffers(offers) {
     what.textContent = available ? provider : `${copy ? "Copy" : "Folder"} not found`;
     again.title = `${talk ? "Go on with the conversation" : `Open ${provider} again: look for the conversation in it`}\n${copy ? "Isolated copy in " : ""}${folder}`;
     again.append(title, what);
-    again.onclick = () => call("resume", id);
+    again.onclick = () => resume(id);
     const forget = document.createElement("button");
     forget.className = "forget";
     forget.textContent = "×";
@@ -552,10 +552,14 @@ async function listen() {
   }
 }
 
-const create = () => window.pywebview.api.choose_folder();
+// What you ask for is seen at once: the settings would cover it.
+const leaveSettings = () => { if (!$("options").hidden) openSettings(false); };
+const goTo = (id) => { leaveSettings(); show(id); };
+const resume = (id) => { leaveSettings(); return call("resume", id); };
+const create = () => { leaveSettings(); return window.pywebview.api.choose_folder(); };
 $("new").onclick = create;
 $("first").onclick = create;
-const openTerminal = () => call("terminal");
+const openTerminal = () => { leaveSettings(); return call("terminal"); };
 $("terminal").onclick = openTerminal;
 $("first-terminal").onclick = openTerminal;
 $("one").onclick = () => seeAll(false);
@@ -581,7 +585,7 @@ document.addEventListener("keydown", (event) => {
   const size = { "+": settings.font + 1, "=": settings.font + 1, "-": settings.font - 1, 0: 13 }[event.key];
   if (size) { event.preventDefault(); sizeText(size); }
   const agent = [...agents.keys()][Number(event.key) - 1];
-  if (agent) { event.preventDefault(); show(agent); }
+  if (agent) { event.preventDefault(); goTo(agent); }
 });
 new ResizeObserver(() => place()).observe($("terminals"));
 window.addEventListener("pywebviewready", listen, { once: true });
