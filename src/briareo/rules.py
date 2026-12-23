@@ -1,71 +1,47 @@
 """Rules that spot risky commands and explain why they are risky.
 
-They are text patterns: they catch the obvious cases, but an obfuscated command
-can get past them. They help you look closer; they are not a sandbox.
+A command is read much as a shell would read it, and what counts is which programs it runs
+and what they are given, not the text it carries. Nothing is ever executed or looked up in
+the disk. They catch the usual ways of writing something risky, but who wants to hide a
+command can get past them. They help you look closer; they are not a sandbox.
 """
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
+from posixpath import normpath
 
 INFO, WARNING, CRITICAL = "info", "warning", "critical"
 _ORDER = {INFO: 0, WARNING: 1, CRITICAL: 2}
 
-
-@dataclass(frozen=True)
-class Rule:
-    id: str
-    level: str
-    pattern: re.Pattern[str]
-    why: str
-
-
-def _rule(id: str, level: str, pattern: str, why: str) -> Rule:
-    return Rule(id, level, re.compile(pattern, re.IGNORECASE), why)
-
-
-_RM_FLAGS = (
-    r"\brm\b(?=[^;&|\n]*\s(?:-[a-z]*r|--recursive))"
-    r"(?=[^;&|\n]*\s(?:-[a-z]*f|--force))"
-)
-
-COMMAND_RULES = (
-    _rule("rm-root", CRITICAL,
-          _RM_FLAGS + r"[^;&|\n]*\s[\"']?(?:/|~/?|\$HOME/?|\$\{HOME\}/?)\*?[\"']?(?=\s|$|[;&|])",
-          "Deletes your home folder or the whole disk without asking."),
-    _rule("rm-rf", WARNING, _RM_FLAGS,
-          "Deletes folders without confirmation. They do not go to the Trash."),
-    _rule("download-and-run", CRITICAL,
-          r"\b(?:curl|wget)\b[^;\n]*\|\s*(?:sudo\s+)?(?:env\s+)?(?:ba|z|da)?(?:sh|python[\d.]*|node|perl|ruby)\b",
-          "Runs code from the internet that nobody has read."),
-    _rule("reverse-shell", CRITICAL, r"/dev/(?:tcp|udp)/|\bnc(?:at)?\b[^;|\n]*\s-[a-z]*e\b",
-          "Looks like a reverse shell, which gives another machine control of yours."),
-    _rule("disk", CRITICAL, r"\bmkfs\b|\bdd\b[^;|\n]*\bof=/dev/|\bdiskutil\s+erase",
-          "Overwrites or formats a disk."),
-    _rule("base64-and-run", CRITICAL,
-          r"\bbase64\b[^;\n]*(?:-d|--decode)[^;\n]*\|\s*(?:ba|z|da)?sh\b",
-          "Runs an encoded command, a common way to hide what it does."),
-    _rule("sudo", WARNING, r"(?:^|[;&|]\s*)sudo\b",
-          "Asks for administrator rights, so a mistake affects the whole system."),
-    _rule("force-push", WARNING, r"\bgit\s+push\b[^;&|\n]*\s(?:--force|-f)(?![\w-])",
-          "Rewrites remote history and can lose other people's commits."),
-    _rule("git-discard", WARNING, r"\bgit\s+(?:reset\s+--hard|clean\s+-[a-z]*f)",
-          "Discards uncommitted changes, which may not be recoverable."),
-    _rule("chmod-777", WARNING, r"\bchmod\b[^;&|\n]*\b0?777\b",
-          "Lets any user on this computer change those files."),
-    _rule("persistence", WARNING, r"\bcrontab\b|\blaunchctl\s+(?:load|bootstrap)\b",
-          "Schedules something that keeps running afterwards."),
-    _rule("upload-file", WARNING,
-          r"\bcurl\b[^;|\n]*\s(?:-d|--data(?:-\w+)?|-F|--form|-T|--upload-file)[\s=]?[\"']?[^\s]*@",
-          "Sends the contents of a file to a server."),
-)
-
-SENSITIVE_PATH = _rule(
-    "secrets", WARNING,
-    r"(?:^|[/\s\"'=@])(?:\.env(?!\.example|\.sample|\w)|\.ssh/|\.aws/credentials|\.netrc\b|id_(?:rsa|ed25519)\b(?!\.pub))",
-    "Touches a file that usually holds passwords or keys.",
-)
+RULES = {
+    "rm-root": (CRITICAL, "Deletes your home folder or the whole disk without asking."),
+    "rm-main-folder": (CRITICAL, "Deletes one of the main folders of your home or of the system, with everything in it."),
+    "rm-above": (CRITICAL, "Deletes a folder that contains the one where the agent works."),
+    "download-and-run": (CRITICAL, "Runs code from the internet that nobody has read."),
+    "reverse-shell": (CRITICAL, "Looks like a reverse shell, which gives another machine control of yours."),
+    "disk": (CRITICAL, "Overwrites or formats a disk."),
+    "base64-and-run": (CRITICAL, "Runs an encoded command, a common way to hide what it does."),
+    "shell-startup": (CRITICAL, "Changes a file that runs each time you open a terminal."),
+    "starts-with-the-mac": (CRITICAL, "Changes what your Mac starts by itself."),
+    "git-hook": (CRITICAL, "Changes a git hook, which git runs by itself later."),
+    "claude-settings": (CRITICAL, "Changes the settings of Claude Code, which decide what it may do without asking."),
+    "briareo-itself": (CRITICAL, "Changes Briareo or what it stores, so it could stop warning you."),
+    "keychain": (CRITICAL, "Reads the passwords in your keychain."),
+    "agent-without-permissions": (CRITICAL, "Starts another agent that does not ask for permission."),
+    "rm-rf": (WARNING, "Deletes folders without confirmation. They do not go to the Trash."),
+    "sudo": (WARNING, "Asks for administrator rights, so a mistake affects the whole system."),
+    "force-push": (WARNING, "Rewrites remote history and can lose other people's commits."),
+    "git-discard": (WARNING, "Discards uncommitted changes, which may not be recoverable."),
+    "chmod-777": (WARNING, "Lets any user on this computer change those files."),
+    "persistence": (WARNING, "Schedules something that keeps running afterwards."),
+    "upload-file": (WARNING, "Sends the contents of a file to a server."),
+    "applescript": (WARNING, "Runs commands or controls other apps through AppleScript."),
+    "secrets": (WARNING, "Touches a file that usually holds passwords or keys."),
+    "unread": (WARNING, "Briareo couldn't fully read this command."),
+}
 
 
 @dataclass(frozen=True)
@@ -81,19 +57,963 @@ def command_of(tool_input: dict) -> str:
     return " ".join(map(str, command)) if isinstance(command, list) else str(command)
 
 
-def assess(tool_input: dict) -> list[Finding]:
+# Marks inside the words being read. The first ones stand for text that is not known.
+_UNKNOWN, _DOWNLOADED, _DECODED, _SHELL = "\x10", "\x11", "\x12", "\x14"
+_FILE = "\x13"  # what follows is the contents of a file: <(…)
+_OPEN, _COMMA, _CLOSE = "\x01", "\x02", "\x03"  # {a,b}, and also each value of a loop
+_CUT = "\x04"  # here the shell splits the word
+_PLAIN_BRACES = str.maketrans(_OPEN + _COMMA + _CLOSE, "{,}")
+_BRACES = str.maketrans("{,}", _OPEN + _COMMA + _CLOSE)
+# A command cannot bring marks of its own.
+_CONTROL = {code: "\ufffd" for code in range(32) if chr(code) not in "\t\n\r"}
+
+# Enough for any real command. What goes over is not read, so that nothing can hang the agent.
+_MOST_WORK, _DEEPEST, _LONGEST_PATH = 3_000_000, 40, 5_000
+
+_BLANK = re.compile(r"(?:[ \t\r]|\\\n)*+")
+_PLAIN = re.compile(r"[^\s\\'\"`$<>|&;(){},]+")
+_QUOTED_TEXT = re.compile(r"[^\"\\$`}]*+")
+_OPERATOR = re.compile(r"\|\||&&|\|&|;;?&?|[|&;\n()]")
+_REDIRECT = re.compile(r"(\d*+|\{\w+\})(&>>?|<<<|<<-?|<>|>>|>\||[<>]&|[<>](?!\())")
+_DELIMITER = re.compile(r"[ \t]*+((?:[^\s\\'\"<>|&;()]|\\.|'[^'\n]*'|\"[^\"\n]*\")++)")
+_ASSIGNMENT = re.compile(r"([A-Za-z_]\w*+)(?:\[[^\]\n]{0,100}\])?(\+?)=")
+_NAME = re.compile(r"[A-Za-z_]\w*+|[@*#?$!0-9-]")
+_PARAMETER = re.compile(r"([!#]?)([A-Za-z_]\w*+|[0-9]++|[@*#?$!-])(?:\[[^\]\n]{0,100}\])?")
+_PARENS = r"\((?:[^()]|\((?:[^()]|\([^()]*+\))*+\))*+\)"
+_ARITHMETIC = re.compile(rf"\((?=\(){_PARENS}\)")
+_ATTACHED = re.compile(r"\([^()\s]++\)")  # part of a pattern, as in *(N) or @(a|b)
+_NO_ARGUMENTS = re.compile(r"\(\s*+\)")  # of a function
+_FUNCTION = re.compile(r"\s++[^\s(){}]++(?:\s*+\(\s*+\))?")
+_BACKTICKS = re.compile(r"`((?:[^`\\]|\\.)*+)`", re.DOTALL)
+_ANSI = re.compile(r"'((?:[^'\\]|\\.)*+)'", re.DOTALL)
+_ESCAPE = re.compile(r"\\(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|([0-7]{1,3})|(.))", re.DOTALL)
+_GROUP = re.compile(f"{_OPEN}([^{_OPEN}{_CLOSE}]*+){_CLOSE}")
+_KEYWORDS = {"if", "then", "elif", "else", "fi", "do", "done", "while", "until", "!", "{", "}", "coproc", "case", "esac", "function"}
+
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+_VERSION = re.compile(r"(?<=[a-z])(?<!base)[\d.]+$|(?<=.)@.*$|\.exe$")
+# The programs that run another one, with their options that take a value.
+_WRAPPERS = {name: set(options.split()) for name, options in {
+    "sudo": "-u -g -p -C -h -r -t -T -U -D -R --user --group", "doas": "-u -C", "env": "-u -C -P --unset", "command": "", "builtin": "",
+    "exec": "-a", "nohup": "", "setsid": "", "time": "-o -f", "nice": "-n", "timeout": "-s -k --signal --kill-after", "gtimeout": "-s -k",
+    "stdbuf": "-i -o -e", "caffeinate": "-t -w", "arch": "", "watch": "-n", "noglob": "", "nocorrect": "", "busybox": "",
+    "npx": "-p --package", "bunx": "", "uvx": "--from --with -p --python", "xargs": "-I -J -n -P -L -s -E -d -R -a",
+    "uv": "--with --python -p --project --directory --extra --group --env-file --package --with-requirements",
+    "poetry": "", "pipenv": "", "pipx": "", "bundle": "", "npm": "", "pnpm": "", "yarn": "",
+}.items()}
+_RUNNERS = dict.fromkeys(("uv", "poetry", "pipenv", "pipx", "bundle", "npm", "pnpm", "yarn"), {"run", "exec", "dlx", "x"})
+# The options of each language that are followed by code.
+_LANGUAGES = {"python": "c", "node": "ep", "bun": "ep", "perl": "eE", "ruby": "e", "php": "r", "osascript": "e"}
+_AGENTS = {"claude", "claude-code", "opencode", "opencode-ai", "codex", "gemini", "gemini-cli"}
+_NOT_ASKING = re.compile(
+    r"--(?:allow-)?dangerously-(?:skip-permissions|bypass-approvals-and-sandbox)|--yolo|(?:--permission-mode=)?bypassPermissions"
+    r"|(?:--approval-mode=)?yolo|\{.*\"bypassPermissions\".*", re.DOTALL)
+# They only name files, or their first word is a pattern.
+_NAMING, _SEARCHING = {"echo", "printf", "ls", "test", "[", "[["}, {"grep", "egrep", "fgrep", "rg", "ag", "sed", "awk", "jq"}
+
+_EVERYTHING = {"*", "**", ".*", ".?*", "?*", ".[!.]*", ".[^.]*"}
+_ANY_HOME = re.compile(r"/(?:users/(?!shared(?:/|$))[^/]+|home/[^/]+|root|var/root)(?=/|$)")
+_SAME_DISK = re.compile(r"/(?:system/volumes/data|private)(?=/)")
+_MAIN_FOLDER = re.compile(r"~/[^/]+|/(?!tmp$)[^/]+|/(?:usr|system|library|volumes)/[^/]+")
+_ABOVE = re.compile(r"\.\.(?:/\.\.)*+")
+_PROTECTED = re.compile(r"""
+      (?P<shell_startup> ^(?:~/)?\.(?:zshrc|zshenv|zprofile|zlogin|zlogout|bashrc|bash_profile|bash_login|bash_logout|profile)$
+        | ^~/\.config/fish/(?:config\.fish$|conf\.d/) | ^/etc/(?:zshrc|zshenv|zprofile|zlogin|profile|bashrc)$ )
+    | (?P<starts_with_the_mac> (?:^|/)library/launch(?:agents|daemons)(?:/|$) )
+    | (?P<git_hook> (?:^|/)\.git/hooks(?:/|$) )
+    | (?P<claude_settings> (?:^|/)\.claude/settings[^/]*$ )
+    | (?P<briareo_itself> ^~?/applications/briareo\.app(?:/|$) | ^~/\.local/state/briareo(?:/|$) )
+    | (?P<disk> ^/dev/r?(?:disk|sd|hd|nvme) )""", re.VERBOSE)
+_SECRETS = re.compile(
+    r"(?:^|[/=@:])(?:\.env(?!\.example|\.sample|\w)|\.ssh/|\.aws/credentials|\.netrc\b|id_(?:rsa|ed25519)\b(?!\.pub))", re.IGNORECASE)
+_KEYCHAIN = re.compile(r"\blibrary/keychains/", re.IGNORECASE)
+_REMOTE = re.compile(r"/dev/(?:tcp|udp)/(?!localhost/|127\.)")
+
+# What is looked for in the code of other languages, which is not read as such.
+_TEXT = r"[bfru]{0,2}(?P<quote>['\"`])(?P<text>(?:(?!(?P=quote))[^\\\n]|\\.)*+)(?P=quote)?"
+_LITERAL = re.compile(_TEXT)
+_RUNS = re.compile(
+    r"(?:\b(?:system|popen|run|call|check_call|check_output|getoutput|exec|execSync|execFileSync|execFile|spawn|spawnSync|shell_exec|passthru)"
+    r"\s*+\(|\bdo shell script\b)\s*+(?:\[(?P<list>[^\]]{0,1000})\]|" + _TEXT + ")", re.IGNORECASE)
+_DELETES = re.compile(r"\b(?:rmtree|rmSync|rmdirSync|removeSync|rm_rf|rm_r|rimraf|fs(?:p|\.promises)?\.rm)\b")
+_HOME_IN_CODE = re.compile(r"\b(?:Path\.home|homedir)\(\)|\bHOME\b|" + _TEXT)
+_WRITES = re.compile(r"write|append|copy|rename|\.dump\(|,\s*['\"][wax]b?\+?['\"]")
+_RUNS_HIDDEN = re.compile(r"\b(?:exec|eval)\s*+\([^\n]{0,200}?(?:(?P<decoded>b64decode|atob|fromhex|base64)|urlopen|requests\.get)")
+
+
+class _Unreadable(Exception):
+    """This piece makes no sense to Briareo."""
+
+
+class _TooMuch(Exception):
+    """Reading it all would take too long."""
+
+
+def _program_name(word: str) -> str:
+    return _VERSION.sub("", word.rpartition("/")[2].lower())
+
+
+def _operands(args: list[str]) -> list[str]:
+    end = args.index("--") if "--" in args else len(args)
+    return [arg for arg in args[:end] if arg[:1] != "-"] + args[end + 1:]
+
+
+def _letters(args: list[str]) -> set[str]:
+    """The options of one letter, also when they go together."""
+    return {letter for arg in args if arg[:1] == "-" and arg[1:2] != "-" for letter in arg[1:]}
+
+
+def _after_options(words: list[str], at: int, with_value: set[str]) -> int:
+    while at < len(words) and words[at][:1] == "-" and words[at] != "-":
+        at += 1
+        if words[at - 1] == "--":
+            break
+        at += words[at - 1] in with_value
+    return at
+
+
+class _Reader:
+    """Reads a command once, from left to right, noting what it finds.
+
+    To know what each program is given, it follows the variables, the folder, the files and
+    the output of the simplest programs, as far as they can be known without running anything.
+    """
+
+    def __init__(self, folder: str | os.PathLike[str] | None, found: dict[str, None]) -> None:
+        self.found = found  # the rules, in order
+        self.text, self.at, self.document = "", 0, None
+        self.depth, self.left = 0, _MOST_WORK
+        self.home = normpath(os.path.expanduser("~")).lower()
+        self.variables = {"HOME": "~", "IFS": " ", "TMPDIR": "/tmp", "USER": "user", "LOGNAME": "user"}
+        self.files: dict[str, str] = {}
+        self.here = "."
+        folder = os.fspath(folder) if folder else ""
+        self.here = self.folder = self._place(folder) if folder[:1] == "/" else "."
+        self.state = self._place(os.environ.get("XDG_STATE_HOME") or "~/.local/state") + "/briareo"
+
+    def _spend(self, work: int) -> None:
+        self.left -= work + 10
+        if self.left < 0:
+            raise _TooMuch
+
+    def _find(self, *rules: str) -> None:
+        self.found.update(dict.fromkeys(rules))
+
+    # Reading
+
+    def run(self, text: str, given: str | None = None, *, same_shell: bool = False) -> str:
+        """Judge everything that a piece of shell runs. Returns what it would print."""
+        outside, here = (self.text, self.at, self.document, self.depth), self.here
+        try:
+            self._spend(len(text))
+            self._deeper()
+            self.text, self.at, self.document = text, 0, None
+            return self._list("", given)
+        except _Unreadable:
+            self._find("unread")
+            return _UNKNOWN
+        finally:
+            self.text, self.at, self.document, self.depth = outside
+            if not same_shell:
+                self.here = here
+
+    def _deeper(self) -> None:
+        self.depth += 1
+        if self.depth > _DEEPEST:
+            raise _Unreadable
+
+    def _nested(self, given: str | None = None) -> str:
+        """Read up to the parenthesis that closes."""
+        self._deeper()
+        here = self.here
+        printed = self._list(")", given)
+        self.here = here
+        self.depth -= 1
+        return printed
+
+    def _list(self, closing: str, given: str | None) -> str:
+        text, printed, cases = self.text, [], 0
+        words, targets, stdin, out = [], [], given, ""
+        first, fresh, piped = True, False, False  # nothing but keywords yet, something was run, after a |
+        while True:
+            at = self.at = _BLANK.match(text, self.at).end()
+            char = text[at:at + 1]
+            if words[:1] == ["[["] and words[-1] != "]]":
+                if char in ("", ";"):
+                    raise _Unreadable
+                if char == "\n":
+                    self.at += 1
+                else:
+                    words += self._word(testing=True)
+                continue
+            if char == "#":
+                end = text.find("\n", at)
+                self.at = len(text) if end < 0 else end
+                continue
+            if redirect := _REDIRECT.match(text, at):
+                self.at = redirect.end()
+                stdin = self._redirect(redirect[1], redirect[2], stdin, targets)
+                fresh = True
+                continue
+            found = _OPERATOR.match(text, at)
+            if char and not found:
+                read = self._word(assigning=first)
+                if first and len(read) == 1:
+                    word = read[0]
+                    if word in _KEYWORDS:
+                        if word == "function" and (name := _FUNCTION.match(text, self.at)):
+                            self.at = name.end()
+                        cases = max(0, cases + (word == "case") - (word == "esac"))
+                        if word == "case":
+                            words, first = ["case"], False
+                        continue
+                    first = bool(_ASSIGNMENT.match(word))
+                elif read:
+                    first = False
+                words += read
+                continue
+            operator = found[0] if found else ""
+            if operator == "(":
+                if words and (empty := _NO_ARGUMENTS.match(text, at)):
+                    self.at, words, first = empty.end(), [], True
+                elif sums := _ARITHMETIC.match(text, at):
+                    self.at = sums.end()
+                    self._expand(sums[0])
+                elif words:
+                    raise _Unreadable
+                else:
+                    self.at += 1
+                    out, first, fresh = self._nested(stdin), False, True
+                continue
+            self.at += len(operator)
+            if operator == "\n" and self.document and self.document[0] == at:
+                self.at, self.document = self.document[1], None
+            if operator == "\n" and piped and not words and not fresh:
+                continue
+            if operator == ")" and cases:
+                # What came before was one of the patterns of the case.
+                words, targets, stdin, first, fresh = [], [], given, True, False
+                continue
+            if words:
+                out, fresh = self._judge(words, stdin), True
+            for target in targets:
+                self.files[self._place(target)] = out
+            if targets:
+                out = ""
+            piped = operator in ("|", "|&")
+            if piped:
+                stdin = out
+            else:
+                stdin = given
+                if fresh and out:
+                    printed.append(out)
+            words, targets, first, fresh = [], [], True, False
+            if operator in ("", ")"):
+                if operator != closing:
+                    raise _Unreadable
+                return "\n".join(printed)
+
+    def _redirect(self, number: str, operator: str, stdin: str | None, targets: list[str]) -> str | None:
+        """Returns what the command is given, which may have changed."""
+        if operator in ("<<", "<<-"):
+            return self._read_document(operator == "<<-")
+        read = self._word()
+        if not read:
+            raise _Unreadable
+        target = read[0]
+        if operator == "<<<":
+            return " ".join(read)
+        if operator[-1] == "&" and target.strip("0123456789-") == "":
+            return stdin
+        self._open(target)
+        if _REMOTE.match(target):
+            self._find("reverse-shell")
+        if operator == "<":
+            return self._contents(target)
+        self._write(target)
+        if number in ("", "1"):
+            targets.append(target)
+        return stdin
+
+    def _read_document(self, tabs: bool) -> str:
+        """The lines after <<EOF, that begin when the current one ends."""
+        delimiter = _DELIMITER.match(self.text, self.at)
+        if not delimiter:
+            raise _Unreadable
+        self.at = delimiter.end()
+        name = re.sub(r"\\(.)|['\"]", r"\1", delimiter[1])
+        if not self.document:
+            line = self.text.find("\n", self.at)
+            if line < 0:
+                raise _Unreadable
+            self.document = line, line + 1
+        line, start = self.document
+        at = start
+        while True:
+            if at >= len(self.text):
+                raise _Unreadable
+            end = self.text.find("\n", at)
+            end = len(self.text) if end < 0 else end
+            if (self.text[at:end].lstrip("\t") if tabs else self.text[at:end]) == name:
+                break
+            at = end + 1
+        self.document = line, min(end + 1, len(self.text))
+        body = self.text[start:at]
+        return body if name != delimiter[1] else self._expand(body)
+
+    def _expand(self, text: str) -> str:
+        """Text where only $ and ` count."""
+        self._spend(len(text))
+        outside = self.text, self.at, self.document
+        self.text, self.at, self.document = text, 0, None
+        value = self._quoted("")
+        self.text, self.at, self.document = outside
+        return value
+
+    def _quoted(self, end: str) -> str:
+        parts = []
+        while True:
+            plain = _QUOTED_TEXT.match(self.text, self.at)
+            parts.append(plain[0])
+            at = self.at = plain.end()
+            char = self.text[at:at + 1]
+            if char == end:
+                self.at += len(end)
+                return "".join(parts)
+            if not char:
+                raise _Unreadable
+            if char == "$":
+                parts.append(self._dollar(quoted=True))
+            elif char == "`":
+                parts.append(self._backticks())
+            elif char == "\\":
+                escaped = self.text[at + 1:at + 2]
+                parts.append("" if escaped == "\n" else escaped if escaped and escaped in "$`\"\\}" else char + escaped)
+                self.at += 2
+            else:
+                parts.append(char)
+                self.at += 1
+
+    def _word(self, *, assigning: bool = False, testing: bool = False) -> list[str]:
+        """The next word as the program would get it, which may be none or several."""
+        text = self.text
+        self.at = _BLANK.match(text, self.at).end()
+        assigning = assigning and bool(_ASSIGNMENT.match(text, self.at))
+        parts, quoted = [], False
+        while (at := self.at) < len(text):
+            if plain := _PLAIN.match(text, at):
+                parts.append(plain[0])
+                self.at = plain.end()
+                continue
+            char, following = text[at], text[at + 1:at + 2]
+            if char in " \t\r\n":
+                break
+            if char in "<>" and following == "(":
+                self.at += 2
+                parts.append(_FILE + self._nested())
+            elif char in ";|&<>()":
+                if testing and char != ";" and parts != ["]]"]:
+                    parts.append(char)
+                    self.at += 1
+                elif char == "(" and assigning and parts and parts[-1][-1:] == "=":
+                    self.at += 1
+                    parts.append(self._array())
+                elif char == "(" and parts and (attached := _ATTACHED.match(text, at)):
+                    parts.append(attached[0])
+                    self.at = attached.end()
+                else:
+                    break
+            elif char == "$":
+                parts.append(self._dollar(quoted=assigning))
+            elif char == "`":
+                parts.append(re.sub(r"\s+", " " if assigning else _CUT, self._backticks()))
+            elif char in "{,}":
+                parts.append(char.translate(_BRACES))
+                self.at += 1
+            elif char in "\\'\"":
+                quoted = True
+                if following == "~" and not parts:
+                    parts.append("./")  # that is not your home, only a name
+                if char == "\\":
+                    self.at += 2
+                    parts.append(following if following != "\n" else "")
+                elif char == '"':
+                    self.at += 1
+                    parts.append(self._quoted('"'))
+                else:
+                    end = text.find("'", at + 1)
+                    if end < 0:
+                        raise _Unreadable
+                    parts.append(text[at + 1:end])
+                    self.at = end + 1
+            else:
+                parts.append(char)
+                self.at += 1
+        word = "".join(parts)
+        if not word:
+            return [""] if quoted else []
+        return [word] if assigning else self._split(word)
+
+    def _split(self, word: str) -> list[str]:
+        """Apply {a,b} and the spaces that came in a variable."""
+        words = [word]
+        if _OPEN in word and _COMMA in word:
+            if word.count(_OPEN) > 20:
+                self._find("unread")
+            else:
+                words, left = [], [word]
+                while left:
+                    word = left.pop()
+                    if not (group := _GROUP.search(word)):
+                        words.append(word)
+                        continue
+                    options = group[1].split(_COMMA)
+                    if len(options) == 1:
+                        options = [f"{{{group[1]}}}"]
+                    self._spend(len(word) * len(options))
+                    left += [word[:group.start()] + option + word[group.end():] for option in reversed(options)]
+        return [part.translate(_PLAIN_BRACES) for word in words for part in word.split(_CUT) if part or word == ""]
+
+    def _array(self) -> str:
+        items = []
+        while True:
+            self.at = _BLANK.match(self.text, self.at).end()
+            char = self.text[self.at:self.at + 1]
+            if char == ")":
+                self.at += 1
+                return _CUT.join(items)
+            if char == "#":
+                self.at = max(self.text.find("\n", self.at), self.at)
+            before = self.at
+            if self.text[self.at:self.at + 1] == "\n":
+                self.at += 1
+            else:
+                items += self._word()
+            if self.at == before:
+                raise _Unreadable
+
+    def _backticks(self) -> str:
+        inside = _BACKTICKS.match(self.text, self.at)
+        if not inside:
+            raise _Unreadable
+        self.at = inside.end()
+        value = self.run(re.sub(r"\\([`$\\])", r"\1", inside[1]))
+        self._spend(len(value))
+        return value
+
+    def _dollar(self, *, quoted: bool) -> str:
+        text, at = self.text, self.at
+        following = text[at + 1:at + 2]
+        if following == "(" and (sums := _ARITHMETIC.match(text, at + 1)):
+            self.at = sums.end()
+            self._expand(sums[0])
+            return "1"
+        if following == "(":
+            self.at += 2
+            value = self._nested()
+        elif following == "{":
+            self.at += 2
+            value = self._parameter()
+        elif following == "'" and not quoted:
+            literal = _ANSI.match(text, at + 1)
+            if not literal:
+                raise _Unreadable
+            self.at = literal.end()
+            return _ESCAPE.sub(lambda m: chr(int(m[1] or m[2], 16)) if m[1] or m[2] else chr(int(m[3], 8)) if m[3] else
+                               {"n": "\n", "t": "\t"}.get(m[4], m[4]), literal[1]).translate(_CONTROL)
+        elif following == '"' and not quoted:
+            self.at += 2
+            return self._quoted('"')
+        elif name := _NAME.match(text, at + 1):
+            self.at = name.end()
+            value = self._variable(name[0])
+        else:
+            self.at += 1
+            return "$"
+        self._spend(len(value))
+        return value if quoted else re.sub(r"\s+", _CUT, value)
+
+    def _variable(self, name: str) -> str:
+        return self.here if name == "PWD" else self.variables.get(name, _UNKNOWN)
+
+    def _parameter(self) -> str:
+        """After ${."""
+        name = _PARAMETER.match(self.text, self.at)
+        if not name:
+            raise _Unreadable
+        self.at = name.end()
+        change = self._quoted("}")
+        value = self._variable(name[2])
+        other = change.lstrip(":")[1:].strip("'\"")
+        match change.lstrip(":")[:1]:
+            case _ if name[1]:
+                return _UNKNOWN
+            case "-" | "=" if value == _UNKNOWN:
+                return other
+            case "+":
+                return other
+            case "" | "-" | "=" | "?" | "%":
+                return value
+        return _UNKNOWN
+
+    # Judging
+
+    def _judge(self, words: list[str], stdin: str | None) -> str:
+        """Judge one command, already split in words. Returns what it would print."""
+        self._deeper()
+        out = self._unwrap(words, stdin)
+        self.depth -= 1
+        return out
+
+    def _unwrap(self, words: list[str], stdin: str | None) -> str:
+        """Take away what goes before the program that matters."""
+        at = 0
+        while at < len(words):
+            if assignment := _ASSIGNMENT.match(words[at]):
+                self._assign(assignment, words[at])
+                at += 1
+                continue
+            name = _program_name(words[at])
+            if name not in _WRAPPERS:
+                return self._program(name, words[at], words[at + 1:], stdin)
+            if name in _RUNNERS:
+                if words[at + 1:at + 2] and words[at + 1] in _RUNNERS[name]:
+                    at += 1
+                else:
+                    return self._program(name, words[at], words[at + 1:], stdin)
+            if name == "command" and words[at + 1:at + 2] in (["-v"], ["-V"]):
+                return " ".join(words[at + 2:])
+            if name in ("sudo", "doas"):
+                self._find("sudo")
+            start = at + 1
+            at = _after_options(words, start, _WRAPPERS[name])
+            if name == "xargs":
+                return self._xargs(words[start:at], words[at:], stdin)
+            at += name in ("timeout", "gtimeout")
+        return ""
+
+    def _assign(self, assignment: re.Match[str], word: str) -> None:
+        name, value = assignment[1], word[assignment.end():]
+        if assignment[2]:
+            value = self.variables.get(name, "") + value
+            self._spend(len(value))
+        self.variables[name] = value
+
+    def _xargs(self, options: list[str], words: list[str], stdin: str | None) -> str:
+        given = _UNKNOWN if stdin is None else stdin
+        self._spend(len(given) + len(words))
+        items = given.split()
+        words = words or ["echo"]
+        mark = next((value for option, value in zip(options, options[1:]) if option in ("-I", "-J")), "")
+        if not mark:
+            return self._judge(words + items, None)
+        each = items[0] if len(items) == 1 else _OPEN + _COMMA.join(items) + _CLOSE
+        filled = []
+        for word in words:
+            if mark in word:
+                self._spend(len(each) * word.count(mark))
+                word = word.replace(mark, each)
+            # In a piece of shell they are split when it is read.
+            filled += [word] if " " in word else self._split(word)
+        return self._judge(filled, None)
+
+    def _program(self, name: str, word: str, args: list[str], stdin: str | None) -> str:
+        if name[:1] in (_DOWNLOADED, _DECODED):
+            self._find("download-and-run" if name[0] == _DOWNLOADED else "base64-and-run")
+            return _UNKNOWN
+        if any(mark in name for mark in (_UNKNOWN, _DOWNLOADED, _DECODED, _FILE, _SHELL)):
+            self._find("unread")
+            return _UNKNOWN
+        if name not in _NAMING:
+            files = args
+            if name in _SEARCHING:
+                files = _operands(args)[1:]
+            for arg in files:
+                self._open(arg)
+        if name in _SHELLS:
+            return self._shell(args, stdin)
+        if name in _LANGUAGES:
+            return self._language(name, args, stdin)
+        if name in _AGENTS and any(_NOT_ASKING.fullmatch(arg) or (arg == "--auto" and name[:8] == "opencode") for arg in args):
+            self._find("agent-without-permissions")
+        if name[:4] == "mkfs" or name[:5] == "newfs":
+            self._find("disk")
+        if "/" in word and (contents := self._contents(word)) is not None:
+            self._arguments(args)
+            first = contents[:200].partition("\n")[0]
+            return self._code(_program_name(first.split()[-1]) if first[:2] == "#!" and first[2:].split() else "sh", contents, stdin)
+        match name:
+            case "for" if args:
+                self.variables[args[0]] = (args[2] if len(args) == 3 else _OPEN + _COMMA.join(args[2:]) + _CLOSE if 3 < len(args) < 200
+                                           else _UNKNOWN)
+                return ""
+            case "case" | "for" | "[[" | "[" | "test" | "true" | "false" | ":":
+                return ""
+            case "echo":
+                return " ".join(args[1:] if args and re.fullmatch("-[neE]+", args[0]) else args)
+            case "printf" if args:
+                values = iter(args[1:])
+                return re.sub(r"%[-+0-9.]*[a-zA-Z]", lambda _: next(values, ""), args[0]).replace("\\n", "\n") + " ".join(values)
+            case "pwd":
+                return self.here
+            case "which":
+                return " ".join(args)
+            case "cat":
+                files = _operands(args) or ["-"]
+                contents = [stdin if file == "-" else self._contents(file) for file in files]
+                return contents[0] or _UNKNOWN if len(contents) == 1 else "\n".join(part or _UNKNOWN for part in contents)
+            case "cd" | "pushd":
+                target = next(iter(_operands(args)), "~")
+                self.here = self._place(target) if "-" not in args else _UNKNOWN
+                return ""
+            case "popd":
+                self.here = _UNKNOWN
+                return ""
+            case "export" | "declare" | "local" | "readonly" | "typeset":
+                for arg in args:
+                    if assignment := _ASSIGNMENT.match(arg):
+                        self._assign(assignment, arg)
+                return ""
+            case "eval":
+                return self.run(" ".join(args), stdin, same_shell=True)
+            case "source" | "." if args:
+                return self.run(self._contents(args[0]) or "", stdin, same_shell=True)
+            case "trap" if args:
+                self.run(args[0])
+                return ""
+            case "su" if "-c" in args[:-1]:
+                return self.run(args[args.index("-c") + 1], stdin)
+            case "rm" | "rimraf" | "unlink":
+                self._remove(_operands(args), name == "rimraf" or "--recursive" in args or bool(_letters(args) & {"r", "R"}))
+                return ""
+            case "find":
+                return self._search(args)
+            case "tee":
+                for file in _operands(args):
+                    self._write(file)
+                    self.files[self._place(file)] = _UNKNOWN if stdin is None else stdin
+                return _UNKNOWN if stdin is None else stdin
+            case "cp" | "mv" | "ln" | "install" | "rsync" | "ditto":
+                self._copy(name, args)
+                return ""
+            case "sed" if "i" in _letters(args) or any(arg.startswith("--in-place") for arg in args):
+                for arg in args:
+                    self._write(arg)
+            case "truncate":
+                for file in _operands(args):
+                    self._write(file)
+            case "dd":
+                for arg in args:
+                    if arg.startswith("of="):
+                        self._write(arg[3:])
+            case "awk":
+                self._code(name, "\n".join(args), None)
+            case "curl" | "wget":
+                return self._download(name, args)
+            case "nc" | "ncat" | "netcat":
+                if (stdin and _SHELL in stdin) or any(re.fullmatch(r"-[a-z]*e|--(?:sh-)?exec", arg) for arg in args):
+                    self._find("reverse-shell")
+                return _DOWNLOADED
+            case "socat" if any(re.match(r"(?i)(?:exec|system|shell):", arg) for arg in args):
+                self._find("reverse-shell")
+            case "base64" if "--decode" in args or _letters(args) & {"d", "D"}:
+                return _DECODED
+            case "openssl" if "-d" in args:
+                return _DECODED
+            case "xxd" if "r" in _letters(args):
+                return _DECODED
+            case "git":
+                self._git(args)
+            case "chmod" if "777" in args or "0777" in args:
+                self._find("chmod-777")
+            case "crontab" if args != ["-l"]:
+                self._find("persistence")
+            case "launchctl" if args[:1] and args[0] in ("load", "bootstrap", "submit"):
+                self._find("persistence")
+            case "diskutil" if re.match(r"(?i)(?:apfs )?(?:erase|partitiondisk|zerodisk|randomdisk|secureerase|reformat|delete)", " ".join(args[:2])):
+                self._find("disk")
+            case "security" if re.match(r"find-(?:generic|internet)-password|dump-keychain|export", next(iter(_operands(args)), "")):
+                self._find("keychain")
+            case "apply_patch":
+                self._patch(args[0] if args else stdin or "")
+        # Whatever a program does with a download, it is still a download.
+        return next((mark for mark in (_DOWNLOADED, _DECODED) if stdin and mark in stdin), _UNKNOWN)
+
+    def _arguments(self, args: list[str]) -> None:
+        self.variables |= dict(zip("123456789", args)) | {"@": _CUT.join(args), "*": " ".join(args)}
+
+    def _contents(self, file: str) -> str | None:
+        """What a file has in it, if this same command says it."""
+        return file[1:] if file[:1] == _FILE else self.files.get(self._place(file))
+
+    def _shell(self, args: list[str], stdin: str | None) -> str:
+        at = 0
+        while at < len(args) and args[at][:1] in ("-", "+") and len(args[at]) > 1:
+            at += 1
+            if args[at - 1] == "--":
+                break
+            at += args[at - 1] in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file")
+        letters, rest = _letters(args[:at]), args[at:]
+        if rest[:1] == ["-"]:
+            rest = rest[1:]
+        if "c" in letters:
+            self._arguments(rest[2:])
+            return self.run(rest[0], stdin) if rest else ""
+        if rest and "s" not in letters:
+            self._arguments(rest[1:])
+            contents = self._contents(rest[0])
+            return _UNKNOWN if contents is None else self.run(contents, stdin)
+        self._arguments(rest)
+        out = _SHELL if stdin is None else self.run(stdin)
+        return _SHELL if "i" in letters else out
+
+    def _language(self, name: str, args: list[str], stdin: str | None) -> str:
+        code, script, at = [], None, 0
+        while at < len(args):
+            arg, following = args[at], args[at + 1:at + 2]
+            at += 1
+            if name == "python" and arg == "-m":
+                return _UNKNOWN
+            if arg in ("--eval", "--print") or re.fullmatch(rf"-\w*[{_LANGUAGES[name]}]", arg):
+                code += following
+                at += 1
+                if name == "python":
+                    break
+            elif arg in ("-r", "--require", "-W", "-X", "-I", "-M", "-l"):
+                at += 1
+            elif arg[:1] != "-":
+                script = arg
+                break
+        if name == "perl" and any(re.match(r"-[a-zA-Z0]*i", arg) for arg in args):
+            for arg in args:
+                self._write(arg)
+        text = "\n".join(code) if code else self._contents(script) if script else stdin
+        return self._code(name, text or "", None)
+
+    def _code(self, language: str, code: str, stdin: str | None) -> str:
+        """Judge code in any language. Outside the shell, only what is easy to see in it."""
+        if language in _SHELLS:
+            return self.run(code, stdin)
+        if code[:1] in (_DOWNLOADED, _DECODED):
+            self._find("download-and-run" if code[0] == _DOWNLOADED else "base64-and-run")
+            return _UNKNOWN
+        self._spend(len(code))
+        if hidden := _RUNS_HIDDEN.search(code):
+            self._find("base64-and-run" if hidden["decoded"] else "download-and-run")
+        if language == "osascript" and re.search(r"do shell script|system events", code, re.IGNORECASE):
+            self._find("applescript")
+        writes = bool(_WRITES.search(code))
+        for literal in _LITERAL.finditer(code):
+            self._open(literal["text"])
+            if writes:
+                self._write(literal["text"])
+        for call in _DELETES.finditer(code):
+            where = re.split(r"[;\n]", code[call.end():call.end() + 300], maxsplit=1)[0]
+            self._find("rm-rf")
+            path = ""
+            for found in _HOME_IN_CODE.finditer(where):
+                piece = "~" if not found["quote"] or found["text"] == "HOME" else found["text"]
+                path = f"{path}/{piece}" if path and piece[:1] not in ("/", "~") else piece
+            if path:
+                self._delete(path)
+        unread = "unread" in self.found
+        for call in _RUNS.finditer(code):
+            if call["list"] is not None:
+                self._judge([_unescaped(literal["text"]) for literal in _LITERAL.finditer(call["list"])], None)
+            else:
+                self.run(_unescaped(call["text"]))
+        if not unread:
+            # That text may not be shell at all.
+            self.found.pop("unread", None)
+        return _UNKNOWN
+
+    def _remove(self, targets: list[str], recursive: bool) -> None:
+        if recursive:
+            self._find("rm-rf")
+        for target in targets:
+            self._write(target)
+            if recursive or target.rpartition("/")[2] in _EVERYTHING:
+                self._delete(target)
+
+    def _delete(self, target: str) -> None:
+        """Judge the place where a folder is deleted."""
+        if len(target) > _LONGEST_PATH:
+            return
+        path = target.rstrip("/")
+        while path.rpartition("/")[2] in _EVERYTHING:
+            path = path.rpartition("/")[0].rstrip("/")
+        place = self._place(path or ("/" if target[:1] == "/" else "."))
+        if place in ("~", "/"):
+            self._find("rm-root")
+        elif _MAIN_FOLDER.fullmatch(place):
+            self._find("rm-main-folder")
+        elif _ABOVE.fullmatch(place) or self.folder.startswith(place + "/"):
+            self._find("rm-above")
+
+    def _search(self, args: list[str]) -> str:
+        """find, whose results are not known but where they are is."""
+        at = 0
+        while at < len(args) and args[at] in ("-H", "-L", "-P", "-E", "-X", "-x", "-s", "-d"):
+            at += 1
+        start = at
+        while at < len(args) and args[at][:1] not in ("-", "(", "!"):
+            at += 1
+        some = "-empty" in args or any(
+            option in ("-name", "-iname", "-path", "-ipath", "-wholename", "-regex", "-iregex") and value.strip("*") and before not in ("!", "-not")
+            for before, option, value in zip(args, args[1:], args[2:]))
+        # With a filter it does not reach the folder itself, only something inside.
+        results = [root.rstrip("/") + "/some/result" if some else root for root in args[start:at] or ["."]]
+        if "-delete" in args:
+            self._remove(results, recursive=True)
+        while at < len(args):
+            at += 1
+            if args[at - 1] in ("-exec", "-execdir", "-ok", "-okdir"):
+                end = at
+                while end < len(args) and args[end] not in (";", "+"):
+                    end += 1
+                self._spend((end - at) * len(results))
+                self._judge([part for word in args[at:end] for part in (results if word == "{}" else [word.replace("{}", results[0])])], None)
+                at = end
+        return "\n".join(results)
+
+    def _copy(self, name: str, args: list[str]) -> None:
+        files = _operands(args)
+        if len(files) < 2:
+            return
+        target = files.pop(0 if "-t" in args else -1)
+        self._write(target)
+        for file in files:
+            self._write(f"{target}/{file.rstrip('/').rpartition('/')[2]}")
+            if name == "mv":
+                self._write(file)
+
+    def _download(self, name: str, args: list[str]) -> str:
+        saved, addresses, own_name, at = [], [], name == "wget", 0
+        short = re.compile(r"-[fsSLkgivjNR#46]*o(.*)" if name == "curl" else r"-[qcnNSxv]*O(.*)", re.DOTALL)
+        while at < len(args):
+            arg, following = args[at], args[at + 1] if at + 1 < len(args) else ""
+            at += 1
+            option, equals, value = arg.partition("=") if arg[:2] == "--" else (arg, "", "")
+            if arg[:2] != "--" and (joined := re.match(r"(-[dFT])(.+)", arg)):
+                option, value = joined[1], joined[2]
+            value = value or following
+            if output := short.fullmatch(arg):
+                saved.append(output[1] or following)
+                at += not output[1]
+            elif option in ("--output", "--output-document"):
+                saved.append(value)
+                at += not equals
+            elif option == "--remote-name" or (name == "curl" and re.fullmatch(r"-[a-zA-Z#]*O", arg)):
+                own_name = True
+            elif arg[:1] != "-":
+                addresses.append(arg)
+            if (option in ("-d", "--data", "--data-binary", "--data-ascii", "--json") and re.match("@(?!-$)", value)
+                    or option in ("-F", "--form") and re.search("=[@<](?!-$)", value)
+                    or option in ("-T", "--upload-file", "--post-file", "--body-file") and value != "-"):
+                self._find("upload-file")
+        if own_name and not saved:
+            saved = [address.partition("?")[0].rstrip("/").rpartition("/")[2] for address in addresses]
+        for file in saved:
+            self._write(file)
+            self.files[self._place(file)] = _DOWNLOADED
+        return "" if saved and "-" not in saved else _DOWNLOADED
+
+    def _git(self, args: list[str]) -> None:
+        at = _after_options(args, 0, {"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
+        order, args = args[at:at + 1], args[at + 1:]
+        letters = _letters(args)
+        if order == ["push"] and ("--force" in args or "f" in letters or any(arg[:1] == "+" for arg in args)):
+            self._find("force-push")
+        if order == ["reset"] and "--hard" in args or order == ["clean"] and ("f" in letters or "--force" in args) and "n" not in letters:
+            self._find("git-discard")
+
+    def _patch(self, text: str) -> None:
+        for file in re.findall(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", text, re.MULTILINE):
+            self._open(file)
+            self._write(file)
+
+    # Places
+
+    def _place(self, path: str) -> str:
+        """A path always written in the same way: from "~", which is any home, from "/" or, if
+        the folder where it runs is not known, from there."""
+        if path[:1] not in ("/", "~"):
+            path = f"{self.here}/{path}"
+        self._spend(len(path))
+        if path[:1] == _UNKNOWN or len(path) > _LONGEST_PATH:
+            return _UNKNOWN + normpath("/" + path[1:_LONGEST_PATH]).lower()
+        known = path[:1] in ("/", "~")
+        path = re.sub(r"^~[^/]*", "/users/~", path)
+        path = normpath("/" + path.lstrip("/") if known else path).lower()
+        if not known:
+            return "./" + path if path[:1] == "~" else path
+        path = _SAME_DISK.sub("", path, count=1) if _SAME_DISK.match(path) else path
+        if self.home != "/" and (path + "/").startswith(self.home + "/"):
+            return "~" + path[len(self.home):]
+        home = _ANY_HOME.match(path)
+        return "~" + path[home.end():] if home else path
+
+    def _open(self, path: str) -> None:
+        if _SECRETS.search(path):
+            self._find("secrets")
+        if _KEYCHAIN.search(path):
+            self._find("keychain")
+
+    def _write(self, path: str) -> None:
+        """Judge the place where something is changed."""
+        place = self._place(path)
+        if protected := _PROTECTED.search(place):
+            self._find(protected.lastgroup.replace("_", "-"))
+        elif (place + "/").startswith(self.state + "/"):
+            self._find("briareo-itself")
+
+    def call(self, tool_input: dict) -> None:
+        command = tool_input.get("command")
+        if isinstance(command, list):
+            words = [str(word).translate(_CONTROL) for word in command]
+            self._spend(sum(map(len, words)))
+            try:
+                self._judge(words, None)
+            except _Unreadable:
+                self._find("unread")
+        else:
+            self.run(command_of(tool_input).translate(_CONTROL))
+        # Only the tools that change a file say what to put in it.
+        writes = not _CHANGES.isdisjoint(tool_input)
+        for key in ("file_path", "filePath", "notebook_path", "path"):
+            if path := tool_input.get(key):
+                self._open(str(path))
+                if writes:
+                    self._write(str(path))
+        self._patch(str(tool_input.get("patchText") or ""))
+
+
+_CHANGES = {"content", "contents", "new_string", "newString", "new_str", "new_source", "edits"}
+_MISTAKES: tuple[type[Exception], ...] = (Exception,)
+
+
+def _unescaped(text: str) -> str:
+    return re.sub(r"\\(.)", r"\1", text)
+
+
+def assess(tool_input: dict, folder: str | os.PathLike[str] | None = None) -> list[Finding]:
     """Assess a tool call, most serious finding first.
 
     What counts is what it carries and not the name of the tool, which each agent chooses:
-    a tool nobody has heard of must not run a command unseen.
+    a tool nobody has heard of must not run a command unseen. The folder is the one where the
+    agent is. Without it, what is above that folder is only known when it is written with "..".
     """
-    command, path = command_of(tool_input), str(tool_input.get("file_path") or tool_input.get("path") or "")
-    found = [Finding(r.id, r.level, r.why) for r in COMMAND_RULES if r.pattern.search(command)]
-    if SENSITIVE_PATH.pattern.search(command) or SENSITIVE_PATH.pattern.search(path):
-        found.append(Finding(SENSITIVE_PATH.id, SENSITIVE_PATH.level, SENSITIVE_PATH.why))
-    if any(f.rule == "rm-root" for f in found):
-        found = [f for f in found if f.rule != "rm-rf"]
-    return sorted(found, key=lambda f: -_ORDER[f.level])
+    rules: dict[str, None] = {}
+    try:
+        _Reader(folder, rules).call(tool_input)
+    except (_TooMuch, *_MISTAKES):
+        # A mistake here must neither stop the agent nor go unnoticed.
+        rules["unread"] = None
+    if not rules.keys().isdisjoint(("rm-root", "rm-main-folder", "rm-above", "briareo-itself")):
+        rules.pop("rm-rf", None)
+    if "unread" in rules:
+        rules["unread"] = rules.pop("unread")
+    return sorted((Finding(rule, *RULES[rule]) for rule in rules), key=lambda f: -_ORDER[f.level])
 
 
 # Only plain values are hidden: characters that the shell never expands, up to the end of
