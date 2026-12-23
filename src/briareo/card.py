@@ -16,6 +16,7 @@ from .rules import command_of, critical_parts
 
 MOST_TEXT = 100_000
 MOST_LINES = 5_000
+MOST_PATH = 5_000
 # Fewer than these can be seen as they are.
 BLANK_LINES = 3
 SPACES = 40
@@ -48,12 +49,16 @@ def whole(tool_input: dict, folder: str | os.PathLike[str] | None, unsandboxed: 
         parts += [[text[at:start], False], [text[start:stop], True]]
         at = stop
     parts.append([text[at:end], False])
-    return {"parts": [part for part in parts if part[0]], "cut": len(text) - end, "unsandboxed": unsandboxed}
+    workdir = tool_input.get("workdir")
+    place = os.path.join(folder or "", os.path.expanduser(workdir)) if isinstance(workdir, str) and workdir else folder
+    return {"parts": [part for part in parts if part[0]], "cut": len(text) - end, "unsandboxed": unsandboxed,
+            "folder": os.path.normpath(place)[:MOST_PATH] if place else ""}
 
 
 def right(card: object) -> bool:
     """Whether it is made as it should be."""
-    return (isinstance(card, dict) and set(card) == {"parts", "cut", "unsandboxed"}
+    return (isinstance(card, dict) and set(card) == {"parts", "cut", "unsandboxed", "folder"}
+            and isinstance(card["folder"], str) and len(card["folder"]) <= MOST_PATH
             and isinstance(card["unsandboxed"], bool) and type(card["cut"]) is int and card["cut"] >= 0
             and isinstance(card["parts"], list)
             and all(isinstance(part, list) and len(part) == 2 and isinstance(part[0], str) and isinstance(part[1], bool) for part in card["parts"])

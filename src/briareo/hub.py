@@ -1010,8 +1010,8 @@ class Hub:
 
     def _shown(self, agent: Agent, event: dict) -> dict:
         """What the card says of a dangerous command. Without all of it, it cannot be taken as whole."""
-        card = event.get("card") or {"parts": [[event["detail"], False]], "cut": 0, "unsandboxed": False}
-        place = event.get("cwd")
+        card = event.get("card") or {"parts": [[event["detail"], False]], "cut": 0, "unsandboxed": False, "folder": ""}
+        place = card["folder"] or event.get("cwd")  # a command can run in another folder
         return {"rows": rows(card), "lines": sum(part.count("\n") for part, _ in card["parts"]) + 1, "cut": card["cut"],
                 "unsandboxed": card["unsandboxed"], "safe": agent.safe, "folder": shown_path(Path(place) if place else agent.folder)}
 

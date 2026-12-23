@@ -114,3 +114,11 @@ def test_only_a_dangerous_command_carries_it():
 def test_a_wrong_card_is_not_taken(value):
     with pytest.raises(ValueError):
         checked({"event": "PreToolUse", "tool": "Bash", "detail": "", "findings": [], "card": value})
+
+
+def test_the_card_says_the_folder_where_it_will_run():
+    for workdir, folder in ((None, "/a/b"), ("", "/a/b"), ("/c", "/c"), ("sub", "/a/b/sub"), ("..", "/a"), (3, "/a/b")):
+        shown = card.whole({"command": "ls", "workdir": workdir}, "/a/b")
+        assert shown["folder"] == folder and card.right(shown)
+    assert card.whole({"command": "ls"}, None)["folder"] == ""
+    assert not card.right(card.whole({"command": "ls"}, "/a") | {"folder": None})
