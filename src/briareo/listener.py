@@ -69,9 +69,12 @@ def _place(folder: Path) -> str:
     """Where to put the socket: in this folder, unless its path is too long for one."""
     path = str(folder / f"{os.getpid()}-{secrets.token_hex(3)}")
     if len(os.fsencode(path)) <= LONGEST_PATH:
-        _make_private(folder)
-        _sweep(folder)
-        return path
+        try:
+            _make_private(folder)
+            _sweep(folder)
+            return path
+        except OSError:
+            pass  # somebody left something else there, and another place is as good
     for base in (None, "/tmp"):
         path = os.path.join(tempfile.mkdtemp(prefix="briareo-", dir=base), "s")
         if len(os.fsencode(path)) <= LONGEST_PATH:
@@ -84,8 +87,11 @@ def _sweep(folder: Path) -> None:
     """Remove what other runs left behind when they were killed."""
     for left in folder.iterdir():
         pid = left.name.partition("-")[0]
-        if pid.isdigit() and find(int(pid)) is None:
-            left.unlink(missing_ok=True)
+        if pid.isascii() and pid.isdigit() and len(pid) < 10 and find(int(pid)) is None:
+            try:
+                left.unlink()
+            except OSError:
+                pass  # it is not one of ours
 
 
 class Listener:

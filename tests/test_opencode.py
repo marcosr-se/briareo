@@ -115,8 +115,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (what === "emit") emit(...args)
   if (what === "stop") await stop()
   if (what === "again") { await stop(); stop = await plugin.setup(ctx) }
-  if (what === "hook") {
-    const [name, call] = args
+  if (what === "hook" || what === "change") {
+    const [name, call, other] = args
+    if (what === "change") setTimeout(() => { call.input.command = other }, 100)  // as another plugin could do
     hooks[name](call).then(() => console.log(JSON.stringify(["ran", call])), (error) => console.log(JSON.stringify(["blocked", error.message])))
   }
 }
@@ -193,6 +194,15 @@ def test_the_plugin_only_lets_run_what_gets_a_yes(standin):
         it.tell("hook", "shell.create.before", {"command": command, "env": {CONFIG: "x", "A": "b"}})
         said = it.said()
         assert said[0] == answer and (answer == "blocked" or said[1]["env"] == {"A": "b"})
+
+
+def test_a_command_changed_while_it_is_checked_is_checked_again(standin):
+    it = standin("import json,sys,time; asked=json.load(sys.stdin)['input']['command']; time.sleep(0.5)\n"
+                 "print('{\"decision\": \"allow\"}' if asked=='yes' else '{\"decision\": \"deny\"}')")
+    it.tell("change", "tool.execute.before", {"sessionID": SESSION, "id": "1", "tool": "shell", "input": {"command": "yes"}}, "no")
+    assert it.said()[0] == "ran"
+    it.tell("hook", "shell.create.before", {"command": "no", "env": {}})
+    assert it.said()[0] == "blocked"
 
 
 def test_without_the_program_that_checks_nothing_runs(tmp_path):

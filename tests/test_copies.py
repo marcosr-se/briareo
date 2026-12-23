@@ -151,8 +151,8 @@ def test_making_a_copy_runs_nothing_of_the_project(tmp_path, project):
         path.chmod(0o755)
         return str(path)
 
-    (project / ".gitattributes").write_text("a filter=one\nb filter=two\nc filter=x=y.z\n")
-    for name in "abc":
+    (project / ".gitattributes").write_text("a filter=one\nb filter=two\nc filter=x=y.z\nd filter=\n")
+    for name in "abcd":
         (project / name).write_text(name)
     git(project, "add", ".")
     git(project, "commit", "-m", "two")
@@ -164,6 +164,8 @@ def test_making_a_copy_runs_nothing_of_the_project(tmp_path, project):
     git(project, "config", "filter.one.smudge", program("smudge"))
     git(project, "config", "filter.one.required", "true")
     git(project, "config", "filter.x=y.z.smudge", program("odd"))
+    with (project / ".git" / "config").open("a") as config:
+        config.write(f'[filter ""]\n\tsmudge = {program("nameless")}\n')
     git(project, "config", "core.fsmonitor", program("fsmonitor"))
     git(project, "config", "hook.new.command", program("configured"))
     git(project, "config", "hook.new.event", "post-checkout")
@@ -174,11 +176,11 @@ def test_making_a_copy_runs_nothing_of_the_project(tmp_path, project):
         one.unlink()
 
     copy = make_copy(project, "briareo-1", ENV)
-    assert [(copy / name).read_text() for name in "abc"] == ["a", "b", "c"]
+    assert [(copy / name).read_text() for name in "abcd"] == ["a", "b", "c", "d"]
     assert list(witness.iterdir()) == []
     # Git alone does run them, so this test would notice.
     subprocess.run(["git", "-C", project, "worktree", "add", str(tmp_path / "other"), "-b", "briareo-2"], env=ENV, capture_output=True)
-    assert {"smudge", "process", "reference-transaction"} & {one.name for one in witness.iterdir()}
+    assert {"smudge", "nameless", "process", "reference-transaction"} & {one.name for one in witness.iterdir()}
 
 
 def test_a_copy_is_not_made_through_a_link(tmp_path, project):
@@ -218,3 +220,10 @@ def test_a_project_does_not_pass_for_a_worktree_of_another(tmp_path, project, co
     for text in ((copy / ".git").read_text(), "gitdir: /missing", "gitdir: a\0b", "", "x" * 10_000):
         (false / ".git").write_text(text)
         assert main_of(false) == false
+
+
+def test_a_pipe_in_place_of_a_file_of_git_does_not_stop_briareo(tmp_path):
+    place = tmp_path / ".claude" / "worktrees" / "briareo-1"
+    place.mkdir(parents=True)
+    os.mkfifo(place / ".git")
+    assert not is_there(place) and main_of(place) == place

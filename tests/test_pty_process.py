@@ -106,3 +106,17 @@ def test_an_app_that_it_opened_goes_on_with_all_that_is_in_it(monkeypatch):
     monkeypatch.setattr(processes, "_session", sessions.get)
     monkeypatch.setattr(processes, "_carries", lambda *args: True)
     assert {one.pid for one in processes.left_by(None, "x")} - {here} == {20, 21}
+
+
+def test_knows_whether_its_shell_is_who_reads(tmp_path):
+    process = PtyProcess(["/bin/bash", "--norc", "--noprofile", "-i"], str(tmp_path), {"PATH": "/usr/bin:/bin"}, 80, 24, lambda data: None, lambda code: None)
+    try:
+        assert process.at_the_shell()
+        process.write(b"cat\n")
+        limit = time.monotonic() + 5
+        while process.at_the_shell() and time.monotonic() < limit:
+            time.sleep(0.02)
+        assert not process.at_the_shell()
+    finally:
+        process.terminate()
+        process.wait_closed()

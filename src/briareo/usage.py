@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .channel import Refused, say
 from .events import LIMITS
+from .files import read_file, write_file
 
 WINDOWS = {"five_hour": "session", "seven_day": "week"}
 LEVELS = (80, 95)  # percentages that you are warned about
@@ -22,6 +23,7 @@ FURTHEST = 8 * 24 * 3600  # seconds until a reset that can be true
 SAME_RESET = 60  # seconds that two mentions of the same reset can differ
 LENGTH = {"session": 5 * 3600, "week": 7 * 24 * 3600}  # seconds from one reset to the next
 MARGIN = 3600
+MAX_SIZE = 100_000  # bytes of the file
 STATUS_PATIENCE = 1  # seconds. The next status line will say it again
 
 
@@ -36,7 +38,7 @@ def usage_path(log_dir: Path) -> Path:
 
 def read_usage(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(read_file(path, MAX_SIZE))
     except (OSError, ValueError, RecursionError):
         return {}
     data = data if isinstance(data, dict) else {}
@@ -71,9 +73,7 @@ def merge(saved: dict, limits: dict, now: float) -> dict:
 
 def save(path: Path, usage: dict) -> None:
     """Only for the next time that Briareo opens."""
-    temporary = path.with_suffix(f".{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(usage))
-    temporary.replace(path)
+    write_file(path, json.dumps(usage))
 
 
 def spent(event: dict) -> dict | None:

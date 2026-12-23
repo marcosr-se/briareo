@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 from .agents import WATCHED
+from .files import read_file
 from .names import visible
 
 GIT_TIMEOUT = 5
@@ -35,6 +36,11 @@ def project_of(folder: Path) -> Path | None:
     return None
 
 
+def _link(file: Path) -> str:
+    """What git wrote in one of the files that say where something is."""
+    return read_file(file, MOST_LINK).decode(errors="surrogateescape").strip()
+
+
 def is_there(folder: Path) -> bool:
     """Whether an agent can be opened in this folder and would work there, not somewhere else.
 
@@ -47,8 +53,7 @@ def is_there(folder: Path) -> bool:
     if os.path.realpath(folder) != os.path.join(os.path.realpath(project), folder.relative_to(project)):
         return False
     try:
-        with (folder / ".git").open("rb") as file:
-            kind, _, place = file.read(5000).decode(errors="surrogateescape").strip().partition(": ")
+        kind, _, place = _link(folder / ".git").partition(": ")
     except OSError:
         return False
     return kind == "gitdir" and os.path.isdir(os.path.join(folder, place))
@@ -74,10 +79,8 @@ def main_of(folder: Path) -> Path:
     if root is None or (root / ".git").is_dir():
         return root or folder
     try:
-        with open(root / ".git") as said:
-            kept = Path(root, said.read(MOST_LINK).removeprefix("gitdir:").strip())
-        with open(kept / "gitdir") as back:
-            named = Path(kept, back.read(MOST_LINK).strip())
+        kept = Path(root, _link(root / ".git").removeprefix("gitdir:").strip())
+        named = Path(kept, _link(kept / "gitdir"))
         if kept.parts[-3:-1] == (".git", "worktrees") and os.path.samefile(named, root / ".git"):
             return kept.parents[2]
     except (OSError, ValueError):
@@ -131,10 +134,10 @@ def _disarmed(names: list[str]) -> dict[str, str]:
     found = dict(INERT)
     for name in names:
         kind, _, rest = name.partition(".")
-        which = rest.rpartition(".")[0]
-        if kind == "filter" and which:
+        which, named, _ = rest.rpartition(".")  # its name can also be empty
+        if kind == "filter" and named:
             found |= {f"filter.{which}.{key}": "" for key in ("smudge", "clean", "process")} | {f"filter.{which}.required": "false"}
-        elif kind == "hook" and which:
+        elif kind == "hook" and named:
             found[f"hook.{which}.enabled"] = "false"
     return found
 

@@ -57,8 +57,9 @@ export default {
     }
 
     await ctx.tool.hook("execute.before", async (call) => {
+      const command = call.input?.command  // the one that is checked, because it could change in the meantime
       await check(call.sessionID, call.id, call.tool, call.input)
-      if (typeof call.input?.command === "string") allowed.set(call.id, call.input.command)
+      if (typeof command === "string") allowed.set(call.id, command)
     })
     await ctx.tool.hook("execute.after", (call) => { allowed.delete(call.id) })
     // The last moment before a command runs. If it is not one of those, somebody changed it on the way.

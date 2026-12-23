@@ -108,6 +108,14 @@ class PtyProcess:
             except (OSError, ValueError):
                 pass  # closed in the meantime, which the next turn will see
 
+    def at_the_shell(self) -> bool:
+        """Whether what you type goes to the program that was launched, and not to one that it runs."""
+        with self._lock:
+            try:
+                return self._fd is None or os.tcgetpgrp(self._fd) == self.pid
+            except OSError:
+                return True
+
     def terminate(self) -> None:
         """Ask it to end, and see to what it leaves in the background."""
         with self._lock:

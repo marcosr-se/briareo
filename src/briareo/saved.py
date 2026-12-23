@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .agents import CLAUDE, find
+from .files import read_file, write_file
 from .names import clean
 from .usage import is_number
 
@@ -111,11 +112,7 @@ class Saved:
 
     def _read(self) -> dict:
         try:
-            # Opening something else, such as a pipe, could wait for ever.
-            if self._lock is None or not self.path.is_file():
-                return {}
-            with self.path.open("rb") as file:
-                data = json.loads(file.read(MAX_SIZE))
+            data = json.loads(read_file(self.path, MAX_SIZE)) if self._lock is not None else {}
         except (OSError, ValueError, RecursionError):
             return {}
         return data if isinstance(data, dict) else {}
@@ -141,14 +138,8 @@ class Saved:
         data = {"agents": agents, "quiet": self._quiet, "settings": self._settings, "warned": self._warned, "standard": self._standard}
         if self._lock is None or data == self._written:
             return
-        temporary = self.path.with_suffix(".tmp")
         try:
-            temporary.unlink(missing_ok=True)
-            with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
-                file.write(json.dumps(data))
-                file.flush()
-                os.fsync(file.fileno())
-            temporary.replace(self.path)
+            write_file(self.path, json.dumps(data))
         except OSError:
             return  # the agents matter more than this file, and the next change tries again
         self._written = data

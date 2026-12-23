@@ -1883,3 +1883,48 @@ def test_what_macos_does_not_allow_is_said(tmp_path, monkeypatch, where):
     monkeypatch.setattr(*((hub_module, where) if where == "PtyProcess" else (type(agent.provider), where)), refuse)
     hub.start(agent.id, 80, 24)
     assert agent.state == EXITED and "Permission denied (/somewhere)" in agent.notice["text"] and agent.notice["button"] == "Try again"
+
+
+def test_what_others_leave_in_its_folder_does_not_stop_briareo(tmp_path):
+    log = tmp_path / "log"
+    (log / "channel" / "99999999-x").mkdir(parents=True)
+    (log / "channel" / "\N{SUPERSCRIPT TWO}-x").write_text("")
+    for name in ("usage.json", "state.json"):
+        os.mkfifo(log / name)
+    hub = Hub(log)
+    assert hub.snapshot()["agents"] == []
+    hub.close_all()
+
+
+def test_the_folder_of_the_channel_can_be_a_link(tmp_path):
+    (tmp_path / "log").mkdir()
+    (tmp_path / "log" / "channel").symlink_to(tmp_path)
+    hub = Hub(tmp_path / "log")
+    assert hub._listener.address and not [one for one in tmp_path.iterdir() if one.name != "log"]
+    hub.close_all()
+
+
+def test_an_event_with_a_pipe_does_not_stop_the_rest(hub, project, tmp_path):
+    agent = hub.add(project)
+    place = tmp_path / "x" / ".claude" / "worktrees" / "x"
+    place.mkdir(parents=True)
+    os.mkfifo(tmp_path / "x" / ".git")
+    os.mkfifo(place / ".git")
+    done = threading.Thread(target=lambda: tell(hub, agent, says("SessionStart", ONE, source="startup", cwd=str(place))), daemon=True)
+    done.start()
+    done.join(5)
+    assert not done.is_alive() and agent.folder == project
+
+
+def test_a_text_is_not_run_by_the_shell_of_a_terminal(hub, own_terminal, project, tmp_path):
+    agent, other = own_terminal, hub.add(project)
+    # Somebody says that an agent has begun in the terminal, but it is the shell that reads.
+    asker = Asker("1")
+    asker.asker = [processes.find(os.getpid()), agent.process.root]
+    until(agent.process.at_the_shell)
+    hub.hear(agent.id, {"event": "TerminalAgentBegin", "provider": "claude", "watched": True, "cwd": str(tmp_path)}, asker)
+    tell(hub, agent, says("SessionStart", ONE, source="startup", cwd=str(tmp_path)))
+    assert agent.provider.watched and agent.state == IDLE
+    assert hub.hand_over(other.id, agent.id, f"touch {tmp_path}/witness") == ""
+    time.sleep(0.5)
+    assert not (tmp_path / "witness").exists()

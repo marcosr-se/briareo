@@ -20,7 +20,7 @@ from .channel import Refused
 from .copies import is_there, main_of, make_copy, project_of, root_of, territory, why_no_copy
 from .events import (
     ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, STARTING, UNANSWERED, WAITING, WORKING,
-    append, checked, conversation_after, critical_reason, default_log_dir, state_after,
+    append, checked, conversation_after, critical_reason, default_log_dir, own_program, state_after,
 )
 from .listener import Listener, Question
 from .logs import delete_all, make_private, size, tidy
@@ -73,6 +73,13 @@ def agent_environment() -> dict[str, str]:
     except (OSError, subprocess.TimeoutExpired):
         pass
     return env
+
+
+def _same_file(one: str, other: str) -> bool:
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return False
 
 
 def shown_path(folder: Path) -> str:
@@ -652,7 +659,8 @@ class Hub:
             time.sleep(PASTE_PAUSE)  # together with the text it would be one more line of it
             with self._lock:
                 enter = not agent.dangers and not agent.asked and not agent.prompts and agent.state in CAN_ENTER
-        if enter:
+        # If its shell is who reads, it would run the text: the agent is no longer there, or never was.
+        if enter and not (agent.shell and process.at_the_shell()):
             process.write(b"\r")
         return ""
 
@@ -894,6 +902,8 @@ class Hub:
     def _is_its_shell(self, agent: Agent, asker: list[processes.Process]) -> bool:
         """Whether what asks was run by the shell of the terminal itself, and not by a program in it."""
         if agent.shell is None or agent.process is None or agent.process.root not in asker:
+            return False
+        if not _same_file(processes.program(asker[0]), own_program()):
             return False
         between = asker[1:asker.index(agent.process.root)]  # the shell copies itself to run some things
         return not between or {processes.program(one) for one in between} == {processes.program(agent.process.root)}
