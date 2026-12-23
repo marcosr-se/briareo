@@ -133,7 +133,7 @@ def start_with(tmp_path, script):
     return hub, agent
 
 
-@pytest.mark.parametrize("version", ["2.1.295", "2.1.1000", "2.2.0", "10.0.0"])
+@pytest.mark.parametrize("version", ["2.1.332", "2.1.1000", "2.2.0", "10.0.0"])
 def test_starts_with_a_recent_claude_code(tmp_path, version):
     _, agent = start_with(tmp_path, f'pwd > "$WITNESS/where"; echo "{version} (Claude Code)"')
     assert (agent.folder / "started").exists()
@@ -142,7 +142,7 @@ def test_starts_with_a_recent_claude_code(tmp_path, version):
 
 
 @pytest.mark.parametrize("script, message", [
-    ("echo '2.1.294 (Claude Code)'", "2.1.294 is too old"),
+    ("echo '2.1.331 (Claude Code)'", "2.1.331 is too old"),
     ("echo '2.1.99 (Claude Code)'", "2.1.99 is too old"),
     ("echo '1.9.999 (Claude Code)'", "1.9.999 is too old"),
     ("echo unknown", "could not read the version"),
@@ -1371,7 +1371,7 @@ def test_every_line_of_activity_says_whose_it_is(hub, tmp_path, monkeypatch):
     assert len(lines) == 2 and all(line["id"] == agent.id for line in lines)
 
 
-CLAUDE_STANDIN = """if [ "$1" = --version ]; then echo "2.1.300 (Claude Code)"; exit; fi
+CLAUDE_STANDIN = """if [ "$1" = --version ]; then echo "2.1.355 (Claude Code)"; exit; fi
 for arg; do printf '%s\\n' "$arg"; done > "$WITNESS/args"; pwd > "$WITNESS/where"
 read -r line; exit 7"""
 
@@ -1449,7 +1449,7 @@ def test_your_history_stays_in_your_home(hub, own_terminal, tmp_path):
 
 def test_an_old_claude_typed_in_a_terminal_opens_but_not_watched(hub, own_terminal, programs):
     agent = own_terminal
-    program(programs, "claude", CLAUDE_STANDIN.replace("2.1.300", "1.0.0"))
+    program(programs, "claude", CLAUDE_STANDIN.replace("2.1.355", "1.0.0"))
     page = hub.snapshot()["page"]
     hub.write(agent.id, "claude\n")
     until(lambda: agent.state == NOT_WATCHED)

@@ -384,3 +384,16 @@ def test_closing_twice_does_not_cut_the_first_one_short(tmp_path, monkeypatch):
             thread.join(5)
             assert not thread.is_alive()
     assert not failed
+
+
+@pytest.mark.parametrize("allow, answer", [(True, "allow"), (False, "deny"), (None, "deny")])
+def test_what_a_skill_carries_only_runs_with_a_yes(agent, allow, answer):
+    skill = {"hook_event_name": "PreSkillShellCommand", "command_name": "deploy"}
+    assert agent.hook(SAFE | skill)() == "nothing"
+    said = agent.hook(RISKY | skill, timeout=10 if allow is not None else 0.3)
+    if allow is not None:
+        agent.hub.decide(agent.agent.id, agent.danger(), allow)
+    assert decision(said()) == answer
+    until(lambda: not agent.agent.dangers)
+    # Claude Code has no prompt for it, and does not say when it ends.
+    assert not agent.agent.asked and "1" not in agent.agent.calls

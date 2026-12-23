@@ -20,14 +20,17 @@ from ..events import MAX_DETAIL, UNANSWERED, critical_reason, default_log_dir, o
 from ..rules import assess, redact
 from .base import Provider
 
+# What a skill carries runs while it loads, without being a call of a tool, and it can only be blocked.
+SKILL = "PreSkillShellCommand"
+CHECKED = ("PreToolUse", SKILL)
 HOOK_EVENTS = (
-    "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+    "SessionStart", "UserPromptSubmit", "PreToolUse", SKILL, "PostToolUse",
     "PostToolUseFailure", "PermissionRequest", "PermissionDenied", "Notification",
     "Interrupt", "Stop", "StopFailure", "SubagentStop", "SessionEnd",
 )
 
-# The first version that can block a command when the hook that checks it fails.
-MINIMUM_VERSION = (2, 1, 295)
+# The first version that lets a hook check the commands of the skills.
+MINIMUM_VERSION = (2, 1, 332)
 VERSION_TIMEOUT = 10
 # If the hook ran out of time, Claude Code would block the command without asking. That
 # is why it stops waiting earlier and hands the question over to Claude Code's prompt.
@@ -94,7 +97,7 @@ def settings_for(address: str, copy: bool = False, safe: bool = False) -> str:
     """Session settings that connect an agent to Briareo: its hooks and its usage figures."""
     def entry(name: str) -> list:
         hook = {"type": "command", "command": own_command("--hook", "claude", address), "timeout": 10}
-        if name == "PreToolUse":
+        if name in CHECKED:
             # If the check itself fails, the tool does not run.
             hook |= {"timeout": HOOK_TIMEOUT, "onFailure": "block"}
         return [{"hooks": [hook]}]
@@ -112,8 +115,8 @@ def settings_for(address: str, copy: bool = False, safe: bool = False) -> str:
 
 def build_event(payload: dict) -> dict:
     name = payload.get("hook_event_name", "")
-    event = {"event": name}
-    if payload.get("tool_use_id"):
+    event = {"event": "PreToolUse" if name == SKILL else name}
+    if payload.get("tool_use_id") and name != SKILL:  # nothing says when that one ends
         event["id"] = payload["tool_use_id"]
     if session := valid_session(payload.get("session_id")):
         event["session"] = session
@@ -122,7 +125,7 @@ def build_event(payload: dict) -> dict:
     elif name != "SessionEnd" and isinstance(payload.get("cwd"), str):
         # When it ends in an isolated copy, Claude Code may have already left it.
         event["cwd"] = payload["cwd"]
-    if name == "PreToolUse":
+    if name in CHECKED:
         tool, tool_input = str(payload.get("tool_name", ""))[:MAX_NAME], payload.get("tool_input") or {}
         # It can be working in a folder inside the project.
         here = payload["cwd"] if isinstance(payload.get("cwd"), str) else ""
@@ -199,6 +202,8 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
             if not asked:
                 raise Refused("Briareo did not ask about it.")
             decision = line.answer(timeout)
+            if not decision and payload["hook_event_name"] == SKILL:
+                raise Refused("Nobody answered in time.")  # and it has no prompt of its own
             if not decision:
                 # Its own prompt takes over from here.
                 line.give_up({"event": UNANSWERED})
@@ -206,13 +211,13 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
             reason = f"The user rejected this command in Briareo. {reason}"
         _print_decision(decision or "ask", reason)
     except Refused as error:
-        if payload.get("hook_event_name") != "PreToolUse":
+        if payload.get("hook_event_name") not in CHECKED:
             print(error, file=sys.stderr)
             sys.exit(1)
         _print_decision("deny", f"Briareo could not check this, so it was not run. {error}")
     except Exception as error:
         # Never let a failure here turn into a silent approval.
-        if payload.get("hook_event_name") != "PreToolUse":
+        if payload.get("hook_event_name") not in CHECKED:
             raise
         _print_decision("ask", f"Briareo could not check this command: {error}")
 

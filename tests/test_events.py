@@ -21,7 +21,7 @@ def hook_process(text):
     return subprocess.run([sys.executable, "-c", code], input=text, text=True, capture_output=True)
 
 
-@pytest.mark.parametrize("call", [RISKY, CALL | {"tool_input": {"command": "ls"}}, CALL])
+@pytest.mark.parametrize("call", [RISKY, CALL | {"tool_input": {"command": "ls"}}, CALL, RISKY | {"hook_event_name": "PreSkillShellCommand"}])
 def test_without_briareo_nothing_runs(call):
     done = hook_process(json.dumps(call))
     said = json.loads(done.stdout)["hookSpecificOutput"]
@@ -109,10 +109,10 @@ def test_settings_keep_the_hooks_on():
     assert json.loads(settings_for("a"))["disableAllHooks"] is False
 
 
-def test_only_the_check_before_a_tool_blocks_when_it_fails():
+def test_only_the_checks_of_commands_block_when_they_fail():
     hooks = json.loads(settings_for("a"))["hooks"]
     assert {name: entry[0]["hooks"][0].get("onFailure") for name, entry in hooks.items()} == {
-        name: "block" if name == "PreToolUse" else None for name in HOOK_EVENTS}
+        name: "block" if name in ("PreToolUse", "PreSkillShellCommand") else None for name in HOOK_EVENTS}
 
 
 @pytest.mark.parametrize("flags", [["--hook", "claude"], ["--status"], ["--feed"], ["--end"], ["--begin", "claude"]])

@@ -16,7 +16,7 @@ It is a help, not a guarantee: read its [limits](#limits) before you trust it wi
 
 ## Install
 
-You need macOS 13.3 or later and at least one coding agent. Briareo watches [Claude Code](https://code.claude.com/docs) from version 2.1.295 and [OpenCode](https://opencode.ai) from version 2.6.7.
+You need macOS 13.3 or later and at least one coding agent. Briareo watches [Claude Code](https://code.claude.com/docs) from version 2.1.332 and [OpenCode](https://opencode.ai) from version 2.6.7.
 
 Download it from [Releases](https://github.com/marcosr-se/briareo/releases): `apple` for a Mac with an Apple chip (M1 or later) and `intel` for the others. Open the zip and move Briareo to your Applications folder.
 
