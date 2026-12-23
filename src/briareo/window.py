@@ -214,6 +214,12 @@ class Api:
     def set(self, name: str, value: object) -> None:
         self._hub.set(name, value)
 
+    def history(self) -> int:
+        return self._hub.history()
+
+    def delete_history(self) -> int:
+        return self._hub.delete_history()
+
     def start(self, agent_id: str, cols: int, rows: int) -> None:
         self._hub.start(agent_id, int(cols), int(rows))
         self._count()

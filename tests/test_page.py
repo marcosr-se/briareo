@@ -30,6 +30,8 @@ const answers = {
   poll: async () => { if (!waiting.length) await new Promise((then) => { deliver = then; }); return waiting.splice(0); },
   output: () => new Promise(() => {}),
   quote: async (id, text) => `From ${id}:\\n\\n${text.trim()}`,
+  history: async () => 2_400_000,
+  delete_history: async () => { calls.push(["delete_history"]); return 0; },
   hand_over: async (...args) => { calls.push(["hand_over", ...args]); return window.refusal ?? ""; },
 };
 window.pywebview = { api: { call: async (code, name, args) => {
@@ -48,7 +50,7 @@ def info(id, **more):
 def a_danger(agent, command, **more):
     shown = card.whole({"command": command}, "/Users/me/project")
     return {"id": "1", "agent": agent, "subagent": "", "detail": "", "why": "Deletes it all.", "rows": card.rows(shown),
-            "lines": command.count("\n") + 1, "cut": shown["cut"], "unsandboxed": False, "folder": "~/project"} | more
+            "lines": command.count("\n") + 1, "cut": shown["cut"], "unsandboxed": False, "safe": False, "folder": "~/project"} | more
 
 
 def spin(done, seconds=10):
@@ -619,3 +621,27 @@ def test_the_letters_of_a_danger_are_never_reordered(page):
     it = warned(page, "rm -rf \u05d0\u05d1 ~")
     left = "((at) => { const range = document.createRange(), text = document.querySelector('#danger-command mark').firstChild; range.setStart(text, at); range.setEnd(text, at + 1); return range.getBoundingClientRect().left; })"
     assert it.js(f"{left}(7) < {left}(8)")
+
+
+def test_the_history_is_deleted_only_after_asking(page):
+    it = page(info("api"))
+    it.click("#settings")
+    it.until("$('history-note').textContent.endsWith('Now 2.4 MB.')")
+    it.click("#history-ask")
+    assert "can't be undone" in it.text("#history-note") and not it.shown("#history-ask") and it.shown("#history-delete")
+    it.click("#history-cancel")
+    it.until("$('history-note').textContent.endsWith('Now 2.4 MB.')")
+    assert it.calls("delete_history") == [] and not it.shown("#history-delete")
+    it.click("#history-ask")
+    it.click("#options-done")
+    it.click("#settings")
+    assert not it.shown("#history-delete")  # it does not wait for a click of another moment
+    it.click("#history-ask")
+    it.click("#history-delete")
+    it.until("$('history-note').textContent.endsWith('Now it is empty.')")
+    assert it.calls("delete_history") == [[]] and it.js("$('history-ask').disabled")
+
+
+@pytest.mark.parametrize("safe", [True, False])
+def test_a_danger_says_that_safe_mode_goes_on(page, safe):
+    assert warned(page, "rm -rf ~", safe=safe).shown("#danger-safe") is safe

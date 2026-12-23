@@ -20,7 +20,7 @@ A macOS app for running several coding agents at once, from any maker, and keepi
 - What you close stays at the bottom left, also the next time you open Briareo. Click it to go on with its conversation, or **×** to take it off the list. Nothing is resumed until you ask.
 - Every tool call of a watched agent shows up live in the activity panel.
 - Risky commands come with a short explanation of why they are risky.
-- Critical ones, such as `curl … | bash` or `rm -rf ~`, stop until you press **Reject** or **Allow**. One of the colossus's heads turns orange, in the window and in the Dock, and you get a notification. The card shows the whole command, with the dangerous part marked, blank lines counted and invisible characters written with their code. If it doesn't fit, **Allow** waits until you have scrolled to its end.
+- Critical ones, such as `curl … | bash` or `rm -rf ~`, stop until you press **Reject** or **Allow**. One of the colossus's heads turns orange, in the window and in the Dock, and you get a notification. The card shows the whole command, with the dangerous part marked, blank lines counted and invisible characters written with their code. If it doesn't fit, **Allow** waits until you have scrolled to its end. Allowing it doesn't turn safe mode off, so it may still be stopped.
 - You can tell who is waiting without reading the terminals. `!` is a dangerous command. `?` is the agent asking for permission or asking you a question, which you answer in the terminal: the Dock icon jumps once and you get a notification. `✓` is a turn that ended while you were not looking, with only a notification.
 - Briareo tells you once when 80% of the Claude session or week is used, and once more at 95%. While an agent works it keeps the Mac from sleeping by itself, only if it is plugged in. Both can be turned off in **Settings**, next to the size of the text.
 - **Quiet** keeps all of that from interrupting you: no sound, no bouncing and no notifications. Dangerous commands still turn the icon and the window orange, and they still wait for your answer.
@@ -104,7 +104,7 @@ The hooks talk to Briareo through a local socket that only your user can open, a
 
 What Briareo stores is in `~/.local/state/briareo`, readable only by you:
 
-- The log of each agent: its actions, the commands it ran and the folder it was in. Logs go after 30 days without changes, and the oldest ones before that if all of them take more than 50 MB.
+- The log of each agent: its actions, the commands it ran and the folder it was in. Logs go after 30 days without changes, and the oldest ones before that if all of them take more than 50 MB. **Delete history**, in the settings, removes them all.
 - `state.json`: the folder, the session id and the name of the agent of each conversation to offer, and nothing of what was said. In an isolated copy, the folder is that of the copy. It also remembers your settings, the projects where safe mode is off and which usage warnings you have had. A conversation is removed when you take it off the list, and only the last 50 are kept; the settings stay. If two copies of Briareo are open, only the first one uses this file: the second starts with the initial settings, and forgets your choices when it ends.
 - `usage.json`: the latest usage figures.
 

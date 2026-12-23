@@ -23,7 +23,7 @@ from .events import (
     append, checked, conversation_after, critical_reason, default_log_dir, state_after,
 )
 from .listener import Listener, Question
-from .logs import make_private, tidy
+from .logs import delete_all, make_private, size, tidy
 from .mailbox import Mailbox, Output
 from .names import clean, readable, unique, visible
 from .pty_process import PtyProcess
@@ -288,6 +288,14 @@ class Hub:
             if not provider.watched:
                 self._save()  # no event will say that there is something to keep
         return agent
+
+    def history(self) -> int:
+        """How much the logs take, in bytes."""
+        return size(self.log_dir)
+
+    def delete_history(self) -> int:
+        delete_all(self.log_dir)
+        return self.history()
 
     def _is_safe(self, agent: Agent) -> bool:
         return agent.provider.can_be_safe and root_of(agent.folder) not in self._saved.standard()
@@ -964,7 +972,7 @@ class Hub:
         card = event.get("card") or {"parts": [[event["detail"], False]], "cut": 0, "unsandboxed": False}
         place = event.get("cwd")
         return {"rows": rows(card), "lines": sum(part.count("\n") for part, _ in card["parts"]) + 1, "cut": card["cut"],
-                "unsandboxed": card["unsandboxed"], "folder": shown_path(Path(place) if place else agent.folder)}
+                "unsandboxed": card["unsandboxed"], "safe": agent.safe, "folder": shown_path(Path(place) if place else agent.folder)}
 
     def _handle(self, agent: Agent, event: dict, question: Question) -> None:
         if agent.shell and not self._follow_terminal(agent, event, question) or agent.state == EXITED:

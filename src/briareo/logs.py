@@ -60,3 +60,13 @@ def tidy(folder: Path, in_use: Collection[Path] = ()) -> None:
     for file, seen in logs:
         if (seen.st_mtime < limit or total > KEPT_BYTES) and _remove(file):
             total -= seen.st_size
+
+
+def size(folder: Path) -> int:
+    return sum(seen.st_size for _, seen in _logs(folder))
+
+
+def delete_all(folder: Path) -> None:
+    """Also those of the agents that are open, whose next event starts a new one."""
+    for file, _ in _logs(folder):
+        _remove(file)

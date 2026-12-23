@@ -274,7 +274,7 @@ function render() {
 // All that it is about to do, with what could go unnoticed in sight.
 const reading = { seen: false, ready: false, cut: 0 };
 let pausing;
-function renderDanger({ rows, lines, folder, unsandboxed, cut, why }) {
+function renderDanger({ rows, lines, folder, unsandboxed, safe, cut, why }) {
   $("danger-about").replaceChildren(`${folder} · ${lines === 1 ? "1 line" : `${lines} lines`}`);
   if (unsandboxed) $("danger-about").append(" · ", Object.assign(document.createElement("b"), { textContent: "Asks to run outside the sandbox" }));
   $("danger-command").replaceChildren(...rows.flatMap(({ line, blank, parts }) => {
@@ -288,6 +288,7 @@ function renderDanger({ rows, lines, folder, unsandboxed, cut, why }) {
   }));
   $("danger-command").scrollTop = 0;
   $("danger-why").textContent = why;
+  $("danger-safe").hidden = !safe;
   Object.assign(reading, { seen: false, ready: false, cut });
   // A moment of pause, so a click meant for something else cannot approve it.
   clearTimeout(pausing);
@@ -553,8 +554,27 @@ function renderSettings(chosen) {
 }
 const FONT = [10, 24];
 const sizeText = (size) => { if (size >= FONT[0] && size <= FONT[1]) call("set", "font", size); };
+// It is asked again before deleting, because there is no way back.
+function renderHistory(bytes, sure = false) {
+  $("history").classList.toggle("sure", sure);
+  $("history-ask").hidden = sure;
+  $("history-sure").hidden = !sure;
+  if (sure) { $("history-note").textContent = "Delete the logs of every agent? It can't be undone. Your conversations stay."; return; }
+  const size = bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
+  $("history-note").textContent = `What each agent did, on this Mac. It goes after 30 days.${bytes ? ` Now ${size}.` : bytes === 0 ? " Now it is empty." : ""}`;
+  $("history-ask").disabled = bytes === 0;
+}
+async function readHistory(name) {
+  let bytes;
+  try { bytes = await ask(name); } catch (error) { console.error(name, error); }
+  renderHistory(bytes ?? undefined);
+}
+$("history-ask").onclick = () => { renderHistory(0, true); $("history-cancel").focus(); };
+$("history-cancel").onclick = () => readHistory("history").then(() => $("history-ask").focus());
+$("history-delete").onclick = () => readHistory("delete_history").then(() => $("options-done").focus());
 function openSettings(open) {
   $("options").hidden = !open;
+  if (open) { renderHistory(); readHistory("history"); }
   blockWork();
   if (open) $("options-done").focus(); else agents.get(active)?.term.focus();
 }

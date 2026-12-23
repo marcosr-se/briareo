@@ -78,3 +78,18 @@ def test_briareo_does_it_when_it_starts_and_with_each_agent(tmp_path):
     hub.add(tmp_path)
     assert first.log.exists()
     hub.close_all()
+
+
+def test_deleting_the_history_removes_the_logs_and_nothing_else(tmp_path):
+    folder = tmp_path / "log"
+    folder.mkdir()
+    old = log(folder, 1, size=70)
+    hub = Hub(folder, ["sh"])
+    agent = hub.add(tmp_path)
+    (folder / "usage.json").write_text("{}")
+    assert hub.history() == 70
+    assert hub.delete_history() == 0
+    assert not old.exists() and (folder / "usage.json").exists()
+    hub._keep(agent, {"event": "Stop"})
+    assert agent.log.exists() and hub.history() > 0
+    hub.close_all()

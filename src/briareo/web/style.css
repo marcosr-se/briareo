@@ -164,6 +164,11 @@ h2 { font-size: 19px; font-weight: 600; }
 #font { display: flex; align-items: center; gap: 8px; }
 #font button { width: 30px; padding: 4px 0; }
 #font output { width: 22px; text-align: center; font-variant-numeric: tabular-nums; }
+#history > button { flex: none; }
+#history-sure { display: flex; flex: none; gap: 8px; }
+#history.sure { background: var(--amber-bg); border-radius: 0 0 11px 11px; }
+#history-delete { background: var(--amber); border-color: var(--amber); color: #1B1408; font-weight: 600; }
+#history-delete:hover { background: #FFC67C; }
 #options .actions { display: flex; justify-content: flex-end; }
 #picker > div { width: 100%; max-width: 520px; margin: auto; }
 #picker-folder { margin: 2px 0 16px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
@@ -220,7 +225,7 @@ body.danger #choice, body.danger #picker, body.danger #send, body.danger #option
 #danger .body { flex: 1; min-width: 0; }
 #danger h2 { color: var(--amber); font-size: 17px; }
 #danger pre { font: 13.5px/1.5 var(--mono); margin: 8px 0; max-height: 170px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-#danger-about, #danger-hint { color: var(--muted); font-size: 12.5px; }
+#danger-about, #danger-hint, #danger-safe { color: var(--muted); font-size: 12.5px; }
 #danger-about b { color: var(--amber); font-weight: 600; }
 #danger-command { display: grid; grid-template-columns: auto 1fr; align-content: start; column-gap: 12px; }
 #danger-command, #danger-command * { direction: ltr; unicode-bidi: bidi-override; }  /* no letter changes places */
