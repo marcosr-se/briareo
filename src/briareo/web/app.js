@@ -392,7 +392,7 @@ function renderUsage() {
     $("usage-tokens").textContent = short.format(spent.tokens);
     $("usage-tokens").title = `${spent.cached.toLocaleString("en")} of them read from its cache`;
   }
-  $("usage-empty").textContent = kind ? `Usage appears after ${name}'s first reply.` : `${name} doesn't tell Briareo its usage.`;
+  $("usage-empty").textContent = kind ? kind === "plan" ? `With a subscription, usage appears after ${name}'s first reply.` : `Usage appears after ${name}'s first reply.` : `${name} doesn't tell Briareo its usage.`;
   const now = Date.now() / 1000;
   for (const name of ["session", "week"]) {
     const box = $(`usage-${name}`);
@@ -482,12 +482,12 @@ function renderChoices(choices) {
 // The list is only made again for another folder, so as not to lose what you are typing.
 let settings = { font: 13, warn_usage: true, awake: true };  // until Briareo says what you chose
 let picked = null;  // the folder that the list is for
-// What is asked over the terminals gets the keys, unless a dangerous command has hidden it.
-// Once the danger that was over it has gone, it gets them back.
 function focusQuestion() {
+  // Once the danger that was over it has gone, it gets them back.
   const first = { picker: () => $("picker-list").firstChild, send: () => $("send-note"), options: () => $("options-done") };
   for (const [name, find] of Object.entries(first)) if (!$(name).hidden) { find()?.focus(); return; }
 }
+// What is asked over the terminals gets the keys, unless a dangerous command has hidden it.
 function blockWork() {
   $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden && $("options").hidden);
 }
@@ -513,7 +513,7 @@ function renderPicker() {
   if (!open) { picked = null; return; }
   $("picker-error").textContent = picking.error;
   renderMode(picking);
-  const { id, folder, providers, missing = [] } = picking;
+  const { id, folder, providers, missing = [], noticed = true } = picking;
   const list = `${id} ${providers.length}`;  // it is another one once you have installed an agent
   if (picked === list) return;
   picked = list;
@@ -551,7 +551,7 @@ function renderPicker() {
       watched ? `Briareo sees its commands and can stop them${safe ? "" : ". No safe mode"}` : "Briareo can't see or stop its commands",
       watched, () => call("pick", id, provider))),
     row("Other command…", "Type the program to open", false, () => { $("picker-form").hidden = false; $("picker-command").focus(); }),
-    row("Terminal", "Your own shell. Agents that you open by name are noticed", null, () => call("pick", id, "terminal")));
+    row("Terminal", noticed ? "Your own shell. Agents that you open by name are noticed" : "Your own shell. Briareo doesn't notice the agents that you open in it", null, () => call("pick", id, "terminal")));
   $("picker-form").onsubmit = (event) => { event.preventDefault(); call("pick", id, "other", $("picker-command").value); };
   $("picker-cancel").onclick = () => call("choose", id, "cancel");
   if (visible && !editing) $("picker-list").firstChild.focus();
@@ -696,6 +696,8 @@ document.addEventListener("click", (event) => {
 document.addEventListener("keydown", (event) => {
   if (!event.metaKey) return;
   if (event.key.toLowerCase() === "t") { event.preventDefault(); if (event.shiftKey) openTerminal(); else create(); }
+  // Only to its text: from there, Tab goes to the answers, so no key approves anything by itself.
+  if (event.key.toLowerCase() === "j" && shown) { event.preventDefault(); $("danger-command").focus(); }
   if (event.key === "d") { event.preventDefault(); if (!event.repeat) toggleQuiet(); }
   if (event.key === ",") { event.preventDefault(); if (!shown) openSettings($("options").hidden); }
   const size = { "+": settings.font + 1, "=": settings.font + 1, "-": settings.font - 1, 0: 13 }[event.key];

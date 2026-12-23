@@ -1,6 +1,6 @@
 :root {
   --bg: #0B1311; --panel: #14231E; --line: #1E2F2A; --text: #D6E2DD; --muted: #8A9E97;
-  --green: #2BD46F; --amber: #FFB454; --amber-bg: #1D1912; --mono: Menlo, monospace;
+  --green: #2BD46F; --amber: #FFB454; --amber-bg: #1D1912; --edge: #4F6C62; --amber-edge: #8A7450; --mono: Menlo, monospace;
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
@@ -9,7 +9,7 @@ body {
   display: flex; overflow: hidden; background: var(--bg); color: var(--text);
   font: 14px/1.45 -apple-system, "Helvetica Neue", sans-serif; user-select: none; cursor: default;
 }
-button { font: inherit; color: var(--text); background: none; border: 1px solid var(--line); border-radius: 8px; padding: 7px 16px; }
+button { font: inherit; color: var(--text); background: none; border: 1px solid var(--edge); border-radius: 8px; padding: 7px 16px; }
 button:hover { background: var(--panel); }
 button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .primary { background: var(--green); border-color: var(--green); color: var(--bg); font-weight: 600; }
@@ -61,7 +61,8 @@ nav i, .head i { flex: none; width: 9px; height: 9px; justify-self: center; bord
 :is(nav, .pane) .terminal i::before { content: ">_"; margin-left: -1px; }
 :is(nav, .pane) .failed i { background: var(--amber); }
 nav .failed small { color: var(--amber); }
-nav .exited { opacity: .6; }
+nav .exited { opacity: .9; }
+nav .exited b { color: var(--muted); }
 nav > div { position: relative; flex: none; }
 /* "-" takes the agent out of the way and "×" closes it once it is there. */
 nav .side { position: absolute; right: 8px; top: 50%; width: 24px; height: 24px; margin-top: -12px; padding: 0; border: 0; border-radius: 6px; font-size: 16px; line-height: 22px; color: var(--muted); }
@@ -101,8 +102,8 @@ nav .waiting small, nav .unwatched small { color: var(--amber); }
 #new { flex: 1; text-align: left; }
 #terminal { flex: 1 0 100%; text-align: left; }
 #quiet { display: flex; align-items: center; gap: 8px; }
-#quiet i, .switch i { display: block; width: 26px; height: 16px; padding: 3px; border-radius: 8px; background: var(--line); }
-#quiet i::before, .switch i::before { content: ""; display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+#quiet i, .switch i { display: block; width: 26px; height: 16px; padding: 3px; border-radius: 8px; background: var(--edge); }
+#quiet i::before, .switch i::before { content: ""; display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--text); }
 #foot #quiet[aria-checked="true"] { background: var(--panel); color: var(--text); }
 #quiet[aria-checked="true"] i, .switch[aria-checked="true"] i { background: var(--green); }
 #quiet[aria-checked="true"] i::before, .switch[aria-checked="true"] i::before { margin-left: 10px; background: var(--bg); }
@@ -127,7 +128,7 @@ h2 { font-size: 19px; font-weight: 600; }
 #close { border: 0; color: var(--muted); font-size: 13px; padding: 4px 8px; }
 .strip { margin-bottom: 6px; padding: 9px 20px; font-size: 13px; overflow-wrap: anywhere; background: var(--amber-bg); border-block: 1px solid #5A4B33; }
 .strip b { color: var(--amber); font-weight: 600; }
-.strip button { margin-left: 8px; padding: 4px 12px; border-color: #5A4B33; }
+.strip button { margin-left: 8px; padding: 4px 12px; border-color: var(--amber-edge); }
 .strip button:hover { background: #2A2115; }
 #away { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--muted); }
 #terminals { flex: 1; min-height: 0; position: relative; }
@@ -248,7 +249,10 @@ body.danger #choice, body.danger #picker, body.danger #send, body.danger #option
 #danger button:disabled { opacity: .45; }
 #danger-hint { align-self: center; }
 #danger .actions { position: sticky; bottom: 0; display: flex; gap: 10px; padding-top: 14px; background: var(--amber-bg); }
-#danger button { border-color: #5A4B33; }
+#danger button { border-color: var(--amber-edge); }
+#danger-keys { margin-left: auto; align-self: center; color: var(--muted); font-size: 12.5px; }
+#danger:focus-within #danger-keys { visibility: hidden; }
+#danger-command:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; border-radius: 4px; }
 #danger button:hover { background: #2A2115; }
 #danger .primary { background: var(--amber); border-color: var(--amber); }
 #danger .primary:hover { background: #FFC67C; }

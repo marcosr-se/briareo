@@ -1928,3 +1928,8 @@ def test_a_text_is_not_run_by_the_shell_of_a_terminal(hub, own_terminal, project
     assert hub.hand_over(other.id, agent.id, f"touch {tmp_path}/witness") == ""
     time.sleep(0.5)
     assert not (tmp_path / "witness").exists()
+
+
+@pytest.mark.parametrize("shell, noticed", [("/bin/zsh", True), ("/bin/bash", True), ("/bin/sh", False), ("/not/there", False)])
+def test_the_page_knows_whether_your_shell_notices_agents(shell, noticed):
+    assert agents_module.notices_agents({"SHELL": shell}) is noticed

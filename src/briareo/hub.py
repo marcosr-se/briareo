@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import processes
-from .agents import CLAUDE, WATCHED, Provider, custom, find, find_program, installed, named, shell
+from .agents import CLAUDE, WATCHED, Provider, custom, find, find_program, installed, named, notices_agents, shell
 from .card import rows
 from .channel import Refused
 from .copies import is_there, main_of, make_copy, project_of, root_of, territory, why_no_copy
@@ -482,7 +482,7 @@ class Hub:
                  "providers": [{"id": one.id, "name": one.name, "watched": one.watched, "safe": one.can_be_safe} for one in choice.providers],
                  # Only to who has none, because the others know already what an agent is.
                  "missing": [] if choice.providers else [{"id": one.id, "name": one.name, "about": one.about, "install": one.install} for one in WATCHED],
-                 "safe": choice.root not in self._saved.standard()}
+                 "safe": choice.root not in self._saved.standard(), "noticed": notices_agents(self._env or {})}
                 for id, choice in self.choices.items()]
 
     def _save(self) -> None:

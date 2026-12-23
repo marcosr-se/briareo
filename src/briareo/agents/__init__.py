@@ -9,7 +9,7 @@ from ..names import clean
 from .base import Provider, find_program
 from .claude import CLAUDE
 from .opencode import OPENCODE
-from .terminal import terminal
+from .terminal import notices, terminal
 
 WATCHED: tuple[Provider, ...] = (CLAUDE, OPENCODE)
 # These open like any other program. Briareo only knows their names, to offer those you have.
@@ -29,6 +29,11 @@ def named(program: object) -> Provider | None:
 def shell(env: dict[str, str]) -> Provider:
     """A plain terminal with your shell."""
     return terminal(env, (*(one.argv[0] for one in WATCHED), *OTHERS))
+
+
+def notices_agents(env: dict[str, str]) -> bool:
+    """Whether that terminal sees the agents that you open in it."""
+    return notices(shell(env).argv[0])
 
 
 def find(provider_id: object) -> Provider | None:

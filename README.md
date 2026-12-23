@@ -43,7 +43,7 @@ Briareo doesn't look for new versions by itself: you can **Watch** this reposito
 
 To uninstall it, move the app to the Trash and delete `~/.local/state/briareo` and `~/.cache/briareo`. The isolated copies stay in your projects until you remove them, because your work may be in them.
 
-`⌘T` starts an agent, `⇧⌘T` opens a terminal, `⌘1` to `⌘9` switch between them, `⌘D` turns Quiet on or off, and `⌘,` opens the settings.
+`⌘T` starts an agent, `⇧⌘T` opens a terminal, `⌘1` to `⌘9` switch between them, `⌘J` goes to the dangerous command that waits (then `Tab` to the answers), `⌘D` turns Quiet on or off, and `⌘,` opens the settings.
 
 ## Everything it does
 
@@ -138,7 +138,7 @@ If you don't answer a warning within nine minutes, Claude Code's own permission 
 
 ## Limits
 
-In a terminal, an agent is only noticed when you type its name: not by its full path, nor from a script or another shell.
+In a terminal, an agent is only noticed when you type its name: not by its full path, nor from an alias or a function of yours, a script or another shell. It works in zsh and bash.
 
 Briareo only checks the commands of watched agents. It can neither see nor stop those of the others.
 

@@ -34,12 +34,17 @@ class Shell(Provider):
         env = {name: value for name, value in env.items()
                if name not in ("TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TERM_SESSION_ID")}
         shell = os.path.basename(self.argv[0])
-        if shell not in ("zsh", "bash"):
+        if not notices(shell):
             return env  # still a terminal, where agents are not noticed
         env = env | {"BRIAREO_RUN": own_command(), "BRIAREO_ADDRESS": address, "BRIAREO_AGENTS": " ".join(self.argv[1:])}
         if shell == "bash":
             return env | {"BRIAREO_SHELL": str(FILES)}
         return env | {"BRIAREO_ZDOTDIR": env.get("ZDOTDIR", ""), "ZDOTDIR": str(FILES)}
+
+
+def notices(shell: str) -> bool:
+    """Whether the agents that you open by name in a terminal with this shell are seen."""
+    return os.path.basename(shell) in ("zsh", "bash")
 
 
 def terminal(env: dict[str, str], programs: Iterable[str]) -> Provider:

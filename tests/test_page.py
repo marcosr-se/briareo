@@ -756,3 +756,30 @@ def test_the_buttons_of_the_sidebar_are_always_in_sight(page):
               usage={"session": {"used": 40, "resets": 4e9}, "week": {"used": 40, "resets": 4e9}})
     for button in ("new", "settings", "quiet", "terminal"):
         assert it.js(f"$('{button}').getBoundingClientRect().bottom <= innerHeight")
+
+
+def test_a_danger_can_be_answered_without_the_mouse(page):
+    it = page(info("a"))
+    key = "void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', metaKey: true }))"
+    it.js(key)
+    assert it.js("document.activeElement !== $('danger-command')")
+    it.receive("agent", **in_danger("a", "1"))
+    assert it.shown("#danger-keys") and it.calls("decide") == []
+    it.js(key)
+    assert it.js("document.activeElement === $('danger-command')") and it.calls("decide") == []
+
+
+def test_says_whether_a_terminal_notices_agents(page):
+    choice = {"id": "1", "folder": "~/x", "others": None, "provider": None, "error": "", "problem": "", "providers": []}
+    for noticed in (True, False):
+        it = page(info("a"), choices=[choice | {"noticed": noticed}])
+        assert ("are noticed" in it.text("#picker-list")) is noticed and ("doesn't notice" in it.text("#picker-list")) is not noticed
+
+
+def test_the_texts_and_the_edges_can_be_seen(page):
+    it = page(info("a"), info("b", state="exited"))
+    light = """((color) => { const [r, g, b] = color.match(/[0-9.]+/g).map((one) => one / 255).map((one) => one <= 0.03928 ? one / 12.92 : ((one + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; })"""
+    contrast = lambda one, other: it.js(f"(([a, b]) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05))([{one}, {other}].map({light}))")
+    assert contrast("getComputedStyle($('allow')).borderTopColor", "'rgb(29, 25, 18)'") >= 3
+    assert contrast("getComputedStyle($('first')).borderTopColor", "'rgb(11, 19, 17)'") >= 3 or it.js("$('first').className") == "primary"
+    assert float(it.js("getComputedStyle(document.querySelector('nav .exited')).opacity")) >= 0.85
