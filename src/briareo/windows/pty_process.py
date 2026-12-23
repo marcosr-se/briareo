@@ -1,7 +1,7 @@
 """A program running in its own pseudo-console.
 
-It is born inside a job, an object of Windows that keeps together a program and all that comes
-from it. That is how closing it leaves nothing behind, also if Briareo is killed.
+It does nothing until it is in a job, an object of Windows that keeps together a program and all
+that comes from it. That is how closing it leaves nothing behind, also if Briareo is killed.
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ LAST_GRACE = 1  # and those that it leaves behind
 MARK = "BRIAREO_AGENT"
 
 # From <winbase.h>, <winnt.h> and <processthreadsapi.h>.
-EXTENDED_STARTUPINFO, UNICODE_ENVIRONMENT, USE_STD_HANDLES = 0x80000, 0x400, 0x100
-IN_PSEUDOCONSOLE, IN_JOBS = 0x20016, 0x2000D
+SUSPENDED, UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO, USE_STD_HANDLES = 0x4, 0x400, 0x80000, 0x100
+IN_PSEUDOCONSOLE = 0x20016
 JOB_PIDS, JOB_LIMITS, KILL_ON_CLOSE = 3, 9, 0x2000
 FOREVER = 0xFFFFFFFF
 MOST_PIDS = 4096
@@ -67,7 +67,10 @@ def _kernel() -> ctypes.WinDLL:
         ("CreateJobObjectW", handle, pointer, wintypes.LPCWSTR),
         ("SetInformationJobObject", yes, handle, ctypes.c_int, pointer, number),
         ("QueryInformationJobObject", yes, handle, ctypes.c_int, pointer, number, pointer),
+        ("AssignProcessToJobObject", yes, handle, handle),
         ("TerminateJobObject", yes, handle, wintypes.UINT),
+        ("TerminateProcess", yes, handle, wintypes.UINT),
+        ("ResumeThread", number, handle),
         ("InitializeProcThreadAttributeList", yes, pointer, number, number, pointer),
         ("UpdateProcThreadAttribute", yes, pointer, number, ctypes.c_size_t, pointer, ctypes.c_size_t, pointer, pointer),
         ("DeleteProcThreadAttributeList", None, pointer),
@@ -155,20 +158,28 @@ class PtyProcess:
 
     def _start(self, argv: list[str], cwd: str, env: dict[str, str]) -> tuple[int, int]:
         kernel, size = _kernel(), ctypes.c_size_t()
-        kernel.InitializeProcThreadAttributeList(None, 2, 0, ctypes.byref(size))
-        attributes, jobs, made = ctypes.create_string_buffer(size.value), (wintypes.HANDLE * 1)(self._job), _Made()
-        _right(kernel.InitializeProcThreadAttributeList(attributes, 2, 0, ctypes.byref(size)))
+        kernel.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
+        attributes, made = ctypes.create_string_buffer(size.value), _Made()
+        _right(kernel.InitializeProcThreadAttributeList(attributes, 1, 0, ctypes.byref(size)))
         try:
             _right(kernel.UpdateProcThreadAttribute(attributes, 0, IN_PSEUDOCONSOLE, self._console, ctypes.sizeof(wintypes.HANDLE), None, None))
-            _right(kernel.UpdateProcThreadAttribute(attributes, 0, IN_JOBS, jobs, ctypes.sizeof(jobs), None, None))
             # With no handles of its own, or it could get those of Briareo instead of the console's.
             startup = _Startup(size=ctypes.sizeof(_Startup), flags=USE_STD_HANDLES, attributes=ctypes.addressof(attributes))
             line = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
-            _right(kernel.CreateProcessW(argv[0], line, None, None, False, EXTENDED_STARTUPINFO | UNICODE_ENVIRONMENT,
+            _right(kernel.CreateProcessW(argv[0], line, None, None, False, SUSPENDED | UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO,
                                          _block(env), cwd, ctypes.byref(startup), ctypes.byref(made)))
         finally:
             kernel.DeleteProcThreadAttributeList(attributes)
-        kernel.CloseHandle(made.thread)
+        # Not when it is made, because then Windows does not open some programs of its store.
+        try:
+            _right(kernel.AssignProcessToJobObject(self._job, made.process))
+            kernel.ResumeThread(made.thread)
+        except OSError:
+            kernel.TerminateProcess(made.process, 1)
+            kernel.CloseHandle(made.process)
+            raise
+        finally:
+            kernel.CloseHandle(made.thread)
         return made.pid, made.process
 
     def _wait(self) -> None:
@@ -247,9 +258,10 @@ class PtyProcess:
         end = time.monotonic() + GRACE
         while not self._ended.is_set() and time.monotonic() < end:
             self._ended.wait(0.05)
+        left = {process for pid in self._pids() if (process := find(pid))}
         _kernel().TerminateJobObject(self._job, 1)
         end = time.monotonic() + LAST_GRACE
-        while self._pids() and time.monotonic() < end:
+        while (left := {process for process in left if find(process.pid) == process}) and time.monotonic() < end:
             time.sleep(0.02)
         with self._lock:
             job, self._job = self._job, None

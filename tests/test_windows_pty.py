@@ -75,7 +75,7 @@ def test_runs_where_and_with_what_it_is_told(terminal, tmp_path):
 
 def test_you_can_type_and_change_the_size(terminal):
     it = terminal("import os\nwhile True:\n    said = input('> ')\n    print('got', said, os.get_terminal_size())")
-    it.wait(lambda one: "> " in one.text)
+    it.wait(lambda one: ">" in one.text)
     it.process.resize(100, 30)
     it.process.write("hola ñ\r".encode())
     it.wait(lambda one: "got hola ñ" in one.text and "columns=100, lines=30" in one.text)
