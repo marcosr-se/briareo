@@ -14,7 +14,15 @@ concurrency:
 
 jobs:
   test:
-    name: Test on Windows
+    name: Test on Windows (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: system
+            files: tests/test_windows.py tests/test_windows_pty.py tests/test_windows_channel.py tests/test_windows_agents.py
+          - name: rules
+            files: tests/test_rules.py tests/test_powershell.py tests/test_names.py tests/test_usage.py
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -27,4 +35,4 @@ jobs:
       - name: Install what uv.lock says
         run: uv sync --locked
       - name: Test
-        run: uv run --no-sync pytest -ra tests/test_windows.py tests/test_windows_pty.py tests/test_windows_channel.py tests/test_windows_agents.py tests/test_rules.py tests/test_powershell.py tests/test_names.py tests/test_usage.py
+        run: uv run --no-sync pytest -ra ${{ matrix.files }}
