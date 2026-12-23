@@ -554,3 +554,19 @@ def test_the_mode_is_next_to_the_name(page):
     # Also over each panel, because there can be several in sight.
     assert it.js("[...document.querySelectorAll('.head span')].map((one) => one.textContent)") == [
         "Claude Code · safe", "Claude Code · standard", "Claude Code"]
+
+
+def test_the_wheel_moves_through_what_was_written(page):
+    it = page(info("api"))
+    it.js("void agents.get('api').term.write(Array.from({ length: 200 }, (_, line) => `line ${line}`).join('\\r\\n'))")
+    at = "agents.get('api').term.buffer.active.viewportY"
+    it.until(f"{at} > 100")
+    last = it.js(at)
+    wheel = "void document.querySelector('.xterm-screen').dispatchEvent(new WheelEvent('wheel', {{ deltaY: {}, bubbles: true, cancelable: true }}))"
+    it.js(wheel.format(-300))
+    it.until(f"{at} < {last}")
+    it.js("void agents.get('api').term.write('\\r\\nmore')")
+    it.wait(0.1)
+    assert it.js(at) < last  # reading above, what is new does not take you down
+    it.js(wheel.format(9000))
+    it.until(f"{at} > {last}")

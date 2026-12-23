@@ -1,4 +1,6 @@
+import hashlib
 import subprocess
+import hashlib
 import sys
 from types import SimpleNamespace
 
@@ -236,3 +238,9 @@ def test_a_usage_warning_says_how_much_and_until_when(noted_api, sent):
     api.quiet(True)
     api._usage("week", 95, window.time.time() + 3600)
     assert len(sent) == 1
+
+
+def test_the_files_of_others_are_those_that_were_checked():
+    vendor = window.WEB / "vendor"
+    said = dict(reversed(line.split("  ")) for line in (vendor / "SOURCES").read_text().splitlines() if "  " in line)
+    assert said == {file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in vendor.iterdir() if file.name != "SOURCES"}
