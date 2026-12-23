@@ -889,6 +889,16 @@ def test_the_folder_says_what_is_above(folder, command, level):
     assert [found.level for found in assess({"command": command}, folder)][:1] == [level] * (level is not None)
 
 
+def test_a_tool_can_say_where_its_command_runs():
+    assert assess({"command": "rm -rf *", "workdir": "/Users/ana"}, "/x/app")[0].rule == "rm-root"
+    assert assess({"command": "rm -rf *", "workdir": "build"}, "/x/app")[0].rule == "rm-rf"
+
+
+@pytest.mark.parametrize("folder", [7, "", "app", ["/x"], "/x\0"])
+def test_a_strange_folder_does_not_turn_the_rules_off(folder):
+    assert assess({"command": "rm -rf ~"}, folder)[0].rule == "rm-root"
+
+
 @pytest.mark.parametrize("path, rule", [
     ("/Users/ana/.zshrc", "shell-startup"),
     ("/Users/ana/.config/fish/config.fish", "shell-startup"),

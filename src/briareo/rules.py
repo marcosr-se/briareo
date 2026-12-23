@@ -188,7 +188,7 @@ class _Reader:
         self.variables = {"HOME": "~", "IFS": " ", "TMPDIR": "/tmp", "USER": "user", "LOGNAME": "user"}
         self.files: dict[str, str] = {}
         self.here = "."
-        folder = os.fspath(folder) if folder else ""
+        folder = str(folder) if isinstance(folder, (str, os.PathLike)) else ""
         self.here = self.folder = self._place(folder) if folder[:1] == "/" else "."
         self.state = self._place(os.environ.get("XDG_STATE_HOME") or "~/.local/state") + "/briareo"
 
@@ -979,7 +979,9 @@ class _Reader:
             self._find("briareo-itself")
 
     def call(self, tool_input: dict) -> None:
-        command = tool_input.get("command")
+        command, workdir = tool_input.get("command"), tool_input.get("workdir")
+        if workdir and isinstance(workdir, str):
+            self.here = self._place(workdir)
         if isinstance(command, list):
             words = [str(word).translate(_CONTROL) for word in command]
             self._spend(sum(map(len, words)))
