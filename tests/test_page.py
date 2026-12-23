@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from briareo import window
+from briareo import card, window
 
 if sys.platform != "darwin":
     pytest.skip("macOS", allow_module_level=True)
@@ -43,6 +43,12 @@ window.pywebview = { api: { call: async (code, name, args) => {
 def info(id, **more):
     return {"id": id, "name": id, "provider": "Claude Code", "watched": True, "terminal": False, "folder": f"~/{id}",
             "state": "idle", "copy": "", "mode": "", "notice": None, "dangers": [], "usage": "plan", "spent": None} | more
+
+
+def a_danger(agent, command, **more):
+    shown = card.whole({"command": command}, "/Users/me/project")
+    return {"id": "1", "agent": agent, "subagent": "", "detail": "", "why": "Deletes it all.", "rows": card.rows(shown),
+            "lines": command.count("\n") + 1, "cut": shown["cut"], "unsandboxed": False, "folder": "~/project"} | more
 
 
 def spin(done, seconds=10):
@@ -173,9 +179,9 @@ def test_it_starts_empty_and_shows_what_comes(page):
 
 def test_a_danger_is_shown_whole_and_answered(page):
     it = page(info("api"), info("web"))
-    danger = {"id": "1", "agent": "api", "subagent": "", "detail": "rm -rf ~ <b>", "why": "Deletes it all."}
+    danger = a_danger("api", "rm -rf ~ <b>")
     it.receive("agent", agent=info("api", state="dangerous command", dangers=[danger]))
-    assert it.text("#summary") == "1 warning" and it.text("#danger-command") == "rm -rf ~ <b>"
+    assert it.text("#summary") == "1 warning" and it.text("#danger-command") == "1rm -rf ~ <b>"
     assert it.js("$('allow').disabled")  # a moment, so that no click approves it by accident
     it.click("#reject")
     it.until("calls.some(([name]) => name === 'decide')")
@@ -341,7 +347,7 @@ def test_briareo_knows_which_ones_you_see(page):
 
 def test_a_danger_goes_over_all_the_panels(page):
     it = page(info("a"), info("b"), info("c"))
-    danger = {"id": "1", "agent": "a", "subagent": "", "detail": "rm -rf ~", "why": "Deletes it all."}
+    danger = a_danger("a", "rm -rf ~")
     it.receive("agent", agent=info("a", state="dangerous command", dangers=[danger]))
     card, terminals = it.js("[$('danger'), $('terminals')].map((one) => { const { top, bottom, width } = one.getBoundingClientRect(); return [top, bottom, width]; })")
     assert card[1] <= terminals[0] and card[2] > 900
@@ -443,7 +449,7 @@ def test_a_danger_goes_before_what_you_were_sending(page):
     select(it, "a")
     it.js("void openSend('a')")
     it.until("!$('send').hidden")
-    danger = {"id": "1", "agent": "b", "subagent": "", "detail": "rm -rf ~", "why": "Deletes it all."}
+    danger = a_danger("b", "rm -rf ~")
     it.receive("agent", agent=info("b", state="dangerous command", dangers=[danger]))
     assert it.shown("#danger") and not it.shown("#send") and not it.js("$('work').inert")
     it.receive("agent", agent=info("b"))
@@ -570,3 +576,46 @@ def test_the_wheel_moves_through_what_was_written(page):
     assert it.js(at) < last  # reading above, what is new does not take you down
     it.js(wheel.format(9000))
     it.until(f"{at} > {last}")
+
+
+def warned(page, command, **more):
+    it = page(info("api"))
+    it.receive("agent", agent=info("api", state="dangerous command", dangers=[a_danger("api", command, **more)]))
+    return it
+
+
+def test_a_danger_that_fits_can_be_allowed_after_a_moment(page):
+    it = warned(page, "ls\n\n\n\n\nrm -rf ~", unsandboxed=True)
+    assert it.js("$('allow').disabled") and it.text("#danger-hint") == ""
+    assert it.text("#danger-about") == "~/project · 6 lines · Asks to run outside the sandbox"
+    assert it.text("#danger-command .blank") == "4 blank lines" and it.text("#danger-command .bad") == "rm -rf ~"
+    it.until("!$('allow').disabled")
+
+
+def test_a_long_danger_can_only_be_allowed_after_its_end(page):
+    it = warned(page, "ls\n" * 60 + "rm -rf ~")
+    it.wait(0.8)
+    assert it.js("$('allow').disabled") and "Scroll to the end" in it.text("#danger-hint")
+    it.click("#allow")
+    it.js("void ($('danger-command').scrollTop = 300)")
+    it.wait(0.1)
+    assert it.js("$('allow').disabled")
+    it.js("void ($('danger-command').scrollTop = 1e6)")
+    it.until("!$('allow').disabled")
+    assert it.text("#danger-hint") == "" and it.calls("decide") == []
+    # The next one has to be read too.
+    it.receive("agent", agent=info("api", state="dangerous command", dangers=[a_danger("api", "ls\n" * 60 + "rm -rf /", id="2")]))
+    it.wait(0.8)
+    assert it.js("$('allow').disabled && $('danger-command').scrollTop === 0")
+
+
+def test_a_danger_that_is_not_whole_can_only_be_rejected(page):
+    it = warned(page, "rm -rf ~", cut=9)
+    it.wait(0.8)
+    assert it.js("$('allow').disabled") and "only be rejected" in it.text("#danger-hint")
+
+
+def test_the_letters_of_a_danger_are_never_reordered(page):
+    it = warned(page, "rm -rf \u05d0\u05d1 ~")
+    left = "((at) => { const range = document.createRange(), text = document.querySelector('#danger-command mark').firstChild; range.setStart(text, at); range.setEnd(text, at + 1); return range.getBoundingClientRect().left; })"
+    assert it.js(f"{left}(7) < {left}(8)")

@@ -266,14 +266,44 @@ function render() {
   shown = next ?? null;
   $("danger").hidden = !next;
   if (next) {
-    $("danger-command").textContent = next.detail;
-    $("danger-why").textContent = next.why;
-    // A moment of pause, so a click meant for something else cannot approve it.
-    $("allow").disabled = true;
-    setTimeout(() => { $("allow").disabled = false; }, 600);
+    renderDanger(next);
   }
   requestAnimationFrame(() => place());
 }
+
+// All that it is about to do, with what could go unnoticed in sight.
+const reading = { seen: false, ready: false, cut: 0 };
+let pausing;
+function renderDanger({ rows, lines, folder, unsandboxed, cut, why }) {
+  $("danger-about").replaceChildren(`${folder} · ${lines === 1 ? "1 line" : `${lines} lines`}`);
+  if (unsandboxed) $("danger-about").append(" · ", Object.assign(document.createElement("b"), { textContent: "Asks to run outside the sandbox" }));
+  $("danger-command").replaceChildren(...rows.flatMap(({ line, blank, parts }) => {
+    const number = Object.assign(document.createElement("i"), { textContent: blank ? "" : line });
+    const text = document.createElement("span");
+    if (blank) { text.className = "blank"; text.textContent = `${blank} blank lines`; }
+    for (const [part, kind] of parts) {
+      text.append(kind ? Object.assign(document.createElement("mark"), { className: kind, textContent: part }) : part);
+    }
+    return [number, text];
+  }));
+  $("danger-command").scrollTop = 0;
+  $("danger-why").textContent = why;
+  Object.assign(reading, { seen: false, ready: false, cut });
+  // A moment of pause, so a click meant for something else cannot approve it.
+  clearTimeout(pausing);
+  pausing = setTimeout(() => { reading.ready = true; checkRead(); }, 600);
+  checkRead();
+}
+// It can only be allowed once its end has been in sight.
+function checkRead() {
+  const { clientHeight, scrollHeight, scrollTop } = $("danger-command");
+  reading.seen ||= clientHeight > 0 && scrollTop + clientHeight >= scrollHeight - 4;
+  $("allow").disabled = !(reading.seen && reading.ready) || reading.cut > 0;
+  $("danger-hint").textContent = reading.cut ? "It is too long to show it whole, so it can only be rejected"
+    : reading.seen ? "" : "Scroll to the end to allow it";
+}
+$("danger-command").onscroll = checkRead;
+new ResizeObserver(checkRead).observe($("danger-command"));
 
 function decide(allow) {
   if (shown) call("decide", shown.owner, shown.id, allow);

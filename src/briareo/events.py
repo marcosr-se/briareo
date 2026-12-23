@@ -15,6 +15,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from . import card
 from .rules import CRITICAL, command_of, redact
 
 WORKING, IDLE, EXITED = "working", "idle", "exited"
@@ -132,6 +133,8 @@ def checked(event: object) -> dict:
                 for one in value)
         elif name == "running":
             right = isinstance(value, list) and len(value) <= MOST_ITEMS and all(isinstance(one, str) for one in value)
+        elif name == "card":
+            right = card.right(value)
         elif name in ("tokens", "limits"):
             right = isinstance(value, dict)
         elif name == "cost":

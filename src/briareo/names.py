@@ -16,14 +16,14 @@ BLANK = {0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0,
          *range(0x180B, 0x1810), *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)}
 
 
-def _hidden(char: str) -> bool:
+def hidden(char: str) -> bool:
     # Cc controls, Cf invisible and direction marks, Cs and Co and Cn without a drawing, Zl and Zp new lines.
     return ord(char) in BLANK or unicodedata.category(char) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
 
 
 def visible(text: str) -> str:
     """The same text, with a mark in place of whatever would not be seen. For paths."""
-    return "".join("\N{REPLACEMENT CHARACTER}" if _hidden(char) else char for char in text)
+    return "".join("\N{REPLACEMENT CHARACTER}" if hidden(char) else char for char in text)
 
 
 def readable(text: str) -> str:
@@ -40,7 +40,7 @@ def clean(text: object) -> str:
     if not isinstance(text, str):
         return ""
     # Cut before too, so that a huge text costs nothing.
-    kept = "".join(" " if char in "\t\r\n" else "" if _hidden(char) else char for char in text[:MAX_NAME * 10])
+    kept = "".join(" " if char in "\t\r\n" else "" if hidden(char) else char for char in text[:MAX_NAME * 10])
     name = " ".join(unicodedata.normalize("NFC", kept).split())[:MAX_NAME].strip()
     return name if any(unicodedata.category(char)[0] in "LNPS" for char in name) else ""
 

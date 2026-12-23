@@ -219,7 +219,17 @@ body.danger #choice, body.danger #picker, body.danger #send, body.danger #option
 #danger .art { width: 92px; height: 92px; flex: none; }
 #danger .body { flex: 1; min-width: 0; }
 #danger h2 { color: var(--amber); font-size: 17px; }
-#danger pre { font: 13.5px/1.5 var(--mono); margin: 8px 0; max-height: 132px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#danger pre { font: 13.5px/1.5 var(--mono); margin: 8px 0; max-height: 170px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#danger-about, #danger-hint { color: var(--muted); font-size: 12.5px; }
+#danger-about b { color: var(--amber); font-weight: 600; }
+#danger-command { display: grid; grid-template-columns: auto 1fr; align-content: start; column-gap: 12px; }
+#danger-command, #danger-command * { direction: ltr; unicode-bidi: bidi-override; }  /* no letter changes places */
+#danger-command i { color: var(--muted); font-style: normal; text-align: right; min-width: 22px; user-select: none; }
+#danger-command .blank { color: var(--muted); font-style: italic; user-select: none; }
+#danger-command mark { background: #5B2B22; color: #FFB3A6; border-radius: 3px; padding: 0 2px; }
+#danger-command .odd { background: var(--amber); color: #1B1408; }
+#danger button:disabled { opacity: .45; }
+#danger-hint { align-self: center; }
 #danger .actions { display: flex; gap: 10px; margin-top: 14px; }
 #danger button { border-color: #5A4B33; }
 #danger button:hover { background: #2A2115; }

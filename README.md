@@ -20,7 +20,7 @@ A macOS app for running several coding agents at once, from any maker, and keepi
 - What you close stays at the bottom left, also the next time you open Briareo. Click it to go on with its conversation, or **×** to take it off the list. Nothing is resumed until you ask.
 - Every tool call of a watched agent shows up live in the activity panel.
 - Risky commands come with a short explanation of why they are risky.
-- Critical ones, such as `curl … | bash` or `rm -rf ~`, stop until you press **Reject** or **Allow**. One of the colossus's heads turns orange, in the window and in the Dock, and you get a notification.
+- Critical ones, such as `curl … | bash` or `rm -rf ~`, stop until you press **Reject** or **Allow**. One of the colossus's heads turns orange, in the window and in the Dock, and you get a notification. The card shows the whole command, with the dangerous part marked, blank lines counted and invisible characters written with their code. If it doesn't fit, **Allow** waits until you have scrolled to its end.
 - You can tell who is waiting without reading the terminals. `!` is a dangerous command. `?` is the agent asking for permission or asking you a question, which you answer in the terminal: the Dock icon jumps once and you get a notification. `✓` is a turn that ended while you were not looking, with only a notification.
 - Briareo tells you once when 80% of the Claude session or week is used, and once more at 95%. While an agent works it keeps the Mac from sleeping by itself, only if it is plugged in. Both can be turned off in **Settings**, next to the size of the text.
 - **Quiet** keeps all of that from interrupting you: no sound, no bouncing and no notifications. Dangerous commands still turn the icon and the window orange, and they still wait for your answer.
@@ -62,6 +62,7 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 | `copies.py` | Tells when two agents would share their files, and makes the isolated copies |
 | `usage.py` | Reads the usage that the agents report |
 | `rules.py` | Reads each command, finds what is risky in it and hides credentials from the log |
+| `card.py` | What the card of a dangerous command shows, with nothing out of sight |
 
 An agent that is not watched is only a program in a terminal: Briareo doesn't read what it does, doesn't know which conversation it was in, so when you open it again you have to look for it there, and never counts it as "all good". A command that you type is not read by a shell, and its program is never looked for in the folder you open.
 
@@ -122,7 +123,7 @@ The rules read a command much as a shell would, without running anything: what c
 - Changing what runs by itself later: the startup files of your shell, `LaunchAgents`, git hooks and the settings of Claude Code. Also Briareo itself and what it stores.
 - Reading passwords from your keychain, or starting another agent with its permissions turned off.
 
-Other risky commands only get a warning, and so does a command that Briareo couldn't fully read. The rules catch the usual ways of writing each thing, but a command made to hide what it does can get past them. They don't look inside the scripts and programs that a command runs, unless that same command wrote them, and see only the most obvious in Python, JavaScript and other languages. They do not replace Claude Code's permissions or a sandbox. The log hides the most recognisable credentials, but it cannot catch them all.
+Other risky commands only get a warning, and so does a command that Briareo couldn't fully read. The rules catch the usual ways of writing each thing, but a command made to hide what it does can get past them. They don't look inside the scripts and programs that a command runs, unless that same command wrote them, and see only the most obvious in Python, JavaScript and other languages. They do not replace Claude Code's permissions or a sandbox. The card shows credentials as they are, so that nothing in the command is hidden from you. The log hides the most recognisable ones, but it cannot catch them all.
 
 Safe mode limits the commands that Claude runs. It doesn't limit what they read, except for some places with credentials, nor Claude's own tools to edit files, MCP servers, the hooks of the project or what you type after `!`. Anthropic says that it isn't a security boundary: for code that you don't trust, use a container or a virtual machine.
 

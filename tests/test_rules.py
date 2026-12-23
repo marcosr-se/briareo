@@ -58,6 +58,8 @@ def test_hides_credentials():
 @pytest.mark.parametrize("text, expected", [
     ("API_KEY=ab.c~_+/=-@%:,9 ls", "API_KEY=[hidden] ls"),
     ("TOKEN=abc; ls", "TOKEN=[hidden]; ls"),
+    ("PASSWORD=hunter2! ls", "PASSWORD=[hidden] ls"),
+    ("PASSWORD='a#b*c?' ls", "PASSWORD=[hidden] ls"),
     ("TOKEN=abc|cat", "TOKEN=[hidden]|cat"),
     ("password: abc\nls", "password: [hidden]\nls"),
     ("curl 'https://x.dev/?token=abc&page=2'", "curl 'https://x.dev/?token=[hidden]&page=2'"),

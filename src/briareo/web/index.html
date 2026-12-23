@@ -86,9 +86,10 @@
       <div class="art">{{alert}}</div>
       <div class="body">
         <h2 id="danger-title"></h2>
-        <pre id="danger-command"></pre>
+        <p id="danger-about"></p>
+        <pre id="danger-command" tabindex="0" aria-label="The whole command"></pre>
         <p id="danger-why"></p>
-        <div class="actions"><button id="reject" class="primary">Reject</button><button id="allow">Allow</button></div>
+        <div class="actions"><button id="reject" class="primary">Reject</button><button id="allow">Allow</button><span id="danger-hint" role="status"></span></div>
       </div>
     </div>
     <div id="terminals"><p id="away" hidden>Everything is minimized. Click one on the left to bring it back.</p></div>

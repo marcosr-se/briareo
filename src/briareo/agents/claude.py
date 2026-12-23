@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from ..channel import Line, Refused
+from ..card import whole
 from ..events import MAX_DETAIL, UNANSWERED, critical_reason, default_log_dir, own_command, summarize
 from ..rules import assess, redact
 from .base import Provider
@@ -130,6 +131,9 @@ def build_event(payload: dict) -> dict:
             "detail": summarize(tool_input),
             "findings": [vars(f) for f in assess({"workdir": here} | tool_input, os.environ.get("CLAUDE_PROJECT_DIR") or here)],
         }
+        if critical_reason(event):
+            event["card"] = whole({"workdir": here} | tool_input, os.environ.get("CLAUDE_PROJECT_DIR") or here,
+                                  unsandboxed=tool_input.get("dangerouslyDisableSandbox") is True)
     elif name == "PermissionRequest":
         # It comes without the id of the call, which has to be found by its contents.
         event |= {"tool": str(payload.get("tool_name", ""))[:MAX_NAME], "detail": summarize(payload.get("tool_input") or {})}

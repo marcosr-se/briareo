@@ -24,7 +24,7 @@ from .processes import Process, find, lineage, speaker
 PATIENCE = 6  # seconds to be listened to, also while many others are talking
 RETRY_PAUSE = 0.002  # short, to find a place among many others
 LOOK_PAUSE = 1.0  # seconds between looks at whether the agent is still there
-MOST_BYTES = 256 * 1024  # of a line
+MOST_BYTES = 1024 * 1024  # of a line
 
 
 class Refused(Exception):

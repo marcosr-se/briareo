@@ -20,6 +20,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ..channel import Line, Refused, say
+from ..card import whole
 from ..events import critical_reason, own_command, summarize
 from ..rules import assess, redact
 from .base import Provider
@@ -84,6 +85,8 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
     tool_input = tool_input if isinstance(tool_input, dict) else {"command": str(tool_input or "")}
     event |= {"event": "PreToolUse", "tool": str(payload["tool"])[:MAX_NAME], "detail": summarize(tool_input),
               "findings": [vars(finding) for finding in assess(tool_input, payload.get("folder"))]}
+    if critical_reason(event):
+        event["card"] = whole(tool_input, payload.get("folder"))
     try:
         with Line(address) as line:
             asked = line.tell(event)

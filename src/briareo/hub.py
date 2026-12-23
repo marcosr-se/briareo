@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import processes
 from .agents import CLAUDE, Provider, custom, find, find_program, installed, named, shell
+from .card import rows
 from .channel import Refused
 from .copies import is_there, make_copy, project_of, root_of, territory, why_no_copy
 from .events import (
@@ -847,7 +848,7 @@ class Hub:
 
     def _keep(self, agent: Agent, event: dict) -> None:
         try:
-            append(agent.log, event)
+            append(agent.log, {name: value for name, value in event.items() if name != "card"})
         except OSError:
             pass  # without a record, but it has been heard
 
@@ -958,6 +959,13 @@ class Hub:
         self._changed(agent)
         return False
 
+    def _shown(self, agent: Agent, event: dict) -> dict:
+        """What the card says of a dangerous command. Without all of it, it cannot be taken as whole."""
+        card = event.get("card") or {"parts": [[event["detail"], False]], "cut": 0, "unsandboxed": False}
+        place = event.get("cwd")
+        return {"rows": rows(card), "lines": sum(part.count("\n") for part, _ in card["parts"]) + 1, "cut": card["cut"],
+                "unsandboxed": card["unsandboxed"], "folder": shown_path(Path(place) if place else agent.folder)}
+
     def _handle(self, agent: Agent, event: dict, question: Question) -> None:
         if agent.shell and not self._follow_terminal(agent, event, question) or agent.state == EXITED:
             return
@@ -965,7 +973,7 @@ class Hub:
         if name == "PreToolUse" and (reason := critical_reason(event)):
             # Before anything else, so that nothing can get in its way.
             new = {"id": question.id, "call": event.get("id", ""), "agent": agent.name, "subagent": subagent,
-                   "detail": event["detail"], "why": reason}
+                   "detail": event["detail"], "why": reason, **self._shown(agent, event)}
             agent.dangers[question.id], agent.questions[question.id] = new, question
         self._follow_place(agent, event)
         self._follow_conversation(agent, event)

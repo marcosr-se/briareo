@@ -182,6 +182,9 @@ class _Reader:
 
     def __init__(self, folder: str | os.PathLike[str] | None, found: dict[str, None]) -> None:
         self.found = found  # the rules, in order
+        # Where in the command itself the critical ones were found, and since where it is being read.
+        self.spots: list[tuple[int, int]] = []
+        self.whole, self.begin, self.reached = "", 0, 0
         self.text, self.at, self.document = "", 0, None
         self.depth, self.left = 0, _MOST_WORK
         self.home = normpath(os.path.expanduser("~")).lower()
@@ -199,6 +202,8 @@ class _Reader:
 
     def _find(self, *rules: str) -> None:
         self.found.update(dict.fromkeys(rules))
+        if any(RULES[rule][0] == CRITICAL for rule in rules):
+            self.spots.append((self.begin, self.at if self.text is self.whole else self.reached))
 
     # Reading
 
@@ -208,6 +213,8 @@ class _Reader:
         try:
             self._spend(len(text))
             self._deeper()
+            if self.text is self.whole:
+                self.reached = self.at
             self.text, self.at, self.document = text, 0, None
             return self._list("", given)
         except _Unreadable:
@@ -237,9 +244,12 @@ class _Reader:
         words, targets, stdin, out = [], [], given, ""
         first, fresh, piped = True, False, False  # nothing but keywords yet, something was run, after a |
         pattern = False  # of a case
+        begin = self.begin
         while True:
             at = self.at = _BLANK.match(text, self.at).end()
             char = text[at:at + 1]
+            if text is self.whole and not (words or fresh or piped):
+                self.begin = at
             if words[:1] == ["[["] and words[-1] != "]]":
                 if char in ("", ";"):
                     raise _Unreadable
@@ -316,6 +326,7 @@ class _Reader:
             if operator in ("", ")"):
                 if operator != closing:
                     raise _Unreadable
+                self.begin = begin
                 return "\n".join(printed)
 
     def _redirect(self, number: str, operator: str, stdin: str | None, targets: list[str]) -> str | None:
@@ -1002,7 +1013,8 @@ class _Reader:
             except _Unreadable:
                 self._find("unread")
         else:
-            self.run(command_of(tool_input).translate(_CONTROL))
+            self.whole = command_of(tool_input).translate(_CONTROL)
+            self.run(self.whole)
         # Only the tools that change a file say what to put in it.
         writes = not _CHANGES.isdisjoint(tool_input)
         for key in ("file_path", "filePath", "notebook_path", "path"):
@@ -1041,15 +1053,35 @@ def assess(tool_input: dict, folder: str | os.PathLike[str] | None = None) -> li
     return sorted((Finding(rule, *RULES[rule]) for rule in rules), key=lambda f: -_ORDER[f.level])
 
 
+def critical_parts(tool_input: dict, folder: str | os.PathLike[str] | None = None) -> list[tuple[int, int]]:
+    """From where to where are the critical commands in the one of a tool call, as far as it is known."""
+    reader = _Reader(folder, {})
+    try:
+        reader.call(tool_input)
+    except (_TooMuch, *_MISTAKES):
+        pass  # those found until then
+    found: list[tuple[int, int]] = []
+    for start, end in sorted(set(reader.spots)):
+        end = start + len(reader.whole[start:end].rstrip(" \t\r\n;|&)"))
+        if found and start <= found[-1][1]:
+            found[-1] = found[-1][0], max(end, found[-1][1])
+        elif end > start:
+            found.append((start, end))
+    return found
+
+
 # Only plain values are hidden: characters that the shell never expands, up to the end of
 # the word. Anything else may be part of what runs, so it is shown whole.
-_VALUE = re.compile(r"(?i)[A-Za-z0-9._~+/=@%:,-]++(?P<whole>(?=[\s;&|]|\Z|(?P<quote>[\"'])(?:[\s;&|)]|\Z)))?")
+_VALUE = re.compile(r"(?i)[A-Za-z0-9._~+/=@%:,!#*?^{}\[\]-]++(?P<whole>(?=[\s;&|]|\Z|(?P<quote>[\"'])(?:[\s;&|)]|\Z)))?")
 # What comes before one. Each word is looked at once, from its start, or a long text would take minutes.
 _NAMES = (
     re.compile(r"(?i)authorization:[ \t]*(?:bearer|basic)[ \t]+"),
     # "NAME= program" runs that program, so nothing may come between "=" and the value.
     re.compile(r"(?i)(?<![\w-])(?=[\w-]*?(?:token|secret|passw(?:or)?d|api[_-]?key))[\w-]*+(?:=|[ \t]*+:[ \t]*+)"),
 )
+# The same between quotes. Not with spaces: the quote could be closing, and what follows would run.
+_QUOTED = re.compile(r"""(?i)(?<![\w-])((?=[\w-]*?(?:token|secret|passw(?:or)?d|api[_-]?key))[\w-]*+(?:=|[ \t]*+:[ \t]*+))"""
+                     r"""(?:'[^'\s;|&]++'|"[^"\s;|&$`\\]++")""")
 _NOT_EXPANDED = r"(?![\"']*+[$`(\\])"
 _KEYS = (
     re.compile(r"(?<![\w-])((?>[\w-]*?\b(?=sk-)))sk-[\w-]{20,}+" + _NOT_EXPANDED),
@@ -1083,6 +1115,7 @@ def redact(text: str) -> str:
     """Hide recognisable credentials before they are written to the log."""
     for name in _NAMES:
         text = _hide_values(name, text)
+    text = _QUOTED.sub(r"\1[hidden]", text)
     for key in _KEYS:
         text = key.sub(r"\1[hidden]", text)
     return text
