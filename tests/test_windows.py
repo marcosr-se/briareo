@@ -10,9 +10,11 @@ import pytest
 if sys.platform != "win32":
     pytest.skip("only for Windows", allow_module_level=True)
 
-from briareo import processes
+from briareo import events, logs, processes
+from briareo.files import read_file, take, write_file
 from briareo.processes import Process, find, lineage
-from briareo.windows import processes as windows
+from briareo.saved import Saved
+from briareo.windows import power, processes as windows
 
 SLEEP = "import time; print('on', flush=True); time.sleep(30)"
 
@@ -78,3 +80,54 @@ def test_only_ends_the_one_it_was_told():
 
 def test_numbers_that_are_nobody():
     assert [find(pid) for pid in (0, -1, 2**31 - 4)] == [None] * 3
+
+
+def test_only_one_briareo_has_the_file(tmp_path):
+    first = Saved(tmp_path)
+    first.save_quiet(True)
+    second = Saved(tmp_path)
+    assert not second.quiet()
+    second.save_setting("font", 20)
+    first.close()
+    third = Saved(tmp_path)
+    assert third.quiet() and third.settings()["font"] == 13
+    third.close()
+
+
+def test_the_lock_goes_with_who_had_it(tmp_path):
+    child, _ = start("import pathlib, sys, time; from briareo.files import take; it = take(pathlib.Path(sys.argv[1])); print(it, flush=True); time.sleep(30)", str(tmp_path))
+    assert take(tmp_path) is None
+    child.kill()
+    child.wait()
+    end = time.monotonic() + 5
+    while (mine := take(tmp_path)) is None and time.monotonic() < end:
+        time.sleep(0.05)
+    os.close(mine)
+
+
+def test_files_are_read_as_they_are(tmp_path):
+    (tmp_path / "x").write_bytes(b"a\r\nb\x1ac")
+    assert read_file(tmp_path / "x", 100) == b"a\r\nb\x1ac"
+    write_file(tmp_path / "state.json", "ñ 😀")
+    assert (tmp_path / "state.json").read_bytes() == "ñ 😀".encode()
+    with pytest.raises(OSError):
+        read_file(tmp_path, 100)
+
+
+def test_the_log_is_among_your_data(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    folder = events.default_log_dir()
+    assert folder == tmp_path / "Briareo"
+    logs.make_private(folder)
+    log = folder / "20261224-120000-1.jsonl"
+    events.append(log, {"event": "Stop", "detail": "ñ"})
+    assert logs.size(folder) == log.stat().st_size > 0
+    logs.delete_all(folder)
+    assert not log.exists()
+
+
+def test_the_computer_is_kept_awake():
+    assert isinstance(power.plugged_in(), bool)
+    held = power.hold()
+    assert held
+    power.release(held)

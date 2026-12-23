@@ -45,6 +45,8 @@ MAX_DETAIL = 20_000
 
 
 def default_log_dir() -> Path:
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Briareo"
     base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
     return Path(base) / "briareo"
 
@@ -156,6 +158,6 @@ def checked(event: object) -> dict:
 
 def append(log: Path, event: dict) -> None:
     """Keep an event in the log of its agent. It is only a record: Briareo does not read it."""
-    fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as file:
         file.write(json.dumps(event, ensure_ascii=False) + "\n")

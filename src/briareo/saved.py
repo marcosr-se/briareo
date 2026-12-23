@@ -7,14 +7,13 @@ wrong in it is ignored. Fields that this version does not know are ignored too.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 from pathlib import Path
 from typing import NamedTuple
 
 from .agents import CLAUDE, find
-from .files import read_file, write_file
+from .files import read_file, take, write_file
 from .names import clean
 from .usage import is_number
 
@@ -62,12 +61,7 @@ class Saved:
     def __init__(self, folder: Path) -> None:
         self.path = folder / "state.json"
         self._written: dict | None = None
-        # The system lets go of this lock even if the app is killed.
-        self._lock: int | None = os.open(folder, os.O_RDONLY)
-        try:
-            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            self.close()
+        self._lock = take(folder)
         found = self._read()
         self._conversations = _conversations(found.get("agents"))
         self._quiet = found.get("quiet") is True  # anything else leaves the warnings on

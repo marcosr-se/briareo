@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+import sys
 import time
 from collections.abc import Collection
 from pathlib import Path
@@ -38,6 +39,8 @@ def _remove(file: Path) -> bool:
 def make_private(folder: Path) -> None:
     """Leave the folder of Briareo, and the files that are in it, only for you."""
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if sys.platform == "win32":
+        return  # it is among your data, where other users cannot enter
     for path, flags, mode in ((folder, os.O_DIRECTORY, 0o700), *((file, os.O_NOFOLLOW | os.O_NONBLOCK, 0o600) for file in folder.iterdir())):
         try:
             fd = os.open(path, os.O_RDONLY | flags)

@@ -9,11 +9,16 @@ import ctypes
 import sys
 import time
 
+if sys.platform == "win32":
+    from .windows import power
+
 CHECK_PAUSE = 15  # seconds between looks at the power, which you may unplug at any moment
 
 
 def plugged_in() -> bool:
     """Whether it runs on mains power. If it is not known, no."""
+    if sys.platform == "win32":
+        return power.plugged_in()
     if sys.platform != "darwin":
         return False
     try:
@@ -39,12 +44,17 @@ def plugged_in() -> bool:
 
 def hold() -> object:
     """Ask the system not to sleep, until what this returns is given to release()."""
+    if sys.platform == "win32":
+        return power.hold()
     from Foundation import NSActivityIdleSystemSleepDisabled, NSProcessInfo
 
     return NSProcessInfo.processInfo().beginActivityWithOptions_reason_(NSActivityIdleSystemSleepDisabled, "An agent is working")
 
 
 def release(held: object) -> None:
+    if sys.platform == "win32":
+        power.release(held)
+        return
     from Foundation import NSProcessInfo
 
     NSProcessInfo.processInfo().endActivity_(held)
