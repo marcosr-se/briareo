@@ -37,8 +37,8 @@ def test_what_is_left_by_its_parent_no_longer_descends_from_it():
 def test_the_speaker_is_who_holds_the_other_end_and_not_who_opened_it():
     ours, theirs = socket.socketpair()
     code = "import socket,sys; s=socket.socket(fileno=int(sys.argv[1])); s.send(b'x'); sys.stdin.read()"
-    child = subprocess.Popen([sys.executable, "-c", code, str(theirs.fileno())], pass_fds=[theirs.fileno()], stdin=subprocess.PIPE)
     assert speaker(ours) == find(os.getpid())
+    child = subprocess.Popen([sys.executable, "-c", code, str(theirs.fileno())], pass_fds=[theirs.fileno()], stdin=subprocess.PIPE)
     ours.recv(1)
     assert speaker(ours) == find(child.pid)
     child.communicate()
