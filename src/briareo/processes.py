@@ -1,7 +1,8 @@
 """Who is who among the running processes.
 
 The kernel says it, so no program can pass for another. The rest of Briareo only uses these
-names, because each system has its own way to know. This one is for macOS.
+names, because each system has its own way to know. Here is that of macOS, and that of Windows
+is in its folder.
 """
 
 from __future__ import annotations
@@ -11,7 +12,11 @@ import functools
 import os
 import socket
 import struct
+import sys
 from dataclasses import dataclass
+
+if sys.platform == "win32":
+    from .windows import processes as windows
 
 # From <sys/un.h> and <sys/proc_info.h>.
 SOL_LOCAL, LOCAL_PEERPID = 0, 2
@@ -46,6 +51,9 @@ def _system() -> ctypes.CDLL:
 
 def _look(pid: int) -> tuple[Process, int] | None:
     """A process of yours and the number of its parent."""
+    if sys.platform == "win32":
+        seen = windows.look(pid)
+        return (Process(pid, seen[0]), seen[1]) if seen else None
     data = ctypes.create_string_buffer(BSDINFO_SIZE)
     if _system().proc_pidinfo(ctypes.c_int(pid), PROC_PIDTBSDINFO, ctypes.c_uint64(0), data, BSDINFO_SIZE) != BSDINFO_SIZE:
         return None
@@ -91,6 +99,9 @@ def lineage(process: Process | None) -> list[Process]:
 
 def program(process: Process) -> str:
     """The file that a process runs, or an empty string."""
+    if sys.platform == "win32":
+        path = windows.program(process.pid)
+        return path if find(process.pid) == process else ""
     path = ctypes.create_string_buffer(PATH_SIZE)
     size = _system().proc_pidpath(ctypes.c_int(process.pid), path, ctypes.c_uint32(PATH_SIZE))
     return os.fsdecode(path.raw[:size]) if size > 0 and find(process.pid) == process else ""
