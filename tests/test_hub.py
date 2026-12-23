@@ -1342,7 +1342,7 @@ def test_opening_a_folder_asks_the_shell_once_and_holds_nobody(tmp_path, folders
     go_on.set()
     for thread in threads:
         thread.join(5)
-    assert asked == [1] and len(hub.choices) == 2
+    assert asked == [1] and len(hub.choices) == 1 and len(hub.agents) == 2
 
 
 def test_only_the_last_of_each_change_reaches_the_page(hub, project):
