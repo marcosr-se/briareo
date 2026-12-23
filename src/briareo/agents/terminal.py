@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..channel import Line, Refused, say
 from ..events import BEGIN, END, own_command
-from .base import Provider
+from .base import Provider, find_program
 
 FILES = Path(__file__).parent.parent / "shell"
 
@@ -65,7 +65,9 @@ def begin(provider: Provider, address: str, args: Sequence[str] = ()) -> None:
         print(f"Briareo can't watch it. {problem}", file=sys.stderr)
     elif watched:
         more = [f"{name}={value}" for name, value in provider.environment(address, env).items() if env.get(name) != value]
-        print(shlex.join([*(["env", *more] if more else []), *provider.launch(address, safe=safe and provider.can_be_safe)]))
+        program, *rest = provider.launch(address, safe=safe and provider.can_be_safe)
+        # The one that was checked, not another one that the shell could find from this folder.
+        print(shlex.join([*(["env", *more] if more else []), find_program(program, env) or program, *rest]))
 
 
 def end(address: str) -> None:

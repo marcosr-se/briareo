@@ -313,7 +313,8 @@ def test_a_reload_while_starting_launches_once_with_the_new_size(tmp_path, monke
     launches = []
     monkeypatch.setattr(hub_module, "PtyProcess", lambda *args, **options: launches.append(args[3:5]))
     hub = Hub(tmp_path / "log")
-    hub._env = {}
+    (tmp_path / "claude").touch(0o755)
+    hub._env = {"PATH": str(tmp_path)}
     agent, closed = hub.add(tmp_path), hub.add(tmp_path)
     threads = [threading.Thread(target=hub.start, args=(a.id, 80, 24)) for a in (agent, closed)]
     for thread in threads:
@@ -1758,3 +1759,46 @@ def test_an_agent_typed_in_a_terminal_has_the_mode_of_its_folder(hub, own_termin
         hub.write(agent.id, "\n")
         until(lambda: agent.state == "open")
         assert modes(hub) == [""]
+
+
+def test_the_program_of_an_agent_is_never_that_of_the_project(hub, tmp_path, monkeypatch):
+    good, project = tmp_path / "good", tmp_path / "project"
+    for place, says in ((good, "yours"), (project, "of the project")):
+        place.mkdir()
+        (place / "claude").write_text(f"#!/bin/sh\necho {says} > {tmp_path}/ran\n")
+        (place / "claude").chmod(0o755)
+    hub._env = {"PATH": f".::{good}:/usr/bin:/bin"}
+    hub.command = ["claude"]
+    agent = hub.add(project)
+    hub.start(agent.id, 80, 24)
+    until(lambda: agent.state == EXITED)
+    assert (tmp_path / "ran").read_text() == "yours\n"
+
+
+def test_a_program_that_is_only_in_the_project_does_not_start(hub, tmp_path):
+    (tmp_path / "claude").write_text("#!/bin/sh\ntouch ran\n")
+    (tmp_path / "claude").chmod(0o755)
+    hub._env = {"PATH": ".:/usr/bin:/bin"}
+    hub.command = ["claude"]
+    agent = hub.add(tmp_path)
+    hub.start(agent.id, 80, 24)
+    assert agent.state == EXITED and "was not found" in agent.notice["text"] and not (tmp_path / "ran").exists()
+
+
+def test_agents_do_not_get_what_puts_code_in_programs(monkeypatch):
+    for name in ("DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"):
+        monkeypatch.setenv(name, "/nowhere")
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setenv("MINE", "1")
+    env = hub_module.agent_environment()
+    assert env["MINE"] == "1" and not [name for name in env if name.startswith(("DYLD_", "PYTHON"))]
+
+
+def test_only_what_agents_leave_running_is_closed_with_them(tmp_path, monkeypatch):
+    marks = []
+    monkeypatch.setattr(hub_module, "PtyProcess", lambda *args, mark, **options: marks.append(mark))
+    hub = Hub(tmp_path / "log")
+    hub._env = {"PATH": "/usr/bin:/bin", "SHELL": "/bin/sh"}
+    for provider in (agents_module.custom("true", hub._env), agents_module.custom("true", hub._env), agents_module.shell(hub._env)):
+        hub.start(hub.add(tmp_path, provider=provider).id, 80, 24)
+    assert marks[0] and marks[1] and marks[0] != marks[1] and marks[2] == ""

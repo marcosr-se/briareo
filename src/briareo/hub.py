@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import os
+import secrets
 import subprocess
 import threading
 import time
@@ -13,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import processes
-from .agents import CLAUDE, Provider, custom, find, installed, named, shell
+from .agents import CLAUDE, Provider, custom, find, find_program, installed, named, shell
 from .channel import Refused
 from .copies import is_there, make_copy, project_of, root_of, territory, why_no_copy
 from .events import (
@@ -47,18 +48,23 @@ TICK = 0.15
 MOST_REPAINTS, REPAINTS_PERIOD = 3, 60
 
 
+# What would put code of somebody else, or that of Briareo, in the programs of an agent.
+NOT_FOR_AGENTS = ("DYLD_", "PYTHON")
+
+
 def agent_environment() -> dict[str, str]:
     """The environment for the agents.
 
     Apps opened from the Finder get a very short PATH, so we ask the user's shell for theirs.
     """
-    env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"}
+    env = {name: value for name, value in os.environ.items() if not name.startswith(NOT_FOR_AGENTS)}
+    env |= {"TERM": "xterm-256color", "COLORTERM": "truecolor"}
     env.setdefault("LANG", "en_US.UTF-8")
     mark = "__BRIAREO__"
     try:
         out = subprocess.run(
             [env.get("SHELL", "/bin/zsh"), "-ilc", f'printf "{mark}%s{mark}" "$PATH"'],
-            capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL, env=env,
         ).stdout
         if out.count(mark) == 2:
             env["PATH"] = out.split(mark)[1]
@@ -128,6 +134,7 @@ class Agent:
         self.copying = copy
         self.name = default_name(folder)
         self.named = False  # whether you chose the name
+        self.mark = secrets.token_hex(16)  # what tells its processes from any other
         self.safe = False  # whether its commands can only write in the project. It lasts until it ends
         self.session = session  # the conversation it is in, once there is one to resume
         self.state = STARTING if provider.watched else NOT_WATCHED if provider.agent else OPEN
@@ -521,11 +528,19 @@ class Hub:
             # The name of the copy is only ours: nothing from you or from the folder is in it.
             copy = f"briareo-{agent.id}" if agent.copying else ""
             argv = self.command or agent.provider.launch(self._listener.address, agent.session, copy, agent.safe)
+            # Found before entering the folder, which could have its own program with that name.
+            program = find_program(argv[0], env)
+            if program is None:
+                self._exited(agent, 1, {"title": "Not started.", "text": f"{agent.provider.name} was not found. Install it and open it again.", "button": "Try again"})
+                agent.stale = True
+                return
             agent.launched = time.monotonic()
             agent.process = PtyProcess(
-                argv, str(agent.folder), agent.provider.environment(self._listener.address, env), *agent.size,
+                [program, *argv[1:]], str(agent.folder), agent.provider.environment(self._listener.address, env), *agent.size,
                 on_output=lambda data: agent.output.put(data),
                 on_exit=lambda code: self._exited(agent, code),
+                # What you leave running from your own terminal is your business.
+                mark=agent.mark if agent.provider.agent else "",
             )
 
     def _copied(self, agent: Agent) -> bool:
@@ -640,7 +655,7 @@ class Hub:
             self._settle(agent, agent.beneath)
             self._changed(agent)
 
-    def close(self, agent_id: str, keep: bool = True) -> None:
+    def close(self, agent_id: str, keep: bool = True) -> PtyProcess | None:
         """Stop an agent. It is kept in the list of what is closed, unless something else takes its place."""
         with self._lock:
             agent = self.agents.pop(agent_id, None)
@@ -655,13 +670,15 @@ class Hub:
                 agent.process.terminate()
             self.send("removed", id=agent_id)
             self.on_alarm(self.pending(), None)
+            return agent.process
 
     def close_all(self) -> None:
         """Briareo is quitting, which is not the same as you closing each agent."""
         with self._lock:
             self._saved.close()
-        for agent_id in list(self.agents):
-            self.close(agent_id, keep=False)
+        for process in [self.close(agent_id, keep=False) for agent_id in list(self.agents)]:
+            if process:
+                process.wait_closed()
         self._listener.close()
 
     def pending(self) -> int:

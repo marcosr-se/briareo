@@ -86,6 +86,8 @@ Safe mode is the [sandbox of Claude Code](https://code.claude.com/docs/en/sandbo
 
 Turning it off or on counts from the next agent that you open or resume in that project, also in its subfolders and copies. The agents that are open go on as they were.
 
+Closing an agent, or Briareo, also ends what it left running in the background, such as a development server. The apps that it opened stay open, and so does what you leave running from your own terminal.
+
 Two agents share their files if they are in the same git repository, also through a link or in different subfolders, or in the same folder outside git. Opening a folder like that asks you first; any other opens straight away. The isolated copy is a git worktree on its own branch. Claude Code makes its own with `claude --worktree`, in `.claude/worktrees/briareo-…` of the repository and on the branch `worktree-briareo-…`. Briareo makes those of the other agents, in `.briareo/worktrees/briareo-…` and on the branch `briareo-…`:
 
 - It starts from the last commit of the folder you opened. Uncommitted changes and ignored files, such as `.env`, are not in it. With Claude Code, a [`.worktreeinclude`](https://code.claude.com/docs/en/worktrees) file can ask for them.
