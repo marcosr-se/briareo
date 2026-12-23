@@ -1,6 +1,6 @@
 [project]
 name = "briareo"
-version = "0.7.2"
+version = "0.7.3"
 description = "Run several coding agents at once and keep an eye on what they execute"
 readme = "README.md"
 license = "MIT"
@@ -28,3 +28,8 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv]
+# Always the Python that uv brings, in the version of .python-version, and never the one of the computer,
+# which goes inside the app and may lack fixes.
+python-preference = "only-managed"

@@ -9,6 +9,9 @@ trap 'rm -rf "$out"' EXIT
 for program in Briareo briareo-hook; do
   codesign --display --verbose "$app/Contents/MacOS/$program" 2>&1 | grep -q 'flags=.*runtime'
 done
+# The Python of uv, whose licenses are those in assets/licenses, and not another one of the computer.
+test -f "$app/Contents/Frameworks/libpython3.12.dylib"
+test ! -e "$app/Contents/Frameworks/Python.framework"
 for license in Briareo Python python-openssl-3 pywebview; do
   test -s "$app/Contents/Resources/licenses/$license.txt"
 done
