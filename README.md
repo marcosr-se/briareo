@@ -12,6 +12,7 @@ A macOS app for running several coding agents at once, from any maker, and keepi
 - **−** takes an agent out of the way, to the bottom left, while it goes on working. Click it there to bring it back, or **×** to close it. Its warnings show up all the same.
 - **New terminal** opens your own shell in your home folder, without an agent. **Terminal**, in the list of agents, opens it in the folder you chose. Briareo neither checks nor records what you do there. If you type the name of an agent, such as `claude`, that terminal becomes the agent until it ends, and it is watched if it can be. This works in zsh and bash.
 - Up to four agents are in sight at once: a big one on the left and the rest on its right. Drag the title of a panel onto another to swap them, or the space between them to change their size. **Reset layout** lets Briareo place them again, and **One** shows only the agent you are using.
+- Claude Code opens in **safe mode**: its commands can only change files in the project. You can turn it off for a project in the list where you choose the agent, and the window shows **Safe** or **Standard** next to the name. OpenCode has no safe mode.
 - Click the name of an agent, above its terminal, to change it. If you open an agent in a project where another one is at work, Briareo offers an **isolated copy**, so that they don't overwrite each other's files.
 - The sidebar shows the usage of the agent in front of you. With Claude Code, how much of your subscription is used in the current 5-hour session and in the week, and when each one resets. With OpenCode, the cost and the tokens of its conversation.
 - When an agent can't start, closes or stops because of an error, it says what happened and what to do, with a button to open it again.
@@ -75,6 +76,16 @@ Warnings do not wait for the terminals. If an agent prints more than the window 
 
 Conversations are resumed with `claude --resume`, in the same folder. Briareo offers the ones you closed and those that were in the window when it ended, even if it was killed. It leaves out terminals and the agents where nothing was written, also since the last `/clear`. They stay in the list until you resume or remove them; removing them does not delete the conversations from Claude Code. An agent opened with a command that you typed is only in the list until Briareo ends.
 
+Safe mode is the [sandbox of Claude Code](https://code.claude.com/docs/en/sandboxing), which Briareo turns on for each agent without changing your settings. In it:
+
+- A command can't write out of the project, apart from temporary files. If Claude Code can't start the sandbox, it doesn't start.
+- The settings of the project can't loosen it, and Claude can't ask to run a command out of it.
+- Neither the commands nor the tools that edit files can change Briareo, what it stores, or the settings, hooks, skills and plugins of Claude Code.
+- What uv, pip and npm download goes to `~/.cache/briareo`, apart from your own caches. You can delete it at any time.
+- Some things fail: `git worktree add`, changing the configuration of git or, usually, using your SSH keys, as in `git push`. Do them in your own terminal, or turn safe mode off for that project.
+
+Turning it off or on counts from the next agent that you open or resume in that project, also in its subfolders and copies. The agents that are open go on as they were.
+
 Two agents share their files if they are in the same git repository, also through a link or in different subfolders, or in the same folder outside git. Opening a folder like that asks you first; any other opens straight away. The isolated copy is a git worktree on its own branch. Claude Code makes its own with `claude --worktree`, in `.claude/worktrees/briareo-…` of the repository and on the branch `worktree-briareo-…`. Briareo makes those of the other agents, in `.briareo/worktrees/briareo-…` and on the branch `briareo-…`:
 
 - It starts from the last commit of the folder you opened. Uncommitted changes and ignored files, such as `.env`, are not in it. With Claude Code, a [`.worktreeinclude`](https://code.claude.com/docs/en/worktrees) file can ask for them.
@@ -90,7 +101,7 @@ The hooks talk to Briareo through a local socket that only your user can open, a
 What Briareo stores is in `~/.local/state/briareo`, readable only by you:
 
 - The log of each agent: its actions, the commands it ran and the folder it was in.
-- `state.json`: the folder, the session id and the name of the agent of each conversation to offer, and nothing of what was said. In an isolated copy, the folder is that of the copy. It also remembers your settings and which usage warnings you have had. A conversation is removed when you take it off the list, and only the last 50 are kept; the settings stay. If two copies of Briareo are open, only the first one uses this file: the second starts with the initial settings, and forgets your choices when it ends.
+- `state.json`: the folder, the session id and the name of the agent of each conversation to offer, and nothing of what was said. In an isolated copy, the folder is that of the copy. It also remembers your settings, the projects where safe mode is off and which usage warnings you have had. A conversation is removed when you take it off the list, and only the last 50 are kept; the settings stay. If two copies of Briareo are open, only the first one uses this file: the second starts with the initial settings, and forgets your choices when it ends.
 - `usage.json`: the latest usage figures.
 
 If you don't answer a warning within nine minutes, Claude Code's own permission prompt takes over. It is never approved for you.
@@ -109,6 +120,8 @@ The rules read a command much as a shell would, without running anything: what c
 - Reading passwords from your keychain, or starting another agent with its permissions turned off.
 
 Other risky commands only get a warning, and so does a command that Briareo couldn't fully read. The rules catch the usual ways of writing each thing, but a command made to hide what it does can get past them. They don't look inside the scripts and programs that a command runs, unless that same command wrote them, and see only the most obvious in Python, JavaScript and other languages. They do not replace Claude Code's permissions or a sandbox. The log hides the most recognisable credentials, but it cannot catch them all.
+
+Safe mode limits the commands that Claude runs. It doesn't limit what they read, except for some places with credentials, nor Claude's own tools to edit files, MCP servers, the hooks of the project or what you type after `!`. Anthropic says that it isn't a security boundary: for code that you don't trust, use a container or a virtual machine.
 
 ## Tests
 
