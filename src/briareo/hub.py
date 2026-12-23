@@ -855,8 +855,8 @@ class Hub:
     def _owner(self, line: list[processes.Process]) -> str | None:
         """The agent that a process descends from, given the process and its ancestors."""
         with self._lock:
-            found = {agent.process.root: agent.id for agent in self.agents.values() if agent.process and agent.state != EXITED}
-            return next((found[one] for one in line if one in found), None)
+            running = [agent for agent in self.agents.values() if agent.process and agent.state != EXITED]
+            return next((agent.id for one in line for agent in running if agent.process.holds(one)), None)
 
     def hear(self, agent_id: str, event: object, question: Question) -> bool:
         """Something that descends from an agent says what happens in it. Returns whether you are asked.

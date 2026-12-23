@@ -108,6 +108,10 @@ class PtyProcess:
             except (OSError, ValueError):
                 pass  # closed in the meantime, which the next turn will see
 
+    def holds(self, process: Process) -> bool:
+        """Whether that is the program that was launched. All that comes from it has it among its ancestors."""
+        return process == self.root
+
     def at_the_shell(self) -> bool:
         """Whether what you type goes to the program that was launched, and not to one that it runs."""
         with self._lock:

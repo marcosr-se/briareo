@@ -21,6 +21,9 @@ import time
 
 from .processes import Process, find, lineage, speaker
 
+if sys.platform == "win32":
+    from .windows import pipe
+
 PATIENCE = 6  # seconds to be listened to, also while many others are talking
 RETRY_PAUSE = 0.002  # short, to find a place among many others
 LOOK_PAUSE = 1.0  # seconds between looks at whether the agent is still there
@@ -35,6 +38,41 @@ def address_of(path: str, briareo: Process) -> str:
     return f"{briareo}:{path}"
 
 
+def _inside(briareo: Process) -> bool:
+    """Whether this runs in an agent of that Briareo, as far as it can be known from here."""
+    if sys.platform == "win32":
+        # The shells there can break the line of ancestors. Nothing of an agent goes on without its
+        # Briareo, and whether it is one of its own, Briareo knows better.
+        return find(briareo.pid) == briareo
+    return briareo in lineage(find(os.getpid()))[1:]
+
+
+def _connect(path: str, timeout: float) -> socket.socket:
+    """OSError if there is nobody, or too many are talking."""
+    if sys.platform == "win32":
+        made = pipe.Connection(path)
+        made.settimeout(timeout)
+        return made
+    made = socket.socket(socket.AF_UNIX)
+    try:
+        made.settimeout(timeout)
+        made.connect(path)
+    except OSError:
+        made.close()
+        raise
+    return made
+
+
+def _who(connection: socket.socket) -> Process | None:
+    return find(connection.server()) if sys.platform == "win32" else speaker(connection)
+
+
+def _something_said(connection: socket.socket, seconds: float) -> bool:
+    if sys.platform == "win32":
+        return connection.ready(seconds)
+    return bool(select.select([connection], [], [], seconds)[0])
+
+
 class Line:
     """An open conversation with Briareo, about one event."""
 
@@ -45,17 +83,17 @@ class Line:
             self._briareo = Process.read(who)
         except ValueError:
             raise Refused("Briareo gave no address that can be used.") from None
-        if self._briareo not in lineage(find(os.getpid()))[1:]:
+        if not _inside(self._briareo):
             raise Refused("This agent no longer runs inside Briareo: it was sent to the background, or Briareo has "
                           "ended. Open it again from Briareo to go on.")
         deadline, problem = time.monotonic() + (PATIENCE if patience is None else patience), "Briareo does not answer."
+        self._parent = find(os.getppid())
         while True:
-            self._socket, self._read = socket.socket(socket.AF_UNIX), b""
+            self._socket, self._read = None, b""
             try:
-                self._socket.settimeout(max(deadline - time.monotonic(), 0.01))
-                self._socket.connect(path)
+                self._socket = _connect(path, max(deadline - time.monotonic(), 0.01))
                 said = self._listen(deadline)
-                if speaker(self._socket) != self._briareo:
+                if _who(self._socket) != self._briareo:
                     problem = "Another program has taken the place of Briareo."
                 elif "why" not in said:
                     # From here on that end is always Briareo's, because it gives it to nobody.
@@ -65,7 +103,8 @@ class Line:
                     problem, deadline = str(said["why"]), 0
             except (OSError, ValueError, KeyError, TypeError):
                 pass  # too many are talking, or Briareo is putting its end back in place
-            self._socket.close()
+            if self._socket:
+                self._socket.close()
             if find(self._briareo.pid) != self._briareo:
                 raise Refused("Briareo has ended.")
             if time.monotonic() >= deadline:
@@ -108,13 +147,19 @@ class Line:
         self.safe = said.get("safe") is not False
         return said["said"] == "asking"
 
+    def _waited_for(self) -> bool:
+        """Whether who ran this is still there."""
+        if sys.platform == "win32":
+            return self._parent is None or find(self._parent.pid) == self._parent
+        return os.getppid() != 1
+
     def answer(self, timeout: float) -> str:
         """Returns "allow" or "deny", or "" when you have not answered in time."""
         deadline = time.monotonic() + timeout
-        while (left := deadline - time.monotonic()) > 0 and os.getppid() != 1:
-            if not self._read and not select.select([self._socket], [], [], min(left, LOOK_PAUSE))[0]:
-                continue
+        while (left := deadline - time.monotonic()) > 0 and self._waited_for():
             try:
+                if not self._read and not _something_said(self._socket, min(left, LOOK_PAUSE)):
+                    continue
                 said = self._listen(time.monotonic() + PATIENCE).get("answer")
             except (OSError, ValueError):
                 said = None

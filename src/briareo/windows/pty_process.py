@@ -15,7 +15,8 @@ import time
 from collections.abc import Callable
 from ctypes import wintypes
 
-from ..processes import find
+from ..processes import Process, find
+from .processes import Handle, started
 
 REDRAW_PAUSE = 0.2
 GRACE = 3  # seconds that a program has to save its things and end by itself
@@ -67,6 +68,7 @@ def _kernel() -> ctypes.WinDLL:
         ("CreateJobObjectW", handle, pointer, wintypes.LPCWSTR),
         ("SetInformationJobObject", yes, handle, ctypes.c_int, pointer, number),
         ("QueryInformationJobObject", yes, handle, ctypes.c_int, pointer, number, pointer),
+        ("IsProcessInJob", yes, handle, handle, pointer),
         ("AssignProcessToJobObject", yes, handle, handle),
         ("TerminateJobObject", yes, handle, wintypes.UINT),
         ("TerminateProcess", yes, handle, wintypes.UINT),
@@ -238,6 +240,13 @@ class PtyProcess:
             # With too many of them it fails, but it tells of all those that fit.
             _kernel().QueryInformationJobObject(self._job, JOB_PIDS, ctypes.byref(found), ctypes.sizeof(found), None)
         return list(found.pids[:found.count])
+
+    def holds(self, process: Process) -> bool:
+        """Whether that is in the job, and so comes from the program that was launched."""
+        inside = wintypes.BOOL()
+        with Handle(process.pid) as handle, self._lock:
+            return bool(handle and self._job and started(handle) == process.started
+                        and _kernel().IsProcessInJob(handle, self._job, ctypes.byref(inside)) and inside.value)
 
     def at_the_shell(self) -> bool:
         """Whether what you type goes to the program that was launched, as far as can be known: it has nothing else running."""

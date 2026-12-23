@@ -13,6 +13,7 @@ import os
 import secrets
 import socket
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -21,6 +22,9 @@ from pathlib import Path
 
 from .channel import MOST_BYTES, Refused, address_of
 from .processes import Process, find, lineage, speaker
+
+if sys.platform == "win32":
+    from .windows import pipe
 
 LONGEST_PATH = 100  # bytes. macOS allows 104, with the final zero
 TALK_TIME = 5  # seconds to say everything, once connected
@@ -67,6 +71,8 @@ def _make_private(folder: str | Path) -> None:
 
 def _place(folder: Path) -> str:
     """Where to put the socket: in this folder, unless its path is too long for one."""
+    if sys.platform == "win32":
+        return f"briareo-{secrets.token_hex(16)}"  # a pipe, which is in no folder
     path = str(folder / f"{os.getpid()}-{secrets.token_hex(3)}")
     if len(os.fsencode(path)) <= LONGEST_PATH:
         try:
@@ -110,7 +116,7 @@ class Listener:
         self._talking: dict[str, list[asyncio.Task]] = {}
         self._closed = False
         self._loop = asyncio.new_event_loop()
-        self._socket = self._bind()
+        self._socket = self._bind() if sys.platform != "win32" else None
         threading.Thread(target=self._run, daemon=True).start()
 
     def close(self) -> None:
@@ -118,7 +124,7 @@ class Listener:
         if self._closed:
             return  # a second stop would cut short what the first one leaves to do
         self._closed = True
-        if self._is_ours():
+        if sys.platform != "win32" and self._is_ours():
             os.unlink(self._path)
         if os.path.basename(self._path) == "s":
             try:
@@ -139,7 +145,8 @@ class Listener:
                 task.cancel()
             self._loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
         finally:
-            self._socket.close()
+            if self._socket:
+                self._socket.close()
             self._loop.close()
 
     def _bind(self) -> socket.socket:
@@ -170,6 +177,10 @@ class Listener:
 
     async def _listen(self) -> None:
         """Go on listening, also if somebody removes the socket or puts another one there."""
+        if sys.platform == "win32":
+            self._server = await pipe.serve(self._path, self._serve, MOST_BYTES)
+            return
+
         def start() -> Awaitable[asyncio.Server]:
             return asyncio.start_unix_server(self._serve, sock=self._socket, limit=MOST_BYTES, backlog=BACKLOG)
 
@@ -196,12 +207,15 @@ class Listener:
             writer.close()
 
     async def _attend(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        connection = writer.get_extra_info("socket")
+        def who() -> Process | None:
+            if sys.platform == "win32":
+                return find(pipe.client_of(writer.get_extra_info("pipe")))
+            return speaker(writer.get_extra_info("socket"))
 
         def say(**said: object) -> None:
             writer.write(json.dumps(said).encode() + b"\n")
 
-        owner = self._owner(lineage(speaker(connection)))
+        owner = self._owner(lineage(who()))
         if owner is None:
             say(why="Briareo does not know this agent. Open it again from Briareo to go on.")
             return
@@ -217,7 +231,7 @@ class Listener:
                 said = json.loads(await reader.readline(), parse_constant=_no_number)
             # It has said the word, so whoever did was there after now. If it started before, it is
             # still the same process, and not another one that got its number.
-            asker = lineage(speaker(connection))
+            asker = lineage(who())
             if said["word"] != word or not asker or asker[0].started >= now or self._owner(asker) != owner:
                 say(why="Briareo could not tell who is asking.")
                 return
