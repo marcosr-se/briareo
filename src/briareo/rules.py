@@ -1282,19 +1282,28 @@ def _hide_values(name: re.Pattern[str], text: str) -> str:
     return "".join(shown) + text[copied:]
 
 
-# These are looked for in few characters, so that a long text does not take long.
+# Each word is read once and then it is seen how it ends, so that a long text does not take long.
+def _ending(*names: str) -> str:
+    return "(?:" + "|".join(f"(?<={name})" for name in names) + ")"
+
+
+_SECRET_NAMES = ("password", "passwd", "passphrase", "token", "secret", "api-key", "api_key", "apikey", "credential", "credentials", "private_key", "private-key", "privatekey")
+_GIVEN = r"(?:'[^'\n]{1,300}'|\"[^\"$`\n]{1,300}\"|[^\s'\";|&$`()]{1,300})"
 _SHAPES = tuple((re.compile(shape), kept) for shape, kept in (
     (r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[^-]*+(?:-----END [A-Z ]{0,40}PRIVATE KEY-----)?", "[hidden]"),
-    (r"(?<=://)([^\s/:@'\"]{0,100}:)[^\s/@'\"]{1,300}(?=@)", r"\1[hidden]"),
+    (r"(?<=://)([^\s/:@'\"]{0,100}+:)[^\s/@'\"]{1,300}+(?=@)", r"\1[hidden]"),
     (r"\b(?:xox[a-z]-[\w-]{10,}+|glpat-[\w-]{10,}+|AIza[\w-]{30,}+|[rs]k_(?:live|test)_\w{10,}+|npm_\w{20,}+|hf_\w{20,}+|eyJ[\w-]{8,}+\.[\w-]++(?:\.[\w-]*+)?)", "[hidden]"),
     # What follows an option, or a name between quotes.
-    (r"(?i)(?<![\w-])(--?[\w-]{0,40}(?:password|passwd|passphrase|token|secret|api-?key|credentials?)(?:=|[ \t]{1,9}(?:<<<[ \t]*)?))(?!-|[$`(<|]|[\"'][$`])(?:'[^'\n]{1,300}'|\"[^\"$`\n]{1,300}\"|[^\s'\";|&$`()]{1,300})", r"\1[hidden]"),
-    (r"(?i)(\"[\w-]{0,40}(?:password|passwd|passphrase|token|secret|api[_-]?key|credentials?|private[_-]?key)\"[ \t]{0,9}:[ \t]{0,9}\")[^\"\n]{1,300}", r"\1[hidden]"),
-    (r"(?i)(?<![A-Za-z0-9])((?:[\w-]{0,40}[_-])?(?:pass|pwd|passphrase|passw(?:or)?d|credentials?|private[_-]?key)(?:=|:[ \t]{0,9}(?!//))|(?:[\w-]{0,40}[_-])?(?:auth|cookie|session)(?:=|:[ \t]{1,9}))(?![$`(]|[\"'][$`(])(?:'[^'\n;|&$`]{1,300}'|\"[^\"\n;|&$`]{1,300}\"|[^\s'\";|&$`()]{1,300})", r"\1[hidden]"),
-    (r"(\b(?:curl|wget|http)\b[^\n;|&]{0,200}?[ \t](?:-u|--user)[ \t=]{1,9}[\"']?[^\s:'\"]{0,100}:)[^\s'\"$`]{1,300}", r"\1[hidden]"),
-    (r"(\b(?:mysql\w{0,10}|mariadb\w{0,10})\b[^\n;|&]{0,200}?[ \t]-p)[^\s'\"$`;|&]{1,300}", r"\1[hidden]"),
-    (r"(\b(?:sshpass|docker[ \t]{1,9}login|podman[ \t]{1,9}login)\b[^\n;|&]{0,200}?[ \t]-p[ \t]{0,9})[^\s$`;|&]{1,300}", r"\1[hidden]"),
-    (r"(\becho[ \t]{1,9})(?![\"']?[$`])[^\n;|&$`]{1,300}?(?=[ \t]{0,9}\|[ \t]{0,9}sudo[ \t]{1,9}-S)", r"\1[hidden]"),
+    (r"(?i)(?<![\w-])(-[\w-]++" + _ending(*_SECRET_NAMES) + r"(?:=|[ \t]{1,9}+(?:<<<[ \t]*+)?))(?!-|[$`(<|]|[\"'][$`])" + _GIVEN, r"\1[hidden]"),
+    (r"(?i)(\"[\w-]++" + _ending(*_SECRET_NAMES) + r"\"[ \t]{0,9}+:[ \t]{0,9}+\")[^\"\n]{1,300}+", r"\1[hidden]"),
+    (r"(?i)(?<![\w-])([\w-]++(?:(?:" + _ending("credential", "credentials", "private_key", "private-key", "privatekey", "passphrase", "password", "passwd")
+     + r"|(?:(?<=[_-]pass)|(?<=[_-]pwd)|(?<=\bpass)|(?<=\bpwd)))(?:=|:[ \t]{0,9}+(?!//))|(?:(?<=[_-]auth)|(?<=\bauth)|(?<=cookie)|(?<=session))(?:=|:[ \t]{1,9}+)))"
+     r"(?![$`(]|[\"'][$`(])(?:'[^'\n;|&$`]{1,300}'|\"[^\"\n;|&$`]{1,300}\"|[^\s'\";|&$`()]{1,300})", r"\1[hidden]"),
+    # Up to the next one of the same program, or each would be read many times.
+    (r"(\b(?:curl|wget|http)\b(?:[^\n;|& \t]++|[ \t]++(?!(?:-u|--user|curl|wget|http)\b)){0,40}+[ \t]++(?:-u|--user)[ \t=]{1,9}+[\"']?[^\s:'\"]{0,100}+:)[^\s'\"$`]{1,300}", r"\1[hidden]"),
+    (r"(\b(?:mysql|mariadb)(?:[^\n;|& \t]++|[ \t]++(?!-p|mysql|mariadb)){0,40}+[ \t]++-p)[^\s'\"$`;|&]{1,300}", r"\1[hidden]"),
+    (r"(\b(?:sshpass|docker[ \t]{1,9}login|podman[ \t]{1,9}login)\b(?:[^\n;|& \t]++|[ \t]++(?!-p|sshpass)){0,40}+[ \t]++-p[ \t]{0,9})[^\s$`;|&]{1,300}", r"\1[hidden]"),
+    (r"(\becho[ \t]{1,9}+)(?![\"']?[$`])[^\n;|&$`]{1,300}+(?=\|[ \t]{0,9}+sudo[ \t]{1,9}+-S)", r"\1[hidden] "),
 ))
 
 
