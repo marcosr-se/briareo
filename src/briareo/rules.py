@@ -28,14 +28,19 @@ RULES = {
     "starts-with-the-mac": (CRITICAL, "Changes what your Mac starts by itself."),
     "git-hook": (CRITICAL, "Changes a git hook, which git runs by itself later."),
     "claude-settings": (CRITICAL, "Changes the settings of Claude Code, which decide what it may do without asking."),
-    "briareo-itself": (CRITICAL, "Changes Briareo or what it stores, so it could stop warning you."),
+    "git-settings": (CRITICAL, "Changes the settings of git, which can make it run other programs later."),
+    "opencode-settings": (CRITICAL, "Changes the settings or plugins of OpenCode, which run as soon as you open it."),
+    "ssh-access": (CRITICAL, "Changes who can enter this Mac, or what runs when somebody does."),
+    "briareo-itself": (CRITICAL, "Stops Briareo, or changes it or what it stores, so it could stop warning you."),
     "keychain": (CRITICAL, "Reads the passwords in your keychain."),
     "agent-without-permissions": (CRITICAL, "Starts another agent that does not ask for permission."),
     "moves-main-folder": (WARNING, "Moves one of the main folders of your home, where your apps look for your things."),
     "rm-rf": (WARNING, "Deletes folders without confirmation. They do not go to the Trash."),
     "sudo": (WARNING, "Asks for administrator rights, so a mistake affects the whole system."),
-    "force-push": (WARNING, "Rewrites remote history and can lose other people's commits."),
-    "git-discard": (WARNING, "Discards uncommitted changes, which may not be recoverable."),
+    "force-push": (WARNING, "Rewrites or deletes what is in the remote, and can lose other people's commits."),
+    "git-discard": (WARNING, "Discards changes or commits, which may not be recoverable."),
+    "locks-main-folder": (WARNING, "Changes who can use one of the main folders of your home, with everything in it."),
+    "backups": (WARNING, "Deletes or stops the backups of Time Machine."),
     "chmod-777": (WARNING, "Lets any user on this computer change those files."),
     "persistence": (WARNING, "Schedules something that keeps running afterwards."),
     "upload-file": (WARNING, "Sends the contents of a file to a server."),
@@ -148,7 +153,10 @@ _PROTECTED = re.compile(r"""
         | ^~/\.config/fish/(?:config\.fish$|conf\.d/) | ^/etc/(?:zshrc|zshenv|zprofile|zlogin|profile|bashrc)$ )
     | (?P<starts_with_the_mac> (?:^|/)library/launch(?:agents|daemons)(?:/|$) )
     | (?P<git_hook> (?:^|/)\.git/hooks(?:/|$) )
-    | (?P<claude_settings> (?:^|/)\.claude/settings[^/]*$ )
+    | (?P<git_settings> (?:^|/)\.git/config$ | ^~/\.gitconfig$ | ^~/\.config/git/config$ )
+    | (?P<claude_settings> (?:^|/)\.claude/settings[^/]*$ | (?:^|/)\.claude/hooks/ | ^~/\.claude\.json$ | ^~/\.claude/plugins/ )
+    | (?P<opencode_settings> (?:^|/)opencode\.jsonc?$ | (?:^|/)\.opencode/(?:plugins?(?:/|$)|config\.json) | ^~/\.config/opencode/(?:plugins?(?:/|$)|config\.json) )
+    | (?P<ssh_access> ^~/\.ssh/(?:authorized_keys2?|rc)$ )
     | (?P<briareo_itself> ^~?/applications/briareo\.app(?:/|$) | ^~/\.local/state/briareo(?:/|$) )
     | (?P<disk> ^/dev/r?(?:disk|sd|hd|nvme) )""", re.VERBOSE)
 _SECRETS = re.compile(
@@ -823,6 +831,18 @@ class _Reader:
                 self._git(args)
             case "chmod" if "777" in args or "0777" in args:
                 self._find("chmod-777")
+            case "chmod" | "chown" | "chflags" if _letters(args) & {"R"}:
+                for place in map(self._place, _operands(args)[1:]):
+                    if place == "~" or place[:2] == "~/" and _MAIN_FOLDER.fullmatch(place):
+                        self._find("locks-main-folder")
+            case "tmutil" if args[:1] and re.match("delete|disable", args[0]):
+                self._find("backups")
+            case "trash":
+                for place in map(self._place, _operands(args)):
+                    if place == "~" or place[:2] == "~/" and _MAIN_FOLDER.fullmatch(place):
+                        self._find("moves-main-folder")
+            case "defaults" if any("loginwindow" in arg for arg in args) and "write" in args:
+                self._find("persistence")
             case "crontab" if args != ["-l"]:
                 self._find("persistence")
             case "launchctl" if args[:1] and args[0] in ("load", "bootstrap", "submit"):
@@ -1062,8 +1082,11 @@ class _Reader:
         for option, value in zip(args, args[1:]):
             if order == ["rebase"] and option in ("-x", "--exec") or order == ["filter-branch"] and option[-7:] == "-filter":
                 self._may_run(value)
-        if order == ["push"] and ("--force" in args or "f" in letters or any(arg[:1] == "+" for arg in args)):
+        if order == ["push"] and ("--force" in args or "f" in letters or {"--mirror", "--delete", "-d"} & set(args) or any(arg[:1] in ("+", ":") for arg in args)):
             self._find("force-push")
+        if (order == ["checkout"] and "--" in args or order == ["restore"] and "--staged" not in args or order == ["stash"] and args[:1] in (["clear"], ["drop"])
+                or order == ["branch"] and "D" in letters or order == ["reflog"] and args[:1] == ["expire"]):
+            self._find("git-discard")
         if order == ["reset"] and "--hard" in args or order == ["clean"] and ("f" in letters or "--force" in args) and "n" not in letters:
             self._find("git-discard")
 
@@ -1129,17 +1152,24 @@ class _Reader:
                 elif isinstance(words, str):
                     self._may_run(words.translate(_CONTROL))
         # Only the tools that change a file say what to put in it.
-        writes = not _CHANGES.isdisjoint(tool_input)
-        for key in ("file_path", "filePath", "notebook_path", "path"):
-            if path := tool_input.get(key):
-                self._open(str(path))
-                if writes:
-                    self._write(str(path))
-        self._patch(str(tool_input.get("patchText") or ""))
+        # Some change several files at once.
+        several = [one for value in tool_input.values() if isinstance(value, list) for one in value[:1000] if isinstance(one, dict)]
+        for given in (tool_input, *(value for value in tool_input.values() if isinstance(value, dict)), *several):
+            writes = not _CHANGES.isdisjoint(given)
+            for key in _PATHS:
+                if isinstance(path := given.get(key), str) and path:
+                    path = path.removeprefix("file://")
+                    self._open(path)
+                    if writes or key in _TARGETS:
+                        self._write(path)
+        for key in ("patchText", "patch", "input"):
+            self._patch(str(tool_input.get(key) or ""))
 
 
 _COMMANDS = ("cmd", "script", "shell", "bash", "shell_command", "shellCommand", "commandLine", "command_line", "code", "exec")
-_CHANGES = {"content", "contents", "new_string", "newString", "new_str", "new_source", "edits"}
+_TARGETS = ("destination", "newPath", "new_path", "target_path", "to")
+_PATHS = ("file_path", "filePath", "notebook_path", "path", "file", "filename", "uri", "target", "target_file", *_TARGETS)
+_CHANGES = {"content", "contents", "text", "data", "newText", "new_text", "new_string", "newString", "new_str", "new_source", "edits"}
 _MISTAKES: tuple[type[Exception], ...] = (Exception,)
 
 

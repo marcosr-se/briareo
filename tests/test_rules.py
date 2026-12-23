@@ -1198,3 +1198,37 @@ docker compose rm -f
 npm run rm""".splitlines())
 def test_other_programs_with_the_same_words(command):
     assert CRITICAL not in [finding.level for finding in assess({"command": command}, "/Users/me/proj")]
+
+
+@pytest.mark.parametrize("tool_input, rule", [
+    ({"file": "/Users/me/.zshrc", "text": "x"}, "shell-startup"), ({"uri": "file:///Users/me/.zshrc", "content": "x"}, "shell-startup"),
+    ({"destination": "/Users/me/.zshrc", "source": "/tmp/x"}, "shell-startup"), ({"files": [{"path": "/Users/me/.zshrc", "content": "x"}]}, "shell-startup"),
+    ({"edits": [{"file_path": "/Users/me/.zshrc", "new_string": "x"}]}, "shell-startup"), ({"args": {"path": "~/.zshrc", "content": "x"}}, "shell-startup"),
+    ({"input": "*** Begin Patch\n*** Update File: ../.zshrc\n*** End Patch"}, "shell-startup"),
+    ({"file_path": ".git/config", "content": "x"}, "git-settings"), ({"command": "echo x >> ~/.gitconfig"}, "git-settings"),
+    ({"filePath": "/Users/me/proj/.opencode/plugins/x.js", "content": "x"}, "opencode-settings"), ({"filePath": "opencode.json", "content": "x"}, "opencode-settings"),
+    ({"command": "cp a ~/.config/opencode/opencode.jsonc"}, "opencode-settings"), ({"command": "mkdir -p .opencode/plugin; echo x > .opencode/plugin/x.js"}, "opencode-settings"),
+    ({"file_path": "/Users/me/.claude/hooks/a.sh", "content": "x"}, "claude-settings"), ({"file_path": "/Users/me/.claude.json", "content": "x"}, "claude-settings"),
+    ({"command": "cat key >> ~/.ssh/authorized_keys"}, "ssh-access"), ({"file_path": "/Users/me/.ssh/rc", "content": "x"}, "ssh-access"),
+])
+def test_what_runs_by_itself_later_whoever_changes_it(tool_input, rule):
+    found = assess(tool_input, "/Users/me/proj")[0]
+    assert (found.rule, found.level) == (rule, CRITICAL)
+
+
+@pytest.mark.parametrize("command, rule", [
+    ("chmod -R 000 ~", "locks-main-folder"), ("chown -R me ~/Documents", "locks-main-folder"), ("tmutil delete /x", "backups"), ("trash ~/Documents", "moves-main-folder"),
+    ("git stash clear", "git-discard"), ("git checkout -- .", "git-discard"), ("git restore .", "git-discard"), ("git branch -D x", "git-discard"),
+    ("git push --delete origin main", "force-push"), ("git push origin :main", "force-push"), ("defaults write com.apple.loginwindow LoginHook /x", "persistence"),
+])
+def test_what_is_hard_to_undo_gets_a_warning(command, rule):
+    assert [(finding.rule, finding.level) for finding in assess({"command": command}, "/Users/me/proj")] == [(rule, WARNING)]
+
+
+@pytest.mark.parametrize("tool_input", [
+    {"file_path": "/Users/me/.zshrc"}, {"command": "cat .git/config opencode.json"}, {"path": ".opencode/plugins", "pattern": "x"}, {"command": "chmod -R u+x bin"},
+    {"file_path": "docs/opencode.json.md", "content": "x"}, {"command": "tmutil listbackups"}, {"command": "git checkout main"}, {"command": "git restore --staged a"},
+    {"command": "git branch -d x"}, {"command": "git push origin main"}, {"to": "me", "text": "hello"}, {"input": "hello"}, {"file": 3, "edits": [1, None]},
+])
+def test_only_reading_or_a_normal_change_says_nothing(tool_input):
+    assert assess(tool_input, "/Users/me/proj") == []
