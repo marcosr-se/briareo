@@ -736,3 +736,23 @@ def test_a_failed_call_leaves_the_agents_as_you_had_them(page):
     it.until("failures.length && connected && agents.size === 3")
     assert it.js("agents.get('a').minimized") and it.js("active") == "b"
     it.js("void (failures.length = 0)")
+
+
+@pytest.mark.parametrize("size", [(720, 432), (1240, 780)])
+def test_the_answers_to_a_danger_are_always_in_sight(page, size):
+    name = "a name of several words " * 3
+    it = page(info("api", name=name), size=size)
+    danger = a_danger(name, "echo hi\n" * 40, folder="~/" + "a-long-folder/" * 60 + "end", safe=True, unsandboxed=True, why="A reason that takes some room. " * 3)
+    it.receive("agent", agent=info("api", name=name, state="dangerous command", dangers=[danger]))
+    for button in ("reject", "allow"):
+        assert it.js(f"(({{ left, top, width, height }}) => document.elementFromPoint(left + width / 2, top + height / 2) === $('{button}'))($('{button}').getBoundingClientRect())")
+    assert it.js("$('danger-command').clientHeight") >= 60
+    about = it.text("#danger-about")
+    assert about.endswith("/end · 41 lines · Asks to run outside the sandbox") and len(about) < 150 and it.js("$('danger-about').title.length") > 800
+
+
+def test_the_buttons_of_the_sidebar_are_always_in_sight(page):
+    it = page(*(info(str(one)) for one in range(14)), size=(720, 460), offers=[offer(f"o{one}") for one in range(8)],
+              usage={"session": {"used": 40, "resets": 4e9}, "week": {"used": 40, "resets": 4e9}})
+    for button in ("new", "settings", "quiet", "terminal"):
+        assert it.js(f"$('{button}').getBoundingClientRect().bottom <= innerHeight")

@@ -278,7 +278,10 @@ let shownWith;  // the agent that was in front when it was shown
 const reading = { seen: false, ready: false, instead: false, cut: 0 };
 let pausing;
 function renderDanger({ rows, lines, folder, unsandboxed, safe, cut, why }, instead) {
-  $("danger-about").replaceChildren(`${folder} · ${lines === 1 ? "1 line" : `${lines} lines`}`);
+  // A folder in Arabic or Hebrew must not change the order of the rest.
+  const where = Object.assign(document.createElement("bdi"), { dir: "ltr", textContent: folder.length > 80 ? `${folder.slice(0, 25)}…${folder.slice(-54)}` : folder });
+  $("danger-about").title = folder;
+  $("danger-about").replaceChildren(where, ` · ${lines === 1 ? "1 line" : `${lines} lines`}`);
   if (unsandboxed) $("danger-about").append(" · ", Object.assign(document.createElement("b"), { textContent: "Asks to run outside the sandbox" }));
   $("danger-command").replaceChildren(...rows.flatMap(({ line, blank, parts }) => {
     const number = Object.assign(document.createElement("i"), { textContent: blank ? "" : line });
