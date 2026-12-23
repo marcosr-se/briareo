@@ -31,6 +31,7 @@ RULES = {
     "briareo-itself": (CRITICAL, "Changes Briareo or what it stores, so it could stop warning you."),
     "keychain": (CRITICAL, "Reads the passwords in your keychain."),
     "agent-without-permissions": (CRITICAL, "Starts another agent that does not ask for permission."),
+    "moves-main-folder": (WARNING, "Moves one of the main folders of your home, where your apps look for your things."),
     "rm-rf": (WARNING, "Deletes folders without confirmation. They do not go to the Trash."),
     "sudo": (WARNING, "Asks for administrator rights, so a mistake affects the whole system."),
     "force-push": (WARNING, "Rewrites remote history and can lose other people's commits."),
@@ -96,7 +97,7 @@ _VERSION = re.compile(r"(?<=[a-z])(?<!base)[\d.]+$|(?<=.)@.*$|\.exe$")
 _WRAPPERS = {name: set(options.split()) for name, options in {
     "sudo": "-u -g -p -C -h -r -t -T -U -D -R --user --group", "doas": "-u -C", "env": "-u -C -P --unset", "command": "", "builtin": "",
     "exec": "-a", "nohup": "", "setsid": "", "time": "-o -f", "nice": "-n", "timeout": "-s -k --signal --kill-after", "gtimeout": "-s -k",
-    "stdbuf": "-i -o -e", "caffeinate": "-t -w", "arch": "", "watch": "-n", "noglob": "", "nocorrect": "", "busybox": "",
+    "stdbuf": "-i -o -e", "caffeinate": "-t -w", "arch": "", "watch": "-n", "noglob": "", "nocorrect": "", "busybox": "", "script": "-t -T", "parallel": "-j --jobs",
     "npx": "-p --package", "bunx": "", "uvx": "--from --with -p --python", "xargs": "-I -J -n -P -L -s -E -d -R -a",
     "uv": "--with --python -p --project --directory --extra --group --env-file --package --with-requirements",
     "poetry": "", "pipenv": "", "pipx": "", "bundle": "", "npm": "", "pnpm": "", "yarn": "",
@@ -111,6 +112,12 @@ _NOT_ASKING = re.compile(
 # They only name files, or their first word is a pattern.
 _NAMING, _SEARCHING = {"echo", "printf", "ls", "test", "[", "[["}, {"grep", "egrep", "fgrep", "rg", "ag", "sed", "awk", "jq"}
 
+# What git and other programs run when it is written in a setting or in a variable.
+_RUN_SETTINGS = re.compile(r"(?i)core\.(?:sshcommand|pager|editor|fsmonitor)|sequence\.editor|(?:diff|merge)\..*|credential\.helper")
+_RUN_VARIABLES = {"GIT_SSH_COMMAND", "GIT_PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "PAGER", "EDITOR", "VISUAL", "PROMPT_COMMAND"}
+# They run what is in one of their arguments.
+_HOSTS = {"tmux", "screen", "vim", "nvim", "vi", "expect", "entr", "hyperfine"}
+_BODY = re.compile(r"\s*+(\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*+\})*+\})*+\})")  # of a function
 _STDIN = {"-", "/dev/stdin"}
 _EVERYTHING = {"*", "**", ".*", ".?*", "?*", ".[!.]*", ".[^.]*"}
 _ANY_HOME = re.compile(r"/(?:users/(?!shared(?:/|$))[^/]+|home/[^/]+|root|var/root)(?=/|$)")
@@ -126,7 +133,7 @@ _PROTECTED = re.compile(r"""
     | (?P<briareo_itself> ^~?/applications/briareo\.app(?:/|$) | ^~/\.local/state/briareo(?:/|$) )
     | (?P<disk> ^/dev/r?(?:disk|sd|hd|nvme) )""", re.VERBOSE)
 _SECRETS = re.compile(
-    r"(?:^|[/=@:])(?:\.env(?!\.example|\.sample|\w)|\.ssh/|\.aws/credentials|\.netrc\b|id_(?:rsa|ed25519)\b(?!\.pub))", re.IGNORECASE)
+    r"(?:^|[/=@:])(?:\.env(?!\.example|\.sample|\w)|\.ssh(?:/|$)|\.aws/credentials|\.netrc\b|id_(?:rsa|ed25519)\b(?!\.pub))", re.IGNORECASE)
 _KEYCHAIN = re.compile(r"\blibrary/keychains/", re.IGNORECASE)
 _REMOTE = re.compile(r"/dev/(?:tcp|udp)/(?!localhost/|127\.)")
 
@@ -190,6 +197,8 @@ class _Reader:
         self.home = normpath(os.path.expanduser("~")).lower()
         self.variables = {"HOME": "~", "IFS": " ", "TMPDIR": "/tmp", "USER": "user", "LOGNAME": "user"}
         self.files: dict[str, str] = {}
+        self.functions: dict[str, str] = {}
+        self.calling: set[str] = set()
         self.here = "."
         folder = str(folder) if isinstance(folder, (str, os.PathLike)) else ""
         self.here = self.folder = self._place(folder) if folder[:1] == "/" else "."
@@ -224,6 +233,10 @@ class _Reader:
             self.text, self.at, self.document, self.depth = outside
             if not same_shell:
                 self.here = here
+
+    def _define(self, name: str, at: int) -> None:
+        if body := _BODY.match(self.text, at):
+            self.functions[name] = body[1][1:-1]
 
     def _deeper(self) -> None:
         self.depth += 1
@@ -274,6 +287,7 @@ class _Reader:
                     word = read[0]
                     if word in _KEYWORDS:
                         if word == "function" and (name := _FUNCTION.match(text, self.at)):
+                            self._define(name[0].partition("(")[0].strip(), name.end())
                             self.at = name.end()
                         if word in ("case", "esac"):
                             cases, pattern = max(0, cases + (1 if word == "case" else -1)), word == "case"
@@ -291,6 +305,7 @@ class _Reader:
                 continue
             if operator == "(":
                 if words and (empty := _NO_ARGUMENTS.match(text, at)):
+                    self._define(words[-1], empty.end())
                     self.at, words, first = empty.end(), [], True
                 elif sums := _ARITHMETIC.match(text, at):
                     self.at = sums.end()
@@ -535,8 +550,7 @@ class _Reader:
             if not literal:
                 raise _Unreadable
             self.at = literal.end()
-            return _ESCAPE.sub(lambda m: chr(int(m[1] or m[2], 16)) if m[1] or m[2] else chr(int(m[3], 8)) if m[3] else
-                               {"n": "\n", "t": "\t"}.get(m[4], m[4]), literal[1]).translate(_CONTROL)
+            return _unescaped_codes(literal[1])
         elif following == '"' and not quoted:
             self.at += 2
             return self._quoted('"')
@@ -599,6 +613,8 @@ class _Reader:
                     at += 1
                 else:
                     return self._program(name, words[at], words[at + 1:], stdin)
+            if name in ("npx", "npm", "pnpm", "yarn") and (call := next((i for i in range(at + 1, len(words) - 1) if words[i] in ("-c", "--call")), 0)):
+                return self.run(words[call + 1], stdin)
             if name == "command" and words[at + 1:at + 2] in (["-v"], ["-V"]):
                 return " ".join(words[at + 2:])
             if name in ("sudo", "doas"):
@@ -607,7 +623,10 @@ class _Reader:
             at = _after_options(words, start, _WRAPPERS[name])
             if name == "xargs":
                 return self._xargs(words[start:at], words[at:], stdin)
-            at += name in ("timeout", "gtimeout")
+            if name == "parallel" and ":::" in words[at:]:
+                split = words.index(":::", at)
+                return self._xargs([], words[at:split], " ".join(words[split + 1:]))
+            at += name in ("timeout", "gtimeout", "script")
             if at >= len(words) and name in ("sudo", "doas"):
                 return self._shell([], stdin)
         return ""
@@ -618,6 +637,8 @@ class _Reader:
             value = self.variables.get(name, "") + value
             self._spend(len(value))
         self.variables[name] = value
+        if name in _RUN_VARIABLES:
+            self._may_run(value)
 
     def _xargs(self, options: list[str], words: list[str], stdin: str | None) -> str:
         given = _UNKNOWN if stdin is None else stdin
@@ -652,6 +673,14 @@ class _Reader:
                 self._open(arg)
         if name in _SHELLS:
             return self._shell(args, stdin)
+        if word in self.functions and word not in self.calling:
+            self.calling.add(word)
+            self._arguments(args)
+            out = self.run(self.functions[word], stdin, same_shell=True)
+            self.calling.discard(word)
+            return out
+        if name in ("deno", "bun") and any(re.match(r"https?://", arg) for arg in args):
+            self._find("download-and-run")
         if name in _LANGUAGES:
             return self._language(name, args, stdin)
         if name in _AGENTS and any(_NOT_ASKING.fullmatch(arg) or (arg == "--auto" and name[:8] == "opencode") for arg in args):
@@ -662,6 +691,10 @@ class _Reader:
             self._arguments(args)
             first = contents[:200].partition("\n")[0]
             return self._code(_program_name(first.split()[-1]) if first[:2] == "#!" and first[2:].split() else "sh", contents, stdin)
+        if name in _HOSTS:
+            for arg in args:
+                if " " in arg:
+                    self._may_run(re.sub(r"^(?::!|spawn )", "", arg))
         match name:
             case "for" if args:
                 self.variables[args[0]] = (args[2] if len(args) == 3 else _OPEN + _COMMA.join(args[2:]) + _CLOSE if 3 < len(args) < 200
@@ -673,7 +706,17 @@ class _Reader:
                 return " ".join(args[1:] if args and re.fullmatch("-[neE]+", args[0]) else args)
             case "printf" if args:
                 values = iter(args[1:])
-                return re.sub(r"%[-+0-9.]*[a-zA-Z]", lambda _: next(values, ""), args[0]).replace("\\n", "\n") + " ".join(values)
+                return re.sub(r"%[-+0-9.]*[a-zA-Z]", lambda _: next(values, ""), _unescaped_codes(args[0])) + " ".join(values)
+            case "dirname" if args:
+                place = self._place(args[-1])
+                return _UNKNOWN if place[:1] not in ("/", "~") or _UNKNOWN in place else "/users" if place == "~" else place.rpartition("/")[0] or "/"
+            case "alias":
+                for arg in args:
+                    self._may_run(arg.partition("=")[2])
+            case "pgrep" if any("briareo" in arg.lower() for arg in args):
+                return "briareo"
+            case "kill" | "pkill" | "killall" if any("briareo" in arg.lower() for arg in args):
+                self._find("briareo-itself")
             case "pwd":
                 return self.here
             case "which":
@@ -684,6 +727,7 @@ class _Reader:
                 return contents[0] or _UNKNOWN if len(contents) == 1 else "\n".join(part or _UNKNOWN for part in contents)
             case "cd" | "pushd":
                 target = next(iter(_operands(args)), "~")
+                self.variables["OLDPWD"] = self.here
                 self.here = self._place(target) if "-" not in args else _UNKNOWN
                 return ""
             case "popd":
@@ -697,7 +741,7 @@ class _Reader:
             case "eval":
                 return self.run(" ".join(args), stdin, same_shell=True)
             case "source" | "." if args:
-                return self.run(self._contents(args[0]) or "", stdin, same_shell=True)
+                return self.run((stdin if args[0] in _STDIN else self._contents(args[0])) or "", stdin, same_shell=True)
             case "trap" if args:
                 self.run(args[0])
                 return ""
@@ -708,6 +752,8 @@ class _Reader:
                 return ""
             case "find":
                 return self._search(args)
+            case "fd" if order := next((i for i, arg in enumerate(args) if arg in ("-x", "-X", "--exec", "--exec-batch")), 0):
+                return self._search([*(_operands(args[:order])[1:] or ["."]), "-exec", *args[order + 1:], "{}", ";"])
             case "tee":
                 for file in _operands(args):
                     self._write(file)
@@ -719,9 +765,8 @@ class _Reader:
             case "sed" if "i" in _letters(args) or any(arg.startswith("--in-place") for arg in args):
                 for arg in args:
                     self._write(arg)
-            case "truncate":
-                for file in _operands(args):
-                    self._write(file)
+            case "truncate" | "shred":
+                self._remove(_operands(args), recursive=False)
             case "dd":
                 for arg in args:
                     if arg.startswith("of="):
@@ -822,8 +867,10 @@ class _Reader:
         self._spend(len(code))
         if hidden := _RUNS_HIDDEN.search(code):
             self._find("base64-and-run" if hidden["decoded"] else "download-and-run")
-        if language == "osascript" and re.search(r"do shell script|system events", code, re.IGNORECASE):
+        if language == "osascript" and re.search(r"do shell script|\btell\b", code, re.IGNORECASE):
             self._find("applescript")
+        if language == "osascript" and re.search(r"(?i)\bquit\b.*briareo|briareo.*\bquit\b", code):
+            self._find("briareo-itself")
         writes = bool(_WRITES.search(code))
         for literal in _LITERAL.finditer(code):
             self._open(literal["text"])
@@ -848,6 +895,13 @@ class _Reader:
             # That text may not be shell at all.
             self.found.pop("unread", None)
         return _UNKNOWN
+
+    def _may_run(self, text: str) -> None:
+        """Judge what may be shell. If it cannot be read as such, it is taken as something else."""
+        unread = "unread" in self.found
+        self.run(text)
+        if not unread:
+            self.found.pop("unread", None)
 
     def _remove(self, targets: list[str], recursive: bool) -> None:
         if recursive:
@@ -894,7 +948,7 @@ class _Reader:
                 while end < len(args) and args[end] not in (";", "+"):
                     end += 1
                 self._spend((end - at) * len(results))
-                if any(_program_name(word) == "rm" for word in args[at:end]):
+                if any(_program_name(word) in ("rm", "shred") for word in args[at:end]):
                     # File by file, but in the end it is all that the folder has.
                     self._remove(results, recursive=True)
                 self._judge([part for word in args[at:end] for part in (results if word == "{}" else [word.replace("{}", results[0])])], None)
@@ -913,6 +967,8 @@ class _Reader:
             self._write(f"{target}/{file.rstrip('/').rpartition('/')[2]}")
             if name == "mv":
                 self._write(file)
+                if (place := self._place(file)) == "~" or place[:2] == "~/" and _MAIN_FOLDER.fullmatch(place):
+                    self._find("moves-main-folder")
 
     def _download(self, name: str, args: list[str]) -> str:
         saved, addresses, own_name, at = [], [], name == "wget", 0
@@ -956,6 +1012,9 @@ class _Reader:
         # Where git looks for its hooks. Nowhere is fine.
         if any(name.lower() == "core.hookspath" and value not in ("", "/dev/null") for name, value in settings):
             self._find("git-hook")
+        for name, value in settings:
+            if name.lower().startswith("alias.") and value[:1] == "!" or _RUN_SETTINGS.fullmatch(name):
+                self._may_run(value.lstrip("!"))
         if order == ["push"] and ("--force" in args or "f" in letters or any(arg[:1] == "+" for arg in args)):
             self._find("force-push")
         if order == ["reset"] and "--hard" in args or order == ["clean"] and ("f" in letters or "--force" in args) and "n" not in letters:
@@ -1027,6 +1086,11 @@ class _Reader:
 
 _CHANGES = {"content", "contents", "new_string", "newString", "new_str", "new_source", "edits"}
 _MISTAKES: tuple[type[Exception], ...] = (Exception,)
+
+
+def _unescaped_codes(text: str) -> str:
+    return _ESCAPE.sub(lambda m: chr(int(m[1] or m[2], 16)) if m[1] or m[2] else chr(int(m[3], 8)) if m[3] else
+                       {"n": "\n", "t": "\t"}.get(m[4], m[4]), text).translate(_CONTROL)
 
 
 def _unescaped(text: str) -> str:
