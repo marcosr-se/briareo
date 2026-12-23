@@ -88,11 +88,17 @@ def keep_the_page() -> None:
     from webview.platforms.edgechromium import EdgeChrome
     from webview.platforms.winforms import BrowserView
 
-    ready = EdgeChrome.on_webview_ready
+    ready, loaded = EdgeChrome.on_webview_ready, EdgeChrome.on_navigation_completed
 
     def only_the_first(self, sender, args) -> None:
         args.Cancel = getattr(self, "loaded_once", False)
         self.loaded_once = True
+
+    def only_once(self, sender, args) -> None:
+        # Also what was not let in ends here, and doing it again would leave the page without answers.
+        if not getattr(self, "told", False):
+            self.told = True
+            loaded(self, sender, args)
 
     def never(self, sender, args) -> None:
         args.Cancel = True
@@ -111,6 +117,7 @@ def keep_the_page() -> None:
             sender.CoreWebView2.Settings.IsZoomControlEnabled = False  # that turns it on
 
     EdgeChrome.on_navigation_start = only_the_first
+    EdgeChrome.on_navigation_completed = only_once
     EdgeChrome.on_new_window_request = no_other_window
     EdgeChrome.on_webview_ready = when_ready
     BrowserView.BrowserForm.is_dark_theme = lambda self: True
