@@ -11,13 +11,20 @@ if sys.platform != "win32":
     pytest.skip("only for Windows", allow_module_level=True)
 
 SCRIPT = r"""
-import ctypes, json, os, sys, time, traceback
+import ctypes, faulthandler, json, os, sys, time, traceback
 from pathlib import Path
 from briareo import window
 from briareo.windows import window as native
 
 window.default_log_dir = lambda: Path(sys.argv[1])
-said = {}
+faulthandler.dump_traceback_later(90, exit=True)  # if it hangs, it says where
+
+class Said(dict):
+    def __setitem__(self, name, value):
+        super().__setitem__(name, value)
+        print(name, repr(value)[:300], flush=True)
+
+said = Said()
 user = ctypes.WinDLL("user32")
 
 def until(condition, timeout=20):
@@ -97,7 +104,7 @@ def said(tmp_path_factory):
     done = subprocess.run([sys.executable, "-X", "utf8", str(folder / "it.py"), str(folder / "state"), str(folder / "said.json")],
                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=150,
                           env=os.environ | {"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER": "C:\\nothing"})
-    print(done.stdout[-3000:], done.stderr[-3000:])
+    print(done.stdout[-3000:], done.stderr[-9000:])
     said = json.loads((folder / "said.json").read_text("utf-8"))
     print(said)
     assert "error" not in said, said["error"]

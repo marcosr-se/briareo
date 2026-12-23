@@ -57,6 +57,7 @@ MOST_REPAINTS, REPAINTS_PERIOD = 3, 60
 
 
 # What would put code of somebody else, or that of Briareo, in the programs of an agent.
+PATH = os.environ.get("PATH", "")  # before the window adds its own to it
 NOT_FOR_AGENTS = ("DYLD_", "PYTHON")
 
 
@@ -72,7 +73,7 @@ def agent_environment() -> dict[str, str]:
         # The apps get yours there. These are where the agents install themselves, which not always say it.
         env.pop("SHELL", None)  # of the terminal that opened Briareo, if any
         more = (os.path.expanduser(one) for one in ("~/.local/bin", "~/.opencode/bin", "~/AppData/Roaming/npm"))
-        env["PATH"] = os.pathsep.join([env.get("PATH", ""), *map(os.path.normpath, more)])
+        env["PATH"] = os.pathsep.join([PATH, *map(os.path.normpath, more)])
         return env
     mark = "__BRIAREO__"
     try:

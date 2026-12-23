@@ -44,6 +44,8 @@ def problem() -> str:
     # These could change which browser it is and how it runs.
     for name in [name for name in os.environ if name.upper().startswith("WEBVIEW2_")]:
         del os.environ[name]
+    # PyInstaller looks for its parts in its folder, and what is opened from here would do so too.
+    ctypes.WinDLL("kernel32").SetDllDirectoryW(None)
     try:
         from webview.platforms import winforms
     except Exception as error:  # .NET says it in its own ways
