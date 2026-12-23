@@ -29,7 +29,19 @@ In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
 
 ## Install
 
-You need macOS 13 or later, [uv](https://docs.astral.sh/uv/) and at least one coding agent. For Claude Code, [version 2.1.295](https://code.claude.com/docs) or later.
+You need macOS 13 or later and at least one coding agent. For Claude Code, [version 2.1.295](https://code.claude.com/docs) or later.
+
+Download it from [Releases](https://github.com/marcosr-se/briareo/releases): `apple` for a Mac with an Apple chip (M1 or later) and `intel` for the others. Open the zip and move Briareo to your Applications folder.
+
+Briareo isn't signed with a paid Apple account, so the first time macOS says that it can't check it. Close that message, go to **System Settings → Privacy & Security** and, near the end, press **Open Anyway**. macOS only asks once for each version.
+
+What you download was built by GitHub from the code in this repository. You can check it with [GitHub's program](https://cli.github.com):
+
+```sh
+gh attestation verify Briareo-*.zip --repo marcosr-se/briareo
+```
+
+To build it yourself, you also need [uv](https://docs.astral.sh/uv/):
 
 ```sh
 git clone https://github.com/marcosr-se/briareo.git

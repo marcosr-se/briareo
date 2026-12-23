@@ -1,0 +1,71 @@
+name: Release
+
+# A tag such as v1.0.0 builds the app and leaves it in a draft, which is only public once somebody
+# has looked at it and published it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build for ${{ matrix.chip }}
+    strategy:
+      matrix:
+        include:
+          - { chip: apple, os: macos-15 }
+          - { chip: intel, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      # Each action is fixed to a commit, because a tag can be moved to another one.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: The tag is the version of the app
+        run: test "$GITHUB_REF_NAME" = "v$(uv version --short)"
+      - name: Install what uv.lock says
+        run: uv sync --locked
+      - name: Test
+        run: uv run --no-sync pytest -ra
+      - name: Build the app
+        run: uv run --no-sync pyinstaller --noconfirm Briareo.spec
+      - name: Pack it
+        env:
+          CHIP: ${{ matrix.chip }}
+        run: scripts/pack.sh dist/Briareo.app "Briareo-$GITHUB_REF_NAME-$CHIP.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.chip }}
+          path: Briareo-*.zip
+          if-no-files-found: error
+
+  # Apart, so that nothing that takes part in the build can write in the repository.
+  draft:
+    name: Leave it in a draft
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the draft
+      id-token: write # to sign where it was built
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - name: Write down the fingerprint of each file
+        run: sha256sum Briareo-*.zip | tee SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: Briareo-*.zip
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "Briareo ${GITHUB_REF_NAME#v}" Briareo-*.zip SHA256SUMS
