@@ -4,7 +4,7 @@
 
 A macOS app for running several coding agents at once, from any maker, and keeping an eye on what they execute.
 
-<img src="assets/screenshot.png" alt="Briareo stopping a dangerous command and asking what to do">
+<img src="assets/screenshot.png" alt="Three example agents side by side, and Briareo stopping a dangerous command of one of them until you answer">
 
 - Each agent works in its own terminal and its own folder. The list shows who is working, who is idle, who is waiting for you and who Briareo cannot see.
 - Each time you open a folder you choose the agent: one of those you have installed, or any other command. Briareo **watches** Claude Code and OpenCode, so it sees their commands and can stop them. The rest, such as Codex or Gemini CLI, work as in any terminal, always under a notice that they are **not watched**.
