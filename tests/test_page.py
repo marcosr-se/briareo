@@ -494,3 +494,6 @@ def test_the_mode_is_next_to_the_name(page):
     for id, text in (("api", "Safe"), ("web", "Standard"), ("mine", "")):
         it.js(f"void show({id!r})")
         assert it.text("#safe") == text and it.shown("#safe") is bool(text)
+    # Also over each panel, because there can be several in sight.
+    assert it.js("[...document.querySelectorAll('.head span')].map((one) => one.textContent)") == [
+        "Claude Code · safe", "Claude Code · standard", "Claude Code"]

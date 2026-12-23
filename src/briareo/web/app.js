@@ -176,10 +176,10 @@ function update(info) {
 }
 
 // What the panel of an agent says over its terminal, whether it has your keys or not.
-function drawPanel({ info: { name, provider, watched, state, notice: said, copy }, head, unwatched, notice }) {
+function drawPanel({ info: { name, provider, watched, state, notice: said, copy, mode }, head, unwatched, notice }) {
   const [, title, who] = head.children;
   title.textContent = title.title = name;
-  who.textContent = [provider, ...(copy ? ["copy"] : [])].join(" · ");
+  who.textContent = [provider, ...(mode ? [mode] : []), ...(copy ? ["copy"] : [])].join(" · ");
   unwatched.hidden = state !== "not watched";
   unwatched.children[0].textContent = "Not watched.";
   unwatched.children[1].textContent = watched
