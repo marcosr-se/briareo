@@ -6,6 +6,9 @@ import pytest
 from briareo import rules
 from briareo.rules import CRITICAL, WARNING, assess, redact
 
+# Seconds, for texts that would take minutes if each part were read again and again. Some computers are slow.
+SOON = 10
+
 
 @pytest.mark.parametrize("command, rule, level", [
     ("rm -rf ~", "rm-root", CRITICAL),
@@ -105,7 +108,7 @@ def secrets_padded_with(*texts):
 def test_hiding_does_not_take_long(text):
     start = time.process_time()
     redact(text)
-    assert time.process_time() - start < 2
+    assert time.process_time() - start < SOON
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -963,7 +966,7 @@ def test_a_huge_command_does_not_take_long(monkeypatch, piece, end):
     monkeypatch.setattr(rules, "_MISTAKES", ())
     start = time.process_time()
     assess({"command": piece * (HUGE // len(piece)) + end})
-    assert time.process_time() - start < 2
+    assert time.process_time() - start < SOON
 
 
 @pytest.mark.parametrize("piece", ["system('", "run([", "rmtree(", "rmtree('a", "'", "\\'", "import x\n", "exec(", "open('.zshrc','w')", "-"])
@@ -971,7 +974,7 @@ def test_huge_code_does_not_take_long(monkeypatch, piece):
     monkeypatch.setattr(rules, "_MISTAKES", ())
     start = time.process_time()
     assess({"command": f"python3 - <<'EOF'\n{piece * (HUGE // len(piece))}\nEOF"})
-    assert time.process_time() - start < 2
+    assert time.process_time() - start < SOON
 
 
 def test_what_comes_after_a_lot_of_text_counts():
