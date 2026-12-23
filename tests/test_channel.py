@@ -129,6 +129,15 @@ def test_opencode_only_runs_it_with_a_yes(hub, tmp_path, allow, answer):
     assert not agent.agent.asked
 
 
+@pytest.mark.parametrize("who", [{"session": "ses_1", "cwd": "/work/team/app"}, {"subagent": "ses_2"}])
+def test_opencode_and_its_helpers_know_what_is_above_the_project(hub, tmp_path, who):
+    agent = Agent(hub, tmp_path / "one")
+    call = {"kind": "tool", "id": "1", "tool": "shell", "folder": "/work/team/app", "input": {"command": "rm -rf /work/team"}}
+    said = agent.hook(call | who, provider="opencode")
+    hub.decide(agent.agent.id, agent.danger(), False)
+    assert json.loads(said())["decision"] == "deny"
+
+
 def test_a_hook_that_dies_takes_its_question_with_it(agent):
     agent.run(f"echo $$ > pid; exec {own_command('--hook', 'claude', agent.hub._listener.address)} <<< '{json.dumps(RISKY)}'")
     agent.danger()

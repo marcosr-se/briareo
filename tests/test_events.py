@@ -8,7 +8,7 @@ import pytest
 
 from briareo.agents.claude import HOOK_EVENTS, build_event, settings_for, valid_session
 from briareo.events import (
-    ASKING, IDLE, WORKING, append, checked, conversation_after, own_command, state_after,
+    ASKING, IDLE, WORKING, append, checked, conversation_after, critical_reason, own_command, state_after,
 )
 
 CALL = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "toolu_1"}
@@ -40,6 +40,14 @@ def test_unreadable_input_blocks(text):
 def test_other_events_never_block_on_a_failure(name):
     done = hook_process(json.dumps({"hook_event_name": name}))
     assert (done.returncode, done.stdout, len(done.stderr.splitlines())) == (1, "", 1)
+
+
+@pytest.mark.parametrize("command, project, stopped", [
+    ("rm -rf ..", "/work/app/src", True), ("rm -rf ..", "/work/app", False), ("rm -rf /work/app", "", True), ("rm -rf ../..", "/work/app", True)])
+def test_the_rules_know_the_project_and_where_the_agent_is_in_it(monkeypatch, command, project, stopped):
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", project)
+    event = build_event(CALL | {"cwd": "/work/app/src", "tool_input": {"command": command}})
+    assert bool(critical_reason(event)) is stopped
 
 
 GOOD = {"event": "PreToolUse", "id": "1", "tool": "Bash", "detail": "ls", "findings": [{"rule": "a", "level": "info", "why": "b"}]}

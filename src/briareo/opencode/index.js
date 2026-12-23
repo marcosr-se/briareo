@@ -48,7 +48,7 @@ export default {
       child.stdin.end(JSON.stringify({ ...payload, ...who(session) }))
     })
     const check = async (session, id, tool, input) => {
-      const answer = await tell({ kind: "tool", id, tool, input }, session)
+      const answer = await tell({ kind: "tool", id, tool, input, folder: ctx.location.directory }, session)
       if (answer?.decision !== "allow") throw new Error(answer?.reason || DENIED)
     }
     const drop = (session) => {

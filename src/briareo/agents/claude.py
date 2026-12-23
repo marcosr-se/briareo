@@ -8,6 +8,7 @@ command, waits for your answer.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -87,10 +88,12 @@ def build_event(payload: dict) -> dict:
         event["cwd"] = payload["cwd"]
     if name == "PreToolUse":
         tool, tool_input = str(payload.get("tool_name", ""))[:MAX_NAME], payload.get("tool_input") or {}
+        # It can be working in a folder inside the project.
+        here = payload["cwd"] if isinstance(payload.get("cwd"), str) else ""
         event |= {
             "tool": tool,
             "detail": summarize(tool_input),
-            "findings": [vars(f) for f in assess(tool_input)],
+            "findings": [vars(f) for f in assess({"workdir": here} | tool_input, os.environ.get("CLAUDE_PROJECT_DIR") or here)],
         }
     elif name == "PermissionRequest":
         # It comes without the id of the call, which has to be found by its contents.
