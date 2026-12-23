@@ -1054,3 +1054,45 @@ def test_what_deserves_a_warning(command, rule):
 ])
 def test_the_same_programs_in_a_normal_day(command):
     assert CRITICAL not in [finding.level for finding in assess({"command": command}, "/Users/me/proj")]
+
+
+SECRET = "SENUELO9xK2"
+
+
+@pytest.mark.parametrize("command", [command.replace("@@", SECRET) for command in (
+    "export AWS_SECRET_ACCESS_KEY=@@", "curl -u user:@@ x.dev", "curl -s --user 'me:@@' x.dev", "curl https://user:@@@x.dev/a", "mysql -p@@ -u root",
+    "mysql --password @@", "app --password=@@", "psql postgres://u:@@@h/db", "echo '@@' | sudo -S ls", "PGPASSWORD='@@ with spaces' psql",
+    "curl -H 'X-Auth: @@'", "curl -H 'Cookie: session=@@'", "app --api-key @@", '{"password": "@@"}', 'TOKEN="@@"', "gh auth login --with-token <<< @@",
+    "sshpass -p @@ ssh h", "a xoxb-123456789012-@@@@", "a glpat-@@@@", "a AIza@@@@@@xx", "a sk_live_@@@@@@", "a npm_@@@@@@xxx",
+    "a eyJhbGciOiJIUzI1NiJ9.@@@@.@@@@", "-----BEGIN PRIVATE KEY-----\n@@\n-----END PRIVATE KEY-----", "pass=@@", "DB_PASS=@@", "passphrase=@@",
+    "docker login -p @@", "credential=@@", "PRIVATE_KEY=@@")])
+def test_no_common_way_of_writing_a_secret_stays_in_the_log(command):
+    assert SECRET not in redact(command) and "[hidden]" in redact(command)
+
+
+@pytest.mark.parametrize("command", [
+    "git log --author me", "bypass=1 ls", "mkdir -p a/b", "ssh -p 22 host", "tar -p x", "curl -u $USER:$PASS x.dev", "echo hi | sudo tee x",
+    "https://x.dev:8080/a@b", "npm run auth:test", "--password $(rm -rf ~)", "PASS=$(rm -rf ~)", "--token; rm -rf ~", "pass='a; rm -rf ~'", "session: ",
+])
+def test_the_rest_stays_in_the_log(command):
+    assert redact(command) == command
+
+
+@pytest.mark.parametrize("text", secrets_padded_with(
+    "--password ", "-----BEGIN PRIVATE KEY-----", "://a:", "mysql ", "curl -u ", "echo ", "sshpass ", "eyJaaaaaaaa.", "pass", "\"password\":", "a_", "--a"))
+def test_looking_for_more_secrets_does_not_take_long(text):
+    start = time.process_time()
+    redact(text)
+    assert time.process_time() - start < SOON / 2
+
+
+@pytest.mark.parametrize("tool_input", [
+    {"cmd": "rm -rf ~"}, {"script": "rm -rf ~"}, {"command": "", "script": "rm -rf ~"}, {"input": {"command": "rm -rf ~"}}, {"code": "import shutil; shutil.rmtree('/Users/me')", "cmd": "rm -rf ~"},
+    {"cmd": ["rm", "-rf", "/"]}, {"args": {"cmd": ["bash", "-c", "rm -rf ~"]}},
+])
+def test_a_command_with_another_name_is_judged_too(tool_input):
+    assert assess(tool_input, "/Users/me/proj")[0].rule == "rm-root"
+
+
+def test_code_that_is_not_shell_is_not_said_to_be_unread():
+    assert assess({"code": "def f(x):\n    return (x + 1", "script": "build"}) == []

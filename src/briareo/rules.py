@@ -1074,6 +1074,13 @@ class _Reader:
         else:
             self.whole = command_of(tool_input).translate(_CONTROL)
             self.run(self.whole)
+        # Each tool names what it runs in its own way.
+        for given in (tool_input, *(value for value in tool_input.values() if isinstance(value, dict))):
+            for key in _COMMANDS if given is tool_input else ("command", *_COMMANDS):
+                if isinstance(words := given.get(key), list):
+                    self._judge([str(word).translate(_CONTROL) for word in words], None)
+                elif isinstance(words, str):
+                    self._may_run(words.translate(_CONTROL))
         # Only the tools that change a file say what to put in it.
         writes = not _CHANGES.isdisjoint(tool_input)
         for key in ("file_path", "filePath", "notebook_path", "path"):
@@ -1084,6 +1091,7 @@ class _Reader:
         self._patch(str(tool_input.get("patchText") or ""))
 
 
+_COMMANDS = ("cmd", "script", "shell", "bash", "shell_command", "shellCommand", "commandLine", "command_line", "code", "exec")
 _CHANGES = {"content", "contents", "new_string", "newString", "new_str", "new_source", "edits"}
 _MISTAKES: tuple[type[Exception], ...] = (Exception,)
 
@@ -1143,9 +1151,9 @@ _NAMES = (
     # "NAME= program" runs that program, so nothing may come between "=" and the value.
     re.compile(r"(?i)(?<![\w-])(?=[\w-]*?(?:token|secret|passw(?:or)?d|api[_-]?key))[\w-]*+(?:=|[ \t]*+:[ \t]*+)"),
 )
-# The same between quotes. Not with spaces: the quote could be closing, and what follows would run.
+# The same between quotes. Not with what separates commands: the quote could be closing, and what follows would run.
 _QUOTED = re.compile(r"""(?i)(?<![\w-])((?=[\w-]*?(?:token|secret|passw(?:or)?d|api[_-]?key))[\w-]*+(?:=|[ \t]*+:[ \t]*+))"""
-                     r"""(?:'[^'\s;|&]++'|"[^"\s;|&$`\\]++")""")
+                     r"""(?:'[^'\n;|&]++'|"[^"\n;|&$`\\]++")""")
 _NOT_EXPANDED = r"(?![\"']*+[$`(\\])"
 _KEYS = (
     re.compile(r"(?<![\w-])((?>[\w-]*?\b(?=sk-)))sk-[\w-]{20,}+" + _NOT_EXPANDED),
@@ -1175,8 +1183,26 @@ def _hide_values(name: re.Pattern[str], text: str) -> str:
     return "".join(shown) + text[copied:]
 
 
+# These are looked for in few characters, so that a long text does not take long.
+_SHAPES = tuple((re.compile(shape), kept) for shape, kept in (
+    (r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[^-]*+(?:-----END [A-Z ]{0,40}PRIVATE KEY-----)?", "[hidden]"),
+    (r"(?<=://)([^\s/:@'\"]{0,100}:)[^\s/@'\"]{1,300}(?=@)", r"\1[hidden]"),
+    (r"\b(?:xox[a-z]-[\w-]{10,}+|glpat-[\w-]{10,}+|AIza[\w-]{30,}+|[rs]k_(?:live|test)_\w{10,}+|npm_\w{20,}+|hf_\w{20,}+|eyJ[\w-]{8,}+\.[\w-]++(?:\.[\w-]*+)?)", "[hidden]"),
+    # What follows an option, or a name between quotes.
+    (r"(?i)(?<![\w-])(--?[\w-]{0,40}(?:password|passwd|passphrase|token|secret|api-?key|credentials?)(?:=|[ \t]{1,9}(?:<<<[ \t]*)?))(?!-|[$`(<|]|[\"'][$`])(?:'[^'\n]{1,300}'|\"[^\"$`\n]{1,300}\"|[^\s'\";|&$`()]{1,300})", r"\1[hidden]"),
+    (r"(?i)(\"[\w-]{0,40}(?:password|passwd|passphrase|token|secret|api[_-]?key|credentials?|private[_-]?key)\"[ \t]{0,9}:[ \t]{0,9}\")[^\"\n]{1,300}", r"\1[hidden]"),
+    (r"(?i)(?<![A-Za-z0-9])((?:[\w-]{0,40}[_-])?(?:pass|pwd|passphrase|passw(?:or)?d|credentials?|private[_-]?key)(?:=|:[ \t]{0,9}(?!//))|(?:[\w-]{0,40}[_-])?(?:auth|cookie|session)(?:=|:[ \t]{1,9}))(?![$`(]|[\"'][$`(])(?:'[^'\n;|&$`]{1,300}'|\"[^\"\n;|&$`]{1,300}\"|[^\s'\";|&$`()]{1,300})", r"\1[hidden]"),
+    (r"(\b(?:curl|wget|http)\b[^\n;|&]{0,200}?[ \t](?:-u|--user)[ \t=]{1,9}[\"']?[^\s:'\"]{0,100}:)[^\s'\"$`]{1,300}", r"\1[hidden]"),
+    (r"(\b(?:mysql\w{0,10}|mariadb\w{0,10})\b[^\n;|&]{0,200}?[ \t]-p)[^\s'\"$`;|&]{1,300}", r"\1[hidden]"),
+    (r"(\b(?:sshpass|docker[ \t]{1,9}login|podman[ \t]{1,9}login)\b[^\n;|&]{0,200}?[ \t]-p[ \t]{0,9})[^\s$`;|&]{1,300}", r"\1[hidden]"),
+    (r"(\becho[ \t]{1,9})(?![\"']?[$`])[^\n;|&$`]{1,300}?(?=[ \t]{0,9}\|[ \t]{0,9}sudo[ \t]{1,9}-S)", r"\1[hidden]"),
+))
+
+
 def redact(text: str) -> str:
     """Hide recognisable credentials before they are written to the log."""
+    for shape, kept in _SHAPES:
+        text = shape.sub(kept, text)
     for name in _NAMES:
         text = _hide_values(name, text)
     text = _QUOTED.sub(r"\1[hidden]", text)
