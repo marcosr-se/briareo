@@ -86,7 +86,7 @@ def test_your_answer_reaches_the_agent(hub, agent, command, allow, answer):
     until(lambda: "SAID nothing" in agent.text)
     hub.write(agent.id, f"{command}\r")
     until(lambda: agent.state == WAITING)
-    (danger,) = hub.snapshot()["agents"][0]["dangers"]
+    (danger,) = agent.dangers.values()
     assert "".join(part for part, _ in danger["rows"][0]["parts"]) == command.partition(" ")[2]
     hub.decide(agent.id, danger["id"], allow)
     try:
