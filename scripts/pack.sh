@@ -9,7 +9,9 @@ trap 'rm -rf "$out"' EXIT
 for program in Briareo briareo-hook; do
   codesign --display --verbose "$app/Contents/MacOS/$program" 2>&1 | grep -q 'flags=.*runtime'
 done
-test -s "$app/Contents/Resources/licenses/Python.txt"
+for license in Briareo Python python-openssl-3 pywebview; do
+  test -s "$app/Contents/Resources/licenses/$license.txt"
+done
 
 rm -f "$zip"
 ditto -c -k --keepParent "$app" "$zip"  # zip would break its links, and with them its signature

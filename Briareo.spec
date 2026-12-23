@@ -22,6 +22,8 @@ def licenses():
     folder = Path(workpath, "licenses")
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "Python.txt").write_text(Path(sys.base_prefix, "lib", f"python{sys.version_info[0]}.{sys.version_info[1]}", "LICENSE.txt").read_text())
+    for file in [Path(SPECPATH, "LICENSE"), *Path(SPECPATH, "assets", "licenses").glob("*.txt")]:
+        (folder / ("Briareo.txt" if file.name == "LICENSE" else file.name)).write_text(file.read_text())
     owners, inside = packages_distributions(), {name.partition(".")[0] for name, *_ in analysis.pure}
     for name in sorted({owner for module in inside for owner in owners.get(module, []) if owner != "briareo"}):
         package = distribution(name)
