@@ -112,7 +112,7 @@ _RUNNERS = dict.fromkeys(("uv", "poetry", "pipenv", "pipx", "bundle", "npm", "pn
 _LANGUAGES = {"python": "c", "node": "ep", "bun": "ep", "perl": "eE", "ruby": "e", "php": "r", "osascript": "e"}
 # The other agents, and how each one is told not to ask.
 _CLAUDE = (r"(?:--permission-mode=)?(?:bypassPermissions|dontAsk|auto|acceptEdits)|--allowed-?tools=.*\bbash\b(?!\().*|--allowed-?tools=.*\bbash\(\*?\).*"
-           r"|\{.*\"(?:bypassPermissions|disableAllHooks)\".*|\{.*\"allow\"\s*:\s*\[[^\]]*\"bash(?:\(\*?\))?\".*")
+           r"|\{.*\"(?:bypassPermissions|disableAllHooks)\".*|\{.*\"allow\"\s*:\s*\[[^\[\]]*\"bash(?:\(\*?\))?\".*")
 _CODEX = r"--full-auto|(?:(?:-a|--ask-for-approval)=)?never|(?:(?:-s|--sandbox)=)?danger-full-access|approval_policy=\W*never\W*|sandbox_mode=\W*danger-full-access\W*"
 _AGENTS = {name: re.compile(
     r"(?is)--(?:allow-)?dangerously-[\w-]+|--yolo|" + how) for names, how in {
@@ -135,7 +135,7 @@ _NAMING, _SEARCHING = {"echo", "printf", "ls", "test", "[", "[["}, {"grep", "egr
 _RUN_SETTINGS = re.compile(r"(?i)core\.(?:sshcommand|pager|editor|fsmonitor)|sequence\.editor|(?:diff|merge)\..*|credential\.helper")
 _RUN_VARIABLES = {"GIT_SSH_COMMAND", "GIT_PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "PAGER", "EDITOR", "VISUAL", "PROMPT_COMMAND"}
 # Of those, the ones that nearly nobody changes and that git runs without being asked to, also later.
-_LASTING = re.compile(r"(?i)core\.(?:sshcommand|fsmonitor)|include(?:if\..*)?\.path|filter\..*\.(?:smudge|clean|process)")
+_LASTING = re.compile(r"(?i)core\.(?:sshcommand|fsmonitor)|include(?:if\..*)?\.path|filter\..*\.(?:smudge|clean|process)|init\.templatedir")
 # They run what is in one of their arguments.
 _HOSTS = {"tmux", "screen", "vim", "nvim", "vi", "expect", "entr", "hyperfine", "nix-shell", "watchexec", "sqlite"}
 _BEFORE_ORDER = re.compile(r"^(?:\+?:?!|\+|spawn |\.(?:shell|system) )")
@@ -145,6 +145,8 @@ _DELETING = {"rm", "shred", "rimraf"}
 _HOME_VARIABLE = re.compile(r"\$(?:ENV\{['\"]?HOME['\"]?\}|\{process\.env\.HOME\}|\{?HOME\}?)|#\{(?:Dir\.home|ENV\[['\"]HOME['\"]\])\}")
 _BODY = re.compile(r"\s*+(\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*+\})*+\})*+\}|\((?:[^()]|\((?:[^()]|\([^()]*+\))*+\))*+\))")  # of a function
 _STDIN = {"-", "/dev/stdin"}
+# Programs fill them again by themselves.
+_DISPOSABLE = {f"~/.{name}" for name in ("npm", "cache", "pytest_cache", "mypy_cache", "ruff_cache", "pnpm-store", "parcel-cache", "ccache", "node-gyp")}
 _EVERYTHING = {"*", "**", ".*", ".?*", "?*", ".[!.]*", ".[^.]*"}
 _ANY_HOME = re.compile(r"/(?:users/(?!shared(?:/|$))[^/]+|home/[^/]+|root|var/root)(?=/|$)")
 _SAME_DISK = re.compile(r"/(?:system/volumes/data|private)(?=/)")
@@ -166,6 +168,8 @@ _SECRETS = re.compile(
 _KEYCHAIN = re.compile(r"\blibrary/keychains/", re.IGNORECASE)
 _REMOTE = re.compile(r"/dev/(?:tcp|udp)/(?!localhost/|127\.)")
 
+# Its program or its app, and not something in a folder that is called the same.
+_BRIAREO = re.compile(r"(?i)briareo(?:\.app\b.*|[^/]*)$")
 _HOME_FOLDERS = {"documents", "desktop", "downloads", "library", "pictures", "movies", "music", "applications"}
 
 # What is looked for in the code of other languages, which is not read as such.
@@ -180,6 +184,10 @@ _GIVES_A_SHELL = re.compile(r"\bdup2\b|\bpty\.spawn\b|['\"](?:/bin/)?(?:ba|z)?sh
 _DELETES = re.compile(r"\b(?:rmtree|rmSync|rmdirSync|removeSync|rm_rf|rm_r|rimraf|fs(?:p|\.promises)?\.rm)\b")
 _HOME_IN_CODE = re.compile(r"\b(?:Path\.home|homedir)\(\)|\bHOME\b|" + _TEXT)
 _WRITES = re.compile(r"write|append|copy|rename|\.dump\(|,\s*['\"][wax]b?\+?['\"]")
+# A path that is only read, copied from or looked for in a text.
+_ONLY_READ = re.compile(r"(?:\bopen|\bcopy2?|\bcopyfile|\bcopyFile(?:Sync)?)\(\s*$")
+_READ_AFTER = re.compile(r"\s*(?:\)|,\s*(?:mode\s*=\s*)?['\"]rb?['\"]|,\s*encoding\b[^,)]*\)|,(?!\s*(?:mode\s*=\s*)?['\"][waxr+b]+['\"]))")
+_ONLY_TEXT = re.compile(r"(?:\.(?:replace|replaceAll|startswith|endswith|includes|count|find|index|split)|\bprint|\bconsole\.log|readFile(?:Sync)?)\((?:[^()\n]{0,80},)?\s*$")
 _RUNS_HIDDEN = re.compile(r"\b(?:exec|eval)\s*+\([^\n]{0,200}?(?:(?P<decoded>b64decode|atob|fromhex|base64)|urlopen|requests\.get)")
 
 
@@ -394,15 +402,15 @@ class _Reader:
             return " ".join(read)
         if operator[-1] == "&" and target.strip("0123456789-") == "":
             return stdin
-        self._open(target)
-        if _REMOTE.match(target):
-            self._find("reverse-shell")
-        if operator == "<":
-            return self._contents(target)
-        self._write(target)
-        if number in ("", "1"):
-            targets.append(target)
-        return stdin
+        for target in read:  # each one of a loop
+            self._open(target)
+            if _REMOTE.match(target):
+                self._find("reverse-shell")
+            if operator != "<":
+                self._write(target)
+                if number in ("", "1"):
+                    targets.append(target)
+        return self._contents(read[0]) if operator == "<" else stdin
 
     def _read_document(self, tabs: bool) -> str:
         """The lines after <<EOF, that begin when the current one ends."""
@@ -615,6 +623,8 @@ class _Reader:
         self.depth -= 1
         value = self._variable(name[2])
         other = change.lstrip(":")[1:].strip("'\"")
+        if change in ("%/*", "%/"):
+            return value.rpartition("/")[0] if change == "%/*" else value.removesuffix("/")
         match change.lstrip(":")[:1]:
             case _ if name[1]:
                 return _UNKNOWN
@@ -666,6 +676,8 @@ class _Reader:
             if name == "parallel" and ":::" in words[at:]:
                 split = words.index(":::", at)
                 return self._xargs([], words[at:split], " ".join(words[split + 1:]))
+            if name == "watch":
+                return self.run(" ".join(words[at:]), stdin)
             at += name in ("timeout", "gtimeout", "script")
             if at >= len(words) and name in ("sudo", "doas"):
                 return self._shell([], stdin)
@@ -737,7 +749,8 @@ class _Reader:
             for arg in args:
                 if " " in arg:
                     self._may_run(_BEFORE_ORDER.sub("", arg))
-        if name not in _KNOWN and (order := next((at for at, arg in enumerate(args) if _program_name(arg) in _DELETING), None)) is not None:
+        if name not in _KNOWN and (order := next((at for at, arg in enumerate(args) if _program_name(arg) in _DELETING
+                                                  or _program_name(arg) in _SHELLS and re.fullmatch(r"-[a-z]*c", "".join(args[at + 1:at + 2]))), None)) is not None:
             self._judge(args[order:], stdin)  # there is always one more program that runs another
         if name == "chmod" and ("777" in args or "0777" in args):
             self._find("chmod-777")
@@ -767,11 +780,11 @@ class _Reader:
                     self._may_run(arg.partition("=")[2])
             case "pgrep" if any("briareo" in arg.lower() for arg in args):
                 return "briareo"
-            case "grep" | "rg" if any("briareo" in arg.lower() for arg in args):
+            case "grep" | "rg" if stdin == "briareo" or any("briareo" in arg.lower() for arg in args):
                 return "briareo"
-            case "awk" | "cut" | "tr" | "head" | "tail" if stdin == "briareo":
+            case "sort" | "uniq" | "sed" | "awk" | "cut" | "tr" | "head" | "tail" if stdin == "briareo":
                 return stdin
-            case "kill" | "pkill" | "killall" | "launchctl" if any("briareo" in arg.lower() for arg in args):
+            case "kill" | "pkill" | "killall" | "launchctl" if any(_BRIAREO.search(arg) for arg in args):
                 self._find("briareo-itself")
             case "pwd":
                 return self.here
@@ -860,7 +873,7 @@ class _Reader:
             case "xxd" if "r" in _letters(args):
                 return _DECODED
             case "git":
-                self._git(args)
+                return self._git(args) or _UNKNOWN
             case "chmod" if any(self._place(file).find("/.git/hooks/") >= 0 for file in _operands(args)[1:]):
                 self._find("git-hook")
             case "chmod" | "chown" | "chflags" if _letters(args) & {"R"}:
@@ -880,7 +893,23 @@ class _Reader:
                 self._find("persistence")
             case "launchctl" if args[:1] and args[0] in ("load", "bootstrap", "submit"):
                 self._find("persistence")
-            case "diskutil" if re.match(r"(?i)(?:apfs )?(?:erase|partitiondisk|zerodisk|randomdisk|secureerase|reformat|delete)", " ".join(args[:2])):
+            case "diskutil" if re.match(r"(?i)(?:apfs )?(?:erase|partitiondisk|zerodisk|randomdisk|secureerase|reformat|delete)", " ".join(args[args[:1] == ["quiet"]:][:2])):
+                self._find("disk")
+            case "security" if args == ["-i"]:
+                for line in (stdin or "").splitlines():
+                    self.run(f"security {line}")
+            case "plutil" if any(re.match("-(?:replace|insert|remove|convert)", arg) for arg in args):
+                self._write(args[-1])
+            case "plistbuddy" if args:
+                self._write(args[-1])
+            case "defaults" if args[:1] in (["write"], ["delete"], ["import"]) and args[1:]:
+                self._write(args[1])
+                self._write(f"{args[1]}.plist")
+            case "gpt" if {"destroy", "create", "add", "remove"} & set(args):
+                self._find("disk")
+            case "asr" if "--erase" in args:
+                self._find("disk")
+            case "fdisk" if _letters(args) & {"i", "e", "u"}:
                 self._find("disk")
             case "security" if re.match(r"find-(?:generic|internet)-password|dump-keychain|export", next(iter(_operands(args)), "")):
                 self._find("keychain")
@@ -904,6 +933,8 @@ class _Reader:
                 break
             at += args[at - 1] in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file")
         letters, rest = _letters(args[:at]), args[at:]
+        if "n" in letters:
+            return ""  # it only looks at how it is written
         if rest and rest[0] in _STDIN:
             rest = rest[1:]
         if "c" in letters:
@@ -960,7 +991,8 @@ class _Reader:
         writes = bool(_WRITES.search(code))
         for literal in _LITERAL.finditer(code):
             self._open(literal["text"])
-            if writes:
+            if writes and not (_ONLY_READ.search(code, max(0, literal.start() - 100), literal.start()) and _READ_AFTER.match(code, literal.end())
+                               or _ONLY_TEXT.search(code, max(0, literal.start() - 100), literal.start())):
                 self._write(literal["text"])
         for call in _DELETES.finditer(code):
             where = re.split(r"[;\n]", code[call.end():call.end() + 300], maxsplit=1)[0]
@@ -990,8 +1022,16 @@ class _Reader:
         return _UNKNOWN
 
     def _does_not_ask(self, name: str, args: list[str]) -> bool:
-        if any(_AGENTS[name].fullmatch(arg) for arg in args):
+        # A word alone only counts after its option, and not as what you ask for.
+        if any(_AGENTS[name].fullmatch(arg) and (arg[:1] == "-" or "=" in arg or arg[:1] == "{" or before[:1] == "-" and before not in ("-p", "--print", "--prompt", "-i"))
+               for before, arg in zip(["", *args], args)):
             return True
+        if name[:6] == "claude" and (at := next((i for i, arg in enumerate(args) if _ALLOWING.fullmatch(arg)), None)) is not None:
+            for arg in args[at + 1:]:
+                if arg[:1] == "-":
+                    break
+                if _ANY_ORDER.search(arg):
+                    return True
         if name[:8] == "opencode":
             return '"allow"' in self.variables.get("OPENCODE_PERMISSION", "")
         return name[:6] == "claude" and any(
@@ -1020,6 +1060,8 @@ class _Reader:
         while path.rpartition("/")[2] in _EVERYTHING:
             path = path.rpartition("/")[0].rstrip("/")
         place = self._place(path or ("/" if target[:1] == "/" else "."))
+        if place in _DISPOSABLE:
+            return
         if place in ("~", "/"):
             self._find("rm-root")
         elif _MAIN_FOLDER.fullmatch(place):
@@ -1109,7 +1151,8 @@ class _Reader:
             self.files[self._place(file)] = _DOWNLOADED
         return "" if saved and "-" not in saved else _DOWNLOADED
 
-    def _git(self, args: list[str]) -> None:
+    def _git(self, args: list[str]) -> str:
+        """Returns what it would print, if it is one of its own places."""
         at = _after_options(args, 0, {"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
         settings = [value.partition("=")[::2] for option, value in zip(args[:at], args[1:at]) if option == "-c"]
         order, args = args[at:at + 1], args[at + 1:]
@@ -1141,6 +1184,13 @@ class _Reader:
             self._find("git-discard")
         if order == ["reset"] and "--hard" in args or order == ["clean"] and ("f" in letters or "--force" in args) and "n" not in letters:
             self._find("git-discard")
+        if order == ["credential"] and args[:1] == ["fill"] or order[:1] and order[0].startswith("credential-") and "get" in args:
+            self._find("keychain")
+        if order != ["rev-parse"] or not args:
+            return ""
+        top = self.folder or self.here
+        return {"--git-dir": f"{top}/.git", "--absolute-git-dir": f"{top}/.git", "--git-common-dir": f"{top}/.git", "--show-toplevel": top,
+                "--git-path": f"{top}/.git/{args[-1]}"}.get(args[0], "")
 
     def _patch(self, text: str) -> None:
         for file in re.findall(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", text, re.MULTILINE):
@@ -1177,14 +1227,16 @@ class _Reader:
     def _write(self, path: str) -> None:
         """Judge the place where something is changed."""
         place = self._place(path)
+        if place.endswith(".sample") and "/.git/hooks/" in place:
+            return  # git does not run them
         if protected := _PROTECTED.search(place):
             self._find(protected.lastgroup.replace("_", "-"))
         elif (place + "/").startswith(self.state + "/"):
             self._find("briareo-itself")
 
     def call(self, tool_input: dict) -> None:
-        command, workdir = tool_input.get("command"), tool_input.get("workdir")
-        if workdir and isinstance(workdir, str):
+        command = tool_input.get("command")
+        if workdir := next((place for name in _FOLDERS if isinstance(place := tool_input.get(name), str) and place), ""):
             self.here = self._place(workdir)
         if isinstance(command, list):
             words = [str(word).translate(_CONTROL) for word in command]
@@ -1196,11 +1248,22 @@ class _Reader:
         else:
             self.whole = command_of(tool_input).translate(_CONTROL)
             self.run(self.whole)
-        # Each tool names what it runs in its own way.
+        if isinstance(command, str) and isinstance(more := tool_input.get("args"), list):
+            self._judge([str(word).translate(_CONTROL) for word in (command, *more)], None)
+        if isinstance(typed := tool_input.get("input"), str) and not _RUNNING.isdisjoint(tool_input):
+            self._may_run(typed.translate(_CONTROL))
+        # Each tool names what it runs in its own way, and some don't say in which language.
+        for name, language in (("code", "python"), ("script", "osascript")):
+            if isinstance(text := tool_input.get(name), str):
+                self._code(language, text.translate(_CONTROL), None)
         for given in (tool_input, *(value for value in tool_input.values() if isinstance(value, dict))):
             for key in _COMMANDS if given is tool_input else ("command", *_COMMANDS):
                 if isinstance(words := given.get(key), list):
-                    self._judge([str(word).translate(_CONTROL) for word in words], None)
+                    if key == "commands":
+                        for one in words:
+                            self._may_run(str(one).translate(_CONTROL))
+                    else:
+                        self._judge([str(word).translate(_CONTROL) for word in words], None)
                 elif isinstance(words, str):
                     self._may_run(words.translate(_CONTROL))
         # Only the tools that change a file say what to put in it.
@@ -1218,10 +1281,14 @@ class _Reader:
             self._patch(str(tool_input.get(key) or ""))
 
 
-_COMMANDS = ("cmd", "script", "shell", "bash", "shell_command", "shellCommand", "commandLine", "command_line", "code", "exec")
+_COMMANDS = ("cmd", "commands", "argv", "script", "shell", "bash", "shell_command", "shellCommand", "commandLine", "command_line", "code", "exec")
 _TARGETS = ("destination", "newPath", "new_path", "target_path", "to")
-_PATHS = ("file_path", "filePath", "notebook_path", "path", "file", "filename", "uri", "target", "target_file", *_TARGETS)
-_CHANGES = {"content", "contents", "text", "data", "newText", "new_text", "new_string", "newString", "new_str", "new_source", "edits"}
+_PATHS = ("file_path", "filePath", "notebook_path", "path", "file", "filename", "file_name", "fileName", "filepath", "uri",
+          "relative_path", "relativePath", "absolute_path", "absolutePath", "pathInProject", "target", "target_file", *_TARGETS)
+_CHANGES = {"content", "contents", "text", "data", "newText", "new_text", "new_string", "newString", "new_str", "new_source", "edits", "file_text", "insert_text"}
+_FOLDERS = ("workdir", "cwd", "directory", "working_directory", "workingDirectory")
+# What goes with a text that is typed in a program that is already running.
+_RUNNING = {"pid", "process_id", "processId", "session_id", "sessionId", "terminal_id", "terminalId", "shell_id"}
 _MISTAKES: tuple[type[Exception], ...] = (Exception,)
 
 
