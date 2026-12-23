@@ -211,6 +211,22 @@ print(subprocess.run([sys.executable, "-c", "from briareo import channel; channe
     assert decision(said.splitlines()[-1]) == "deny"
 
 
+def test_nobody_waits_for_a_briareo_that_has_ended(tmp_path):
+    """It ends while the hook of its agent is trying to talk to it."""
+    code = """if True:
+        import os, subprocess, sys, time
+        from briareo.channel import address_of
+        from briareo.processes import find
+        inside = "import sys, time; from briareo import channel; print('here', flush=True)\\n" \
+                 "try: channel.say(sys.argv[1], {'event': 'SessionEnd'})\\nexcept channel.Refused as error: print(error, flush=True)"
+        subprocess.Popen([sys.executable, "-c", inside, address_of(sys.argv[1], find(os.getpid()))])
+        time.sleep(1)
+        os._exit(0)"""
+    started = time.monotonic()
+    said = subprocess.run([sys.executable, "-c", code, str(tmp_path / "missing")], text=True, capture_output=True).stdout
+    assert said.splitlines()[0] == "here" and "has ended" in said and time.monotonic() - started < 3
+
+
 def test_the_socket_is_put_back_in_its_place(agent):
     path = agent.hub._listener._path
     agent.hook(SAFE)()

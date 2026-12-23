@@ -65,6 +65,8 @@ class Line:
             except (OSError, ValueError, KeyError, TypeError):
                 pass  # too many are talking, or Briareo is putting its end back in place
             self._socket.close()
+            if find(self._briareo.pid) != self._briareo:
+                raise Refused("Briareo has ended.")
             if time.monotonic() >= deadline:
                 raise Refused(problem)
             time.sleep(RETRY_PAUSE)
