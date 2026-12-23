@@ -6,6 +6,7 @@ import base64
 import os
 import secrets
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -26,9 +27,13 @@ from .listener import Listener, Question
 from .logs import delete_all, make_private, size, tidy
 from .mailbox import Mailbox, Output
 from .names import clean, readable, unique, visible
-from .pty_process import PtyProcess
 from .saved import MAX_CONVERSATIONS, Conversation, Saved, is_setting
 from .usage import merge, read_usage, save, spent, to_warn, usage_path
+
+if sys.platform == "win32":
+    from .windows.pty_process import PtyProcess
+else:
+    from .pty_process import PtyProcess
 
 # Seconds from launch without hearing from an agent until the window says it is not watched.
 WATCH_TIMEOUT = 30
