@@ -89,7 +89,10 @@ def test_your_answer_reaches_the_agent(hub, agent, command, allow, answer):
     (danger,) = hub.snapshot()["agents"][0]["dangers"]
     assert "".join(part for part, _ in danger["rows"][0]["parts"]) == command.partition(" ")[2]
     hub.decide(agent.id, danger["id"], allow)
-    until(lambda: f"SAID {answer}" in agent.text)
+    try:
+        until(lambda: f"SAID {answer}" in agent.text, 8)
+    except AssertionError:
+        raise AssertionError(repr((agent.state, agent.text[-900:], agent.log.read_text("utf-8")[-700:])))
     until(lambda: agent.state == WORKING)
     assert hub.running() == 1
 
