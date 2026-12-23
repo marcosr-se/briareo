@@ -117,6 +117,8 @@ h2 { font-size: 19px; font-weight: 600; }
 #name { flex: none; width: 150px; field-sizing: content; min-width: 40px; max-width: 45%; margin-left: -7px; padding: 2px 6px; font: inherit; font-weight: 600; color: var(--text); background: none; border: 1px solid transparent; border-radius: 6px; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
 #name:hover { border-color: var(--line); }
 #name:focus { outline: none; border-color: var(--green); background: var(--panel); }
+#safe { flex: none; color: var(--green); font-size: 12.5px; }
+#safe.off { color: var(--amber); }
 #copy { flex: none; color: var(--green); font-size: 12.5px; }
 #folder { flex: 1; user-select: text; -webkit-user-select: text; min-width: 0; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The end of the path is what tells one copy from another, so the start is what gets cut. */
@@ -178,6 +180,13 @@ h2 { font-size: 19px; font-weight: 600; }
 #picker-command { flex: 1; min-width: 0; padding: 7px 12px; font: 13px var(--mono); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; user-select: text; -webkit-user-select: text; }
 #picker-command:focus { outline: none; border-color: var(--green); }
 #picker-error { margin-top: 8px; font-size: 13px; color: var(--amber); }
+#mode { display: flex; align-items: center; gap: 16px; margin-top: 12px; padding: 13px 16px; border: 1px solid var(--line); border-radius: 12px; }
+#mode span { flex: 1; }
+#mode b { display: block; font-weight: 600; }
+#mode small { font-size: 12.5px; color: var(--muted); }
+#mode .switch { padding: 6px; border-color: transparent; }
+#mode.off { border-color: #5A4B33; background: var(--amber-bg); }
+#mode.off b { color: var(--amber); }
 #picker .actions { display: flex; justify-content: flex-end; margin-top: 6px; }
 #picker-cancel { border-color: transparent; color: var(--muted); }
 

@@ -15,7 +15,7 @@ from pathlib import Path
 from . import processes
 from .agents import CLAUDE, Provider, custom, find, installed, named, shell
 from .channel import Refused
-from .copies import is_there, make_copy, project_of, territory, why_no_copy
+from .copies import is_there, make_copy, project_of, root_of, territory, why_no_copy
 from .events import (
     ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, STARTING, UNANSWERED, WAITING, WORKING,
     append, checked, conversation_after, critical_reason, default_log_dir, state_after,
@@ -111,6 +111,7 @@ class Choice:
     error: str = ""  # what was wrong with the command you typed
     others: list[str] | None = None  # the names of the agents that are there, once there is a need to ask
     problem: str = ""  # why it cannot be an isolated copy, if it cannot
+    root: str = ""  # the project it is in, which is what has a mode
 
 
 class Agent:
@@ -127,6 +128,7 @@ class Agent:
         self.copying = copy
         self.name = default_name(folder)
         self.named = False  # whether you chose the name
+        self.safe = False  # whether its commands can only write in the project. It lasts until it ends
         self.session = session  # the conversation it is in, once there is one to resume
         self.state = STARTING if provider.watched else NOT_WATCHED if provider.agent else OPEN
         self.log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.id}.jsonl"
@@ -162,7 +164,11 @@ class Agent:
                 "terminal": not self.provider.agent, "usage": self.provider.usage, "spent": self.spent,
                 "folder": shown_path(self.folder), "state": state,
                 "copy": "new" if self.copying else "yes" if project_of(self.folder) else "",
-                "notice": self.notice, "dangers": [danger | {"agent": self.name} for danger in self.dangers.values()]}
+                "mode": self.mode(), "notice": self.notice, "dangers": [danger | {"agent": self.name} for danger in self.dangers.values()]}
+
+    def mode(self) -> str:
+        """Nothing if it is not known, because whatever says so may not have reached the agent."""
+        return "" if not self.provider.watched or self.state == NOT_WATCHED else "safe" if self.safe else "standard"
 
     def why_waiting(self) -> str:
         return ASKING if self.asked else FAILED if self.state == FAILED else FINISHED if self.finished and self.state == IDLE else ""
@@ -263,6 +269,7 @@ class Hub:
     def add(self, folder: Path, session: str = "", name: str = "", copy: bool = False,
             provider: Provider = CLAUDE) -> Agent:
         agent = Agent(folder, self.log_dir, session, copy, provider)
+        agent.safe = self._is_safe(agent)
         with self._lock:
             agent.name = self._free(name or agent.name)
             self.agents[agent.id] = agent
@@ -271,13 +278,26 @@ class Hub:
                 self._save()  # no event will say that there is something to keep
         return agent
 
+    def _is_safe(self, agent: Agent) -> bool:
+        return agent.provider.can_be_safe and root_of(agent.folder) not in self._saved.standard()
+
+    def set_safe(self, choice_id: str, safe: object) -> None:
+        """Say how agents open from now on in the project of a folder that you are opening."""
+        with self._lock:
+            choice = self.choices.get(choice_id)
+            if choice is None or not isinstance(safe, bool):
+                return
+            others = [one for one in self._saved.standard() if one != choice.root]
+            self._saved.save_standard(others if safe else [*others, choice.root])
+            self.send("choices", choices=self._describe_choices())
+
     def _free(self, name: str) -> str:
         """The name, changed if needed so that no two agents or offers look the same."""
         return unique(name, [one.name for one in (*self.agents.values(), *self.offers.values())])
 
     def open(self, folder: Path) -> None:
         """Ask with which agent to open a folder. It is asked every time."""
-        choice = Choice(folder, installed(self._environment()))  # it can be slow
+        choice = Choice(folder, installed(self._environment()), root=root_of(folder))  # it can be slow
         with self._lock:
             self.choices[uuid.uuid4().hex[:8]] = choice
             self.send("choices", choices=self._describe_choices())
@@ -417,7 +437,8 @@ class Hub:
     def _describe_choices(self) -> list[dict]:
         return [{"id": id, "folder": shown_path(choice.folder), "others": choice.others, "problem": choice.problem,
                  "error": choice.error, "provider": choice.provider.name if choice.provider else "",
-                 "providers": [{"id": one.id, "name": one.name, "watched": one.watched} for one in choice.providers]}
+                 "providers": [{"id": one.id, "name": one.name, "watched": one.watched, "safe": one.can_be_safe} for one in choice.providers],
+                 "safe": choice.root not in self._saved.standard()}
                 for id, choice in self.choices.items()]
 
     def _save(self) -> None:
@@ -499,7 +520,7 @@ class Hub:
                 return
             # The name of the copy is only ours: nothing from you or from the folder is in it.
             copy = f"briareo-{agent.id}" if agent.copying else ""
-            argv = self.command or agent.provider.launch(self._listener.address, agent.session, copy)
+            argv = self.command or agent.provider.launch(self._listener.address, agent.session, copy, agent.safe)
             agent.launched = time.monotonic()
             agent.process = PtyProcess(
                 argv, str(agent.folder), agent.provider.environment(self._listener.address, env), *agent.size,
@@ -884,7 +905,7 @@ class Hub:
             self._saved.save_warned(self._saved.warned() | {limit: [level, resets]})
             self.on_usage(limit, level, resets)
 
-    def _follow_terminal(self, agent: Agent, event: dict) -> bool:
+    def _follow_terminal(self, agent: Agent, event: dict, question: Question) -> bool:
         """Notice the agent that you open in a terminal. Returns whether the event is still to be handled."""
         name = event.get("event")
         if agent.state == EXITED:
@@ -901,6 +922,7 @@ class Hub:
                 if not agent.named:
                     agent.name = ""  # it does not get in its own way
                     agent.name = self._free(default_name(agent.folder))
+            agent.safe = question.safe = event.get("watched") is True and self._is_safe(agent)
         elif name == END and agent.provider.agent:
             self._refuse(agent)
             agent.provider, agent.session, agent.finished, agent.notice = agent.shell, "", False, None
@@ -917,7 +939,7 @@ class Hub:
         return False
 
     def _handle(self, agent: Agent, event: dict, question: Question) -> None:
-        if agent.shell and not self._follow_terminal(agent, event) or agent.state == EXITED:
+        if agent.shell and not self._follow_terminal(agent, event, question) or agent.state == EXITED:
             return
         new, subagent, name = None, event.get("subagent", ""), event.get("event")
         if name == "PreToolUse" and (reason := critical_reason(event)):

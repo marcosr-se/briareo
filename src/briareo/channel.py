@@ -39,6 +39,7 @@ class Line:
     """An open conversation with Briareo, about one event."""
 
     def __init__(self, address: str, patience: float | None = None) -> None:
+        self.safe = True  # how Briareo says that an agent has to open, once it has been told of one
         who, _, path = address.partition(":")
         try:
             self._briareo = Process.read(who)
@@ -104,6 +105,7 @@ class Line:
             raise Refused("Briareo did not listen.") from None
         if said.get("said") not in ("noted", "asking"):
             raise Refused(str(said.get("why") or "Briareo did not accept it."))
+        self.safe = said.get("safe") is not False
         return said["said"] == "asking"
 
     def answer(self, timeout: float) -> str:

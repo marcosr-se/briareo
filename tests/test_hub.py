@@ -1677,3 +1677,84 @@ def test_opencode_is_watched_through_its_own_words(hub, tmp_path):
     until(lambda: agent.state == NOT_WATCHED)
     say("SessionStart")
     until(lambda: agent.state == IDLE)
+
+
+def modes(hub):
+    return [agent["mode"] for agent in hub.snapshot()["agents"]]
+
+
+def test_an_agent_is_safe_unless_you_say_otherwise_for_its_folder(reopened, folders):
+    hub = reopened
+    hub.open(folders[0])
+    id = next(iter(hub.choices))
+    seen = hub.snapshot()["choices"][0]
+    assert seen["safe"] is True and {one["id"]: one["safe"] for one in seen["providers"]}["claude"] is True
+    hub.set_safe(id, False)
+    assert hub.snapshot()["choices"][0]["safe"] is False
+    hub.set_safe("other", True)
+    hub.pick(id, "claude")
+    open_with(hub, folders[1])
+    assert modes(hub) == ["standard", "safe"]
+    for agent, safe in zip(list(hub.agents.values()), (False, True)):
+        argv = agent.provider.launch("address", safe=agent.safe)
+        assert ("sandbox" in json.loads(argv[2])) is safe
+    # It is for the folder, so also for whatever is opened in it later.
+    for offer in list(hub.offers):
+        hub.resume(offer)
+    assert sorted(modes(hub)) == ["safe", "safe", "standard", "standard"]
+
+
+def test_a_running_agent_goes_on_as_it_was_opened(hub, folders):
+    agent = hub.add(folders[0])
+    hub.open(folders[0])
+    hub.set_safe(next(iter(hub.choices)), False)
+    assert modes(hub) == ["safe"] and hub.add(folders[0]).safe is False
+    assert agent.safe is True
+
+
+def test_a_project_has_one_mode_with_its_folders_and_copies(hub, project):
+    (project / "sub").mkdir(exist_ok=True)
+    copy = project / ".claude" / "worktrees" / "briareo-1"
+    copy.mkdir(parents=True)
+    hub.open(project)
+    hub.set_safe(next(iter(hub.choices)), False)
+    assert [hub.add(place).safe for place in (project, project / "sub", copy)] == [False] * 3
+
+
+def test_what_cannot_be_safe_says_so(hub, folders):
+    for provider in ("opencode", "codex"):
+        hub.add(folders[0], provider=named(provider))
+    assert modes(hub) == ["standard", ""]  # of the other one it is already said that nothing is known
+
+
+def test_the_mode_lasts_until_the_next_run(tmp_path, folders):
+    first = Hub(tmp_path / "log", ["sh"])
+    first.open(folders[0])
+    first.set_safe(next(iter(first.choices)), False)
+    first.close_all()
+    again = Hub(tmp_path / "log", ["sh"])
+    assert [again.add(folder).safe for folder in folders] == [False, True]
+    again.open(folders[0])
+    again.set_safe(next(iter(again.choices)), True)
+    assert again.add(folders[0]).safe
+    again.close_all()
+
+
+def test_an_agent_typed_in_a_terminal_has_the_mode_of_its_folder(hub, own_terminal, tmp_path, monkeypatch):
+    agent = own_terminal
+    for safe in (True, False):
+        place = tmp_path / f"place {safe}"
+        place.mkdir()
+        if not safe:
+            hub.open(place)
+            hub.set_safe(next(iter(hub.choices)), False)
+        (tmp_path / "args").unlink(missing_ok=True)
+        hub.write(agent.id, f"cd '{place}' && claude\n")
+        until((tmp_path / "args").exists)
+        until(lambda: agent.state == STARTING)
+        until(lambda: (tmp_path / "args").read_text())
+        assert ("sandbox" in json.loads((tmp_path / "args").read_text().splitlines()[1])) is safe
+        assert modes(hub) == ["safe" if safe else "standard"]
+        hub.write(agent.id, "\n")
+        until(lambda: agent.state == "open")
+        assert modes(hub) == [""]

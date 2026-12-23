@@ -37,7 +37,7 @@ window.pywebview = { api: new Proxy({}, { get: (_, name) => answers[name] ?? (as
 
 def info(id, **more):
     return {"id": id, "name": id, "provider": "Claude Code", "watched": True, "terminal": False, "folder": f"~/{id}",
-            "state": "idle", "copy": "", "notice": None, "dangers": [], "usage": "plan", "spent": None} | more
+            "state": "idle", "copy": "", "mode": "", "notice": None, "dangers": [], "usage": "plan", "spent": None} | more
 
 
 def spin(done, seconds=10):
@@ -469,3 +469,28 @@ def test_the_usage_is_that_of_the_agent_in_front(page):
     assert "Codex doesn't tell" in it.text("#usage-empty") and not it.shown("#usage-session")
     it.js("void show('t')")
     assert not it.shown("#usage")
+
+
+def test_the_picker_says_what_safe_mode_does_and_changes_it(page):
+    providers = [{"id": "claude", "name": "Claude Code", "watched": True, "safe": True}, {"id": "opencode", "name": "OpenCode", "watched": True, "safe": False}]
+    choice = {"id": "c", "folder": "~/api", "others": None, "provider": "", "problem": "", "error": "", "safe": True, "providers": providers}
+    it = page(choices=[choice])
+    assert it.shown("#mode") and "only change files in this project" in it.text("#mode")
+    assert it.js("$('set-safe').getAttribute('aria-checked')") == "true"
+    assert "No safe mode" in it.js("$('picker-list').children[1].textContent") and "No safe mode" not in it.js("$('picker-list').firstChild.textContent")
+    it.click("#set-safe")
+    assert it.calls("safe") == [["c", False]]
+    it.receive("choices", choices=[choice | {"safe": False}])
+    assert "off for this folder" in it.text("#mode") and "any of your files" in it.text("#mode")
+    assert it.js("$('set-safe').getAttribute('aria-checked')") == "false" and it.js("$('mode').classList.contains('off')")
+    it.click("#set-safe")
+    assert it.calls("safe")[-1] == ["c", True]
+    it.receive("choices", choices=[choice | {"id": "d", "providers": providers[1:]}])
+    assert not it.shown("#mode")
+
+
+def test_the_mode_is_next_to_the_name(page):
+    it = page(info("api", mode="safe"), info("web", mode="standard"), info("mine", mode="", watched=False))
+    for id, text in (("api", "Safe"), ("web", "Standard"), ("mine", "")):
+        it.js(f"void show({id!r})")
+        assert it.text("#safe") == text and it.shown("#safe") is bool(text)

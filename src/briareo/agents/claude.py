@@ -214,6 +214,7 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
 
 
 class ClaudeCode(Provider):
+    can_be_safe = True
     watched = True
     copies = (".claude", "worktrees")
     usage = "plan"
@@ -226,8 +227,10 @@ class ClaudeCode(Provider):
     def problem(self, env: dict[str, str]) -> str | None:
         return claude_problem(env)
 
-    def launch(self, address: str, session: str = "", copy: str = "") -> list[str]:
-        return ["claude", "--settings", settings_for(address, bool(copy)),
+    def launch(self, address: str, session: str = "", copy: str = "", safe: bool = False) -> list[str]:
+        if safe:
+            safe_caches().mkdir(parents=True, exist_ok=True)  # from the sandbox it could not
+        return ["claude", "--settings", settings_for(address, bool(copy), safe),
                 *(["--worktree", copy] if copy else []), *(["--resume", session] if session else [])]
 
     def valid_session(self, value: object) -> str:

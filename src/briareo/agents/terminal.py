@@ -12,7 +12,7 @@ import sys
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-from ..channel import Refused, say
+from ..channel import Line, Refused, say
 from ..events import BEGIN, END, own_command
 from .base import Provider
 
@@ -22,7 +22,7 @@ FILES = Path(__file__).parent.parent / "shell"
 class Shell(Provider):
     agent = False
 
-    def launch(self, address: str, session: str = "", copy: str = "") -> list[str]:
+    def launch(self, address: str, session: str = "", copy: str = "", safe: bool = False) -> list[str]:
         shell = self.argv[0]
         if os.path.basename(shell) == "bash":
             return [shell, "--init-file", str(FILES / "bashrc"), "-i"]
@@ -53,8 +53,11 @@ def begin(provider: Provider, address: str, args: Sequence[str] = ()) -> None:
     watched = provider.watched and provider.typed(args)
     env = dict(os.environ)
     problem = provider.problem(env) if watched else None
+    safe = True
     try:
-        say(address, {"event": BEGIN, "provider": provider.id, "cwd": os.getcwd(), "watched": watched and not problem})
+        with Line(address) as line:
+            line.tell({"event": BEGIN, "provider": provider.id, "cwd": os.getcwd(), "watched": watched and not problem})
+            safe = line.safe
     except Refused as error:
         # It still opens with what Briareo needs, so if it cannot be watched it does not run anything.
         print(error, file=sys.stderr)
@@ -62,7 +65,7 @@ def begin(provider: Provider, address: str, args: Sequence[str] = ()) -> None:
         print(f"Briareo can't watch it. {problem}", file=sys.stderr)
     elif watched:
         more = [f"{name}={value}" for name, value in provider.environment(address, env).items() if env.get(name) != value]
-        print(shlex.join([*(["env", *more] if more else []), *provider.launch(address)]))
+        print(shlex.join([*(["env", *more] if more else []), *provider.launch(address, safe=safe and provider.can_be_safe)]))
 
 
 def end(address: str) -> None:

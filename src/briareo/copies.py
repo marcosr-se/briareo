@@ -56,6 +56,12 @@ def _root(folder: Path) -> Path | None:
     return next((place for place in (folder, *folder.parents) if os.path.lexists(place / ".git")), None)
 
 
+def root_of(folder: Path) -> str:
+    """The path of the project that a folder is in, the same for all its folders and copies."""
+    folder = Path(os.path.realpath(project_of(folder) or folder))
+    return str(_root(folder) or folder)
+
+
 def territory(folder: Path) -> object:
     """Two agents can overwrite each other's work if this is the same for both.
 

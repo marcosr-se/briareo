@@ -18,6 +18,7 @@ from .names import clean
 
 MAX_SIZE = 1_000_000
 MAX_CONVERSATIONS = 50
+MAX_STANDARD = 500
 # What you can choose, with what is right for each one. The first value is where it starts.
 SETTINGS = {"font": (13, *range(10, 25)), "warn_usage": (True, False), "awake": (True, False)}
 
@@ -71,6 +72,9 @@ class Saved:
         chosen = found.get("settings")
         self._settings = {name: values[0] for name, values in SETTINGS.items()}
         self._settings |= {name: value for name, value in chosen.items() if is_setting(name, value)} if isinstance(chosen, dict) else {}
+        # The projects whose agents are not safe. What is wrong in it leaves them safe.
+        standard = found.get("standard")
+        self._standard = [one for one in standard if isinstance(one, str) and os.path.isabs(one)][-MAX_STANDARD:] if isinstance(standard, list) else []
         warned = found.get("warned")
         self._warned = {name: [float(number) for number in pair] for name, pair in warned.items()
                         if isinstance(pair, list) and len(pair) == 2 and all(type(number) in (int, float) for number in pair)
@@ -95,6 +99,14 @@ class Saved:
     def warned(self) -> dict[str, list[float]]:
         """The highest warning you have had about each limit, and when that limit resets."""
         return dict(self._warned)
+
+    def standard(self) -> list[str]:
+        """The projects where you have turned safe mode off."""
+        return list(self._standard)
+
+    def save_standard(self, projects: list[str]) -> None:
+        self._standard = list(projects)[-MAX_STANDARD:]
+        self._write()
 
     def _read(self) -> dict:
         try:
@@ -125,7 +137,7 @@ class Saved:
 
     def _write(self) -> None:
         agents = [one._asdict() | {"folder": str(one.folder)} for one in self._conversations]
-        data = {"agents": agents, "quiet": self._quiet, "settings": self._settings, "warned": self._warned}
+        data = {"agents": agents, "quiet": self._quiet, "settings": self._settings, "warned": self._warned, "standard": self._standard}
         if self._lock is None or data == self._written:
             return
         temporary = self.path.with_suffix(".tmp")

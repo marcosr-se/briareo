@@ -30,6 +30,8 @@ class Provider:
     agent = True
     # Whether Briareo sees what it runs and can stop it.
     watched = False
+    # Whether it can keep its commands from writing out of the project.
+    can_be_safe = False
     # Where it keeps its isolated copies inside a project, if it makes them itself. If not, Briareo does.
     copies = ()
     # What you type in its terminal to answer when it asks for permission.
@@ -46,7 +48,7 @@ class Provider:
             return f"{self.name} was not found. Install it and open it again."
         return None if os.path.isfile(self.argv[0]) else f"{self.name} is no longer in {self.argv[0]}."
 
-    def launch(self, address: str, session: str = "", copy: str = "") -> list[str]:
+    def launch(self, address: str, session: str = "", copy: str = "", safe: bool = False) -> list[str]:
         """The command that starts it, resumes a session or works in a new copy with that name.
 
         The address is where what Briareo leaves inside it has to call.

@@ -35,6 +35,7 @@ class Question:
     def __init__(self, loop: asyncio.AbstractEventLoop, asker: list[Process]) -> None:
         self.id = secrets.token_hex(8)
         self.asker = asker  # who asks and its ancestors
+        self.safe: bool | None = None  # how the agent that is about to open has to do it
         self._loop, self._answer = loop, loop.create_future()
 
     def answer(self, allow: bool) -> None:
@@ -220,7 +221,7 @@ class Listener:
             except Refused as error:
                 say(why=str(error))
                 return
-            say(said="asking" if waits else "noted")
+            say(said="asking" if waits else "noted", **({} if question.safe is None else {"safe": question.safe}))
         finally:
             if task in talking:
                 talking.remove(task)

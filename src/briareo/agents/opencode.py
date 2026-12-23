@@ -117,7 +117,7 @@ class OpenCode(Provider):
             return f"Briareo could not read what you have in {CONFIG}, where it has to add its own."
         return None
 
-    def launch(self, address: str, session: str = "", copy: str = "") -> list[str]:
+    def launch(self, address: str, session: str = "", copy: str = "", safe: bool = False) -> list[str]:
         return ["opencode", "--standalone", *(["--session", session] if session else [])]
 
     def environment(self, address: str, env: dict[str, str]) -> dict[str, str]:

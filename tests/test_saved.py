@@ -152,3 +152,19 @@ def test_settings_last_and_what_is_wrong_is_ignored(tmp_path):
     (tmp_path / "state.json").write_text('{"settings": {"font": 900, "warn_usage": 0, "other": 1, "awake": false}, "warned": {"a": 1, "b": ["x", 2]}}')
     last = Saved(tmp_path)
     assert last.settings() == initial | {"awake": False} and last.warned() == {}
+
+
+@pytest.mark.parametrize("wrong", ["/a", 1, [1], ["a"], [None, "b/c"], {"/a": 1}])
+def test_folders_are_safe_unless_it_says_otherwise(tmp_path, wrong):
+    saved = Saved(tmp_path)
+    assert saved.standard() == []
+    saved.save_standard(["/a", "/b"])
+    saved.save_quiet(True)
+    saved.close()
+    again = Saved(tmp_path)
+    assert again.standard() == ["/a", "/b"]
+    again.close()
+    (tmp_path / "state.json").write_text(json.dumps({"standard": wrong}))
+    last = Saved(tmp_path)
+    assert last.standard() == []
+    last.close()

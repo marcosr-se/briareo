@@ -241,7 +241,11 @@ function render() {
   renderSend();
   renderUsage();
   if (agent) {
-    const { name, folder, copy, terminal } = agent.info;
+    const { name, folder, copy, terminal, mode } = agent.info;
+    $("safe").hidden = !mode;
+    $("safe").classList.toggle("off", mode === "standard");
+    $("safe").textContent = { safe: "Safe", standard: "Standard" }[mode] ?? "";
+    $("safe").title = mode === "safe" ? "Its commands can only change files in this project" : "Its commands can change any of your files";
     $("close").textContent = terminal ? "Close terminal" : "Close agent";
     if (!editing) $("name").value = name;
     $("folder").firstChild.textContent = $("folder").title = folder;
@@ -441,6 +445,17 @@ let picked = null;  // the folder that the list is for
 function blockWork() {
   $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden && $("options").hidden);
 }
+// Whether agents open safe in this project. It is kept as soon as you change it, also if you cancel.
+function renderMode({ id, safe, providers }) {
+  $("mode").hidden = !providers.some((one) => one.safe);
+  $("mode").classList.toggle("off", !safe);
+  const [title, note] = $("mode-text").children;
+  title.textContent = safe ? "Safe mode" : "Safe mode is off for this folder";
+  note.textContent = safe ? "Its commands can only change files in this project."
+    : "A command can change any of your files. Briareo still stops the dangerous ones it knows.";
+  $("set-safe").setAttribute("aria-checked", safe);
+  $("set-safe").onclick = () => call("safe", id, !safe);
+}
 function renderPicker() {
   // One question at a time, and a dangerous command goes before them.
   const open = Boolean(picking) && $("choice").hidden;
@@ -449,6 +464,7 @@ function renderPicker() {
   blockWork();
   if (!open) { picked = null; return; }
   $("picker-error").textContent = picking.error;
+  renderMode(picking);
   if (picked === picking.id) return;
   const { id, folder, providers } = picking;
   picked = id;
@@ -465,8 +481,8 @@ function renderPicker() {
     return button;
   };
   $("picker-list").replaceChildren(
-    ...providers.map(({ id: provider, name, watched }) => row(name,
-      watched ? "Briareo sees its commands and can stop them" : "Briareo can't see or stop its commands",
+    ...providers.map(({ id: provider, name, watched, safe }) => row(name,
+      watched ? `Briareo sees its commands and can stop them${safe ? "" : ". No safe mode"}` : "Briareo can't see or stop its commands",
       watched, () => call("pick", id, provider))),
     row("Other command…", "Type the program to open", false, () => { $("picker-form").hidden = false; $("picker-command").focus(); }),
     row("Terminal", "Your own shell. Agents that you open by name are noticed", null, () => call("pick", id, "terminal")));

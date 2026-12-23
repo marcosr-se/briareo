@@ -168,6 +168,9 @@ class Api:
     def pick(self, choice_id: str, provider_id: str, command: str = "") -> None:
         self._hub.pick(choice_id, provider_id, command)
 
+    def safe(self, choice_id: str, on: bool) -> None:
+        self._hub.set_safe(choice_id, on)
+
     def choose(self, choice_id: str, how: str) -> None:
         self._hub.choose(choice_id, how)
 
