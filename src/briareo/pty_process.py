@@ -15,17 +15,26 @@ import time
 import warnings
 from collections.abc import Callable
 
-from .processes import find
+from .processes import Process, find, left_by, signal_to
 
 REDRAW_PAUSE = 0.2
+GRACE = 3  # seconds that a program has to save its things and end by itself
+LAST_GRACE = 1  # and those that it leaves behind
+MARK = "BRIAREO_AGENT"
 WRITE_PAUSE = 0.2  # seconds between looks at whether a program that is not reading has ended
 
 
 class PtyProcess:
     def __init__(self, argv: list[str], cwd: str, env: dict[str, str], cols: int, rows: int,
-                 on_output: Callable[[bytes], None], on_exit: Callable[[int], None]) -> None:
+                 on_output: Callable[[bytes], None], on_exit: Callable[[int], None], mark: str = "") -> None:
+        """With a mark, closing it also ends what it left running."""
         self._on_output, self._on_exit = on_output, on_exit
         self._lock = threading.Lock()
+        self._mark = f"{MARK}={mark}" if mark else ""
+        self._ended = threading.Event()
+        self._cleaning: threading.Thread | None = None
+        if mark:
+            env = env | {MARK: mark}
         with warnings.catch_warnings():
             # The child calls exec straight away, so forking with threads is fine here.
             warnings.simplefilter("ignore", DeprecationWarning)
@@ -64,6 +73,7 @@ class PtyProcess:
             self._fd = None
             os.close(fd)
         _, status = os.waitpid(self.pid, 0)
+        self._ended.set()
         self._on_exit(os.waitstatus_to_exitcode(status))
 
     def resize(self, cols: int, rows: int) -> None:
@@ -99,11 +109,36 @@ class PtyProcess:
                 pass  # closed in the meantime, which the next turn will see
 
     def terminate(self) -> None:
-        """Close this process only: it is the one we started."""
+        """Ask it to end, and see to what it leaves in the background."""
         with self._lock:
+            if self._closing:
+                return
             self._closing = True
+        # Before it ends: later nothing would tell which were its own.
+        left = left_by(self.root, self._mark) if self._mark else set()
+        with self._lock:
             if self._fd is not None:
                 try:
                     os.killpg(self.pid, signal.SIGHUP)
                 except (ProcessLookupError, PermissionError):
                     pass
+        if self._mark:
+            # Closing an agent does not wait for it. Quitting does, with wait_closed().
+            self._cleaning = threading.Thread(target=self._clean, args=(left,), daemon=True)
+            self._cleaning.start()
+
+    def _clean(self, left: set[Process]) -> None:
+        self._ended.wait(GRACE)
+        left |= left_by(self.root, self._mark)
+        for process in left:
+            signal_to(process, signal.SIGTERM)
+        end = time.monotonic() + LAST_GRACE
+        while (left := {process for process in left if find(process.pid) == process}) and time.monotonic() < end:
+            time.sleep(0.05)
+        for process in left:
+            signal_to(process, signal.SIGKILL)
+
+    def wait_closed(self) -> None:
+        """Until nothing of it is left, after terminate()."""
+        if self._cleaning:
+            self._cleaning.join(GRACE + LAST_GRACE + 1)
