@@ -1056,7 +1056,7 @@ def test_the_same_programs_in_a_normal_day(command):
     assert CRITICAL not in [finding.level for finding in assess({"command": command}, "/Users/me/proj")]
 
 
-SECRET = "SENUELO9xK2"
+SECRET = "DECOY9xK2ab"
 
 
 @pytest.mark.parametrize("command", [command.replace("@@", SECRET) for command in (
