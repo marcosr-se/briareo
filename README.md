@@ -46,12 +46,14 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 | File | What it does |
 |---|---|
 | `window.py`, `web/` | The window, the Dock icon and the notifications, with pywebview and xterm.js |
-| `hub.py` | Starts the agents, follows their logs and passes on your answers |
+| `hub.py` | Starts the agents, hears what they do and passes on your answers |
+| `channel.py`, `listener.py` | The two ends of the way between an agent and Briareo, where each one checks who is at the other |
+| `processes.py` | Asks the system which process is which, and which one started it |
 | `mailbox.py` | Holds the warnings, the activity and the terminal output until the window takes them |
 | `pty_process.py` | Runs each agent in a pseudo-terminal |
-| `agents/` | The agents it can open. `claude.py` and `opencode.py` launch each one and have its hooks, which log every action and wait for your answer |
+| `agents/` | The agents it can open. `claude.py` and `opencode.py` launch each one and have its hooks, which tell Briareo every action and wait for your answer |
 | `opencode/` | The plugin that OpenCode loads to be watched |
-| `events.py` | The log of each agent, what its events mean and your answers, the same for any agent |
+| `events.py` | What the events of an agent mean and the log where they are kept, the same for any agent |
 | `saved.py` | Keeps the list of conversations to offer next time and your settings |
 | `awake.py` | Keeps the Mac from sleeping while an agent works |
 | `names.py` | Makes the names of the agents short, visible and different from each other |
@@ -83,6 +85,8 @@ Two agents share their files if they are in the same git repository, also throug
 - When Briareo makes a copy, git runs no hook or filter, so nothing of the project is executed. That is why files kept with Git LFS are only pointers in it, until you run `git lfs pull` there, and submodules are empty.
 - You may want `.claude/worktrees/` in your `.gitignore`, so that the copies are not listed as untracked files.
 
+The hooks talk to Briareo through a local socket that only your user can open, and each end asks macOS who is at the other one. An agent only takes an answer from the Briareo that opened it, and Briareo only listens to what runs inside its agents, so nothing that an agent runs can approve its own commands. If a hook cannot reach Briareo, or something else answers it, the tool does not run. The same happens in an agent that you send to the background, because it no longer runs inside Briareo: open it again to go on. What runs inside an agent can still send false events about that agent, but they cannot approve anything or take a warning away.
+
 What Briareo stores is in `~/.local/state/briareo`, readable only by you:
 
 - The log of each agent: its actions, the commands it ran and the folder it was in.
@@ -104,7 +108,7 @@ The rules read a command much as a shell would, without running anything: what c
 - Changing what runs by itself later: the startup files of your shell, `LaunchAgents`, git hooks and the settings of Claude Code. Also Briareo itself and what it stores.
 - Reading passwords from your keychain, or starting another agent with its permissions turned off.
 
-Other risky commands only get a warning, and so does a command that Briareo couldn't fully read. The rules catch the usual ways of writing each thing, but a command made to hide what it does can get past them. They don't look inside the scripts and programs that a command runs, unless that same command wrote them, and see only the most obvious in Python, JavaScript and other languages. They do not replace Claude Code's permissions or a sandbox, and a malicious program running under your user could forge an answer. The log hides the most recognisable credentials, but it cannot catch them all.
+Other risky commands only get a warning, and so does a command that Briareo couldn't fully read. The rules catch the usual ways of writing each thing, but a command made to hide what it does can get past them. They don't look inside the scripts and programs that a command runs, unless that same command wrote them, and see only the most obvious in Python, JavaScript and other languages. They do not replace Claude Code's permissions or a sandbox. The log hides the most recognisable credentials, but it cannot catch them all.
 
 ## Tests
 
