@@ -37,3 +37,6 @@ jobs:
           test -x dist/Briareo.app/Contents/MacOS/Briareo
           test -x dist/Briareo.app/Contents/MacOS/briareo-hook
           codesign --verify --deep --strict dist/Briareo.app
+          for program in Briareo briareo-hook; do
+            codesign --display --verbose dist/Briareo.app/Contents/MacOS/$program 2>&1 | grep -q 'flags=.*runtime'
+          done
