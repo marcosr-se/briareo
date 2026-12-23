@@ -3,6 +3,7 @@ import socket
 import subprocess
 import sys
 
+from briareo import processes
 from briareo.processes import Process, find, lineage, program, speaker
 
 
@@ -44,3 +45,10 @@ def test_the_speaker_is_who_holds_the_other_end_and_not_who_opened_it():
     assert speaker(ours) is None  # it is no longer there, whatever its number is now
     theirs.close()
     assert speaker(ours) is None
+
+
+def test_a_parent_that_ends_while_it_is_looked_at_is_not_believed(monkeypatch):
+    child, other = Process(10, 5), Process(9, 9)
+    looks = {10: [(child, 9), (child, 1)], 9: [(other, 1)]}  # its parent ended, and that number is now of another one
+    monkeypatch.setattr(processes, "_look", lambda pid: looks[pid].pop(0))
+    assert lineage(child) == [child]

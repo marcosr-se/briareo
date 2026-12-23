@@ -213,6 +213,13 @@ def test_the_socket_is_put_back_in_its_place(agent):
     assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
 
 
+@pytest.mark.parametrize("said", ['{"event": {"event": "Stop"}}', '{"word": "x", "event": {"event": "Stop"}}', "[]", "7", "", "{", "[" * 9000])
+def test_only_who_knows_the_word_is_heard(agent, said):
+    before = agent.agent.state
+    agent.python(f"s, _ = talk(); s.sendall({said!r}.encode() + b'\\n'); s.recv(999)")()
+    assert agent.agent.state == before and not agent.agent.log.exists()
+
+
 def test_who_does_not_descend_from_an_agent_is_nobody(agent, hub):
     # Outside: the tests themselves, which are Briareo here.
     with socket.socket(socket.AF_UNIX) as stranger:
@@ -282,6 +289,7 @@ os.wait()
 ])
 def test_noise_does_not_delay_the_warnings_of_the_others(agent, hub, tmp_path, noise):
     other = Agent(hub, tmp_path / "two")
+    before = len(os.listdir("/dev/fd"))
     for _ in range(3):
         agent.python(noise)
     time.sleep(0.5)
@@ -289,7 +297,7 @@ def test_noise_does_not_delay_the_warnings_of_the_others(agent, hub, tmp_path, n
     said = other.hook()
     danger = other.danger()
     assert time.monotonic() - asked < 2
-    assert len(agent.agent.dangers) <= 20 and len(os.listdir("/dev/fd")) < 200
+    assert len(agent.agent.dangers) <= 20 and len(os.listdir("/dev/fd")) - before < 80
     began = time.monotonic()
     hub.snapshot()
     hub.decide(other.agent.id, danger, True)

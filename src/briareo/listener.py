@@ -25,7 +25,7 @@ from .processes import Process, find, lineage, speaker
 LONGEST_PATH = 100  # bytes. macOS allows 104, with the final zero
 TALK_TIME = 5  # seconds to say everything, once connected
 MOST_TALKING = 16  # connections of the same agent that have not said all yet
-BACKLOG = 32  # connections not looked at yet. The rest are told to try again
+BACKLOG = 16  # connections not looked at yet. The rest are told to try again
 CHECK_PAUSE = 1.0  # seconds between looks at whether the socket is still ours
 
 
@@ -130,6 +130,7 @@ class Listener:
                 task.cancel()
             self._loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
         finally:
+            self._socket.close()
             self._loop.close()
 
     def _bind(self) -> socket.socket:
