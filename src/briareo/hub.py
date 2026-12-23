@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import processes
-from .agents import CLAUDE, Provider, custom, find, find_program, installed, named, shell
+from .agents import CLAUDE, WATCHED, Provider, custom, find, find_program, installed, named, shell
 from .card import rows
 from .channel import Refused
 from .copies import is_there, make_copy, project_of, root_of, territory, why_no_copy
@@ -316,10 +316,23 @@ class Hub:
 
     def open(self, folder: Path) -> None:
         """Ask with which agent to open a folder. It is asked every time."""
-        choice = Choice(folder, installed(self._environment()), root=root_of(folder))  # it can be slow
+        found = installed(self._environment()) or installed(self._environment(again=True))
+        choice = Choice(folder, found, root=root_of(folder))  # it can be slow
         with self._lock:
             self.choices[uuid.uuid4().hex[:8]] = choice
             self.send("choices", choices=self._describe_choices())
+
+    def look_again(self, choice_id: str) -> None:
+        """See whether there is an agent now, for who had none and has just installed one."""
+        with self._lock:
+            choice = self.choices.get(choice_id)
+            if choice is None or choice.providers:
+                return
+        found = installed(self._environment(again=True))
+        with self._lock:
+            if found and self.choices.get(choice_id) is choice:
+                choice.providers = found
+                self.send("choices", choices=self._describe_choices())
 
     def open_terminal(self) -> None:
         """A terminal in your home, as any other app would open it."""
@@ -457,6 +470,8 @@ class Hub:
         return [{"id": id, "folder": shown_path(choice.folder), "others": choice.others, "problem": choice.problem,
                  "error": choice.error, "provider": choice.provider.name if choice.provider else "",
                  "providers": [{"id": one.id, "name": one.name, "watched": one.watched, "safe": one.can_be_safe} for one in choice.providers],
+                 # Only to who has none, because the others know already what an agent is.
+                 "missing": [] if choice.providers else [{"id": one.id, "name": one.name, "about": one.about, "install": one.install} for one in WATCHED],
                  "safe": choice.root not in self._saved.standard()}
                 for id, choice in self.choices.items()]
 
@@ -573,10 +588,13 @@ class Hub:
                 self.send("agent", agent=agent.describe())
         return True
 
-    def _environment(self) -> dict[str, str]:
-        """It can take seconds the first time, so never ask for it with the lock of the agents."""
+    def _environment(self, again: bool = False) -> dict[str, str]:
+        """It can take seconds the first time, so never ask for it with the lock of the agents.
+
+        It is kept, unless what you have just installed could be in a new place.
+        """
         with self._asking_shell:
-            if self._env is None:
+            if self._env is None or again:
                 self._env = agent_environment()
             return self._env
 

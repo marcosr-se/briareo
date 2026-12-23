@@ -37,6 +37,9 @@ class Provider:
     # What you type in its terminal to answer when it asks for permission.
     answers = frozenset()
 
+    # For who has no agent yet: what it is, how its maker says to install it, and where to read more.
+    about = install = website = ""
+
     # What it tells of its usage: "plan", how much of a subscription is used, "conversation",
     # what the one it is in has spent, or nothing.
     usage = ""

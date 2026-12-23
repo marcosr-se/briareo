@@ -14,6 +14,7 @@ from pathlib import Path
 
 import webview
 
+from .agents import WATCHED
 from .awake import Awake
 from .events import ASKING, FAILED, FINISHED
 from .hub import Hub, default_log_dir
@@ -187,6 +188,24 @@ class Api:
 
     def pick(self, choice_id: str, provider_id: str, command: str = "") -> None:
         self._hub.pick(choice_id, provider_id, command)
+
+    def look_again(self, choice_id: str) -> None:
+        self._hub.look_again(choice_id)
+
+    # The page only says which agent, so it can neither open any address nor copy any text.
+    def copy_install(self, provider_id: str) -> None:
+        import AppKit
+
+        if one := next((one for one in WATCHED if one.id == provider_id), None):
+            board = AppKit.NSPasteboard.generalPasteboard()
+            board.clearContents()
+            board.setString_forType_(one.install, AppKit.NSPasteboardTypeString)
+
+    def website(self, provider_id: str) -> None:
+        import AppKit
+
+        if one := next((one for one in WATCHED if one.id == provider_id), None):
+            AppKit.NSWorkspace.sharedWorkspace().openURL_(AppKit.NSURL.URLWithString_(one.website))
 
     def safe(self, choice_id: str, on: bool) -> None:
         self._hub.set_safe(choice_id, on)

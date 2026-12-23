@@ -479,6 +479,8 @@ let picked = null;  // the folder that the list is for
 function blockWork() {
   $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden && $("options").hidden);
 }
+// You may come back from installing one.
+window.addEventListener("focus", () => { if (picking && !picking.providers.length) call("look_again", picking.id); });
 // Whether agents open safe in this project. It is kept as soon as you change it, also if you cancel.
 function renderMode({ id, safe, providers }) {
   $("mode").hidden = !providers.some((one) => one.safe);
@@ -499,9 +501,27 @@ function renderPicker() {
   if (!open) { picked = null; return; }
   $("picker-error").textContent = picking.error;
   renderMode(picking);
-  if (picked === picking.id) return;
-  const { id, folder, providers } = picking;
-  picked = id;
+  const { id, folder, providers, missing = [] } = picking;
+  const list = `${id} ${providers.length}`;  // it is another one once you have installed an agent
+  if (picked === list) return;
+  picked = list;
+  $("picker-title").textContent = missing.length ? "You need an agent first" : "Which agent?";
+  $("missing").hidden = !missing.length;
+  $("missing-list").replaceChildren(...missing.map(({ id: provider, name, about, install }) => {
+    const box = document.createElement("div");
+    const [title, note, code, copy, site] = ["b", "small", "code", "button", "button"].map((tag) => document.createElement(tag));
+    title.textContent = name;
+    note.textContent = `${about} Briareo sees its commands and can stop them.`;
+    code.textContent = install;
+    copy.textContent = "Copy";
+    copy.setAttribute("aria-label", `Copy how to install ${name}`);
+    copy.onclick = () => { call("copy_install", provider); copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy"; }, 2000); };
+    site.textContent = "Website";
+    site.setAttribute("aria-label", `Website of ${name}`);
+    site.onclick = () => call("website", provider);
+    box.append(title, note, code, copy, site);
+    return box;
+  }));
   $("picker-folder").textContent = `It will work in ${folder}`;
   $("picker-form").hidden = true;
   $("picker-command").value = "";

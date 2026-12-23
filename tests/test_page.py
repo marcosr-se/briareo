@@ -645,3 +645,22 @@ def test_the_history_is_deleted_only_after_asking(page):
 @pytest.mark.parametrize("safe", [True, False])
 def test_a_danger_says_that_safe_mode_goes_on(page, safe):
     assert warned(page, "rm -rf ~", safe=safe).shown("#danger-safe") is safe
+
+
+def test_who_has_no_agent_is_told_how_to_get_one(page):
+    missing = [{"id": "claude", "name": "Claude Code", "about": "Made by Anthropic.", "install": "install claude"},
+               {"id": "opencode", "name": "OpenCode", "about": "Open source.", "install": "install <b>opencode</b>"}]
+    choice = {"id": "c", "folder": "~/api", "others": None, "provider": "", "problem": "", "error": "", "safe": True, "providers": [], "missing": missing}
+    it = page(choices=[choice])
+    assert it.shown("#missing") and it.text("#picker-title") == "You need an agent first"
+    assert it.js("[...document.querySelectorAll('#missing-list code')].map((one) => one.textContent)") == ["install claude", "install <b>opencode</b>"]
+    assert it.js("$('picker-list').children.length") == 2  # another command and your terminal are still there
+    it.js("void document.querySelectorAll('#missing-list button').forEach((one) => one.click())")
+    assert it.calls("copy_install") == [["claude"], ["opencode"]] and it.calls("website") == [["claude"], ["opencode"]]
+    it.js("void window.dispatchEvent(new Event('focus'))")
+    assert it.calls("look_again") == [["c"]]
+    found = choice | {"missing": [], "providers": [{"id": "claude", "name": "Claude Code", "watched": True, "safe": True}]}
+    it.receive("choices", choices=[found])
+    assert not it.shown("#missing") and it.text("#picker-title") == "Which agent?" and "Claude Code" in it.text("#picker-list")
+    it.js("void window.dispatchEvent(new Event('focus'))")
+    assert len(it.calls("look_again")) == 1

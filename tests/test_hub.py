@@ -1323,7 +1323,10 @@ def reopened_claude(tmp_path):
 
 def test_opening_a_folder_asks_the_shell_once_and_holds_nobody(tmp_path, folders, monkeypatch):
     asked, go_on = [], threading.Event()
-    monkeypatch.setattr(hub_module, "agent_environment", lambda: (asked.append(1), go_on.wait(5)) and {"PATH": "/usr/bin:/bin"})
+    # With an agent there, because with none it asks again in case you have just installed it.
+    (tmp_path / "claude").write_text("#!/bin/sh\n")
+    (tmp_path / "claude").chmod(0o755)
+    monkeypatch.setattr(hub_module, "agent_environment", lambda: (asked.append(1), go_on.wait(5)) and {"PATH": f"/usr/bin:/bin:{tmp_path}"})
     monkeypatch.setattr(claude_module, "claude_problem", lambda env: "no")
     hub = Hub(tmp_path / "log")
     agent = hub.add(folders[0])
@@ -1802,3 +1805,27 @@ def test_only_what_agents_leave_running_is_closed_with_them(tmp_path, monkeypatc
     for provider in (agents_module.custom("true", hub._env), agents_module.custom("true", hub._env), agents_module.shell(hub._env)):
         hub.start(hub.add(tmp_path, provider=provider).id, 80, 24)
     assert marks[0] and marks[1] and marks[0] != marks[1] and marks[2] == ""
+
+
+def test_an_agent_installed_meanwhile_is_found_without_opening_briareo_again(tmp_path, monkeypatch):
+    places = tmp_path / "bin"
+    monkeypatch.setattr("briareo.hub.agent_environment", lambda: {"PATH": str(places) if places.exists() else "/nowhere"})
+    hub = Hub(tmp_path / "log")
+    try:
+        hub.open(tmp_path)
+        id, choice = next(iter(hub.choices.items()))
+        shown = hub.snapshot()["choices"][0]
+        assert shown["providers"] == [] and [one["id"] for one in shown["missing"]] == ["claude", "opencode"]
+        assert all(one["about"] and one["install"] for one in shown["missing"])
+        hub.look_again(id)
+        assert choice.providers == []
+        places.mkdir()
+        (places / "claude").write_text("#!/bin/sh\n")
+        (places / "claude").chmod(0o755)
+        hub.look_again("another")
+        assert choice.providers == []
+        hub.look_again(id)
+        shown = hub.snapshot()["choices"][0]
+        assert [one["id"] for one in shown["providers"]] == ["claude"] and shown["missing"] == []
+    finally:
+        hub.close_all()

@@ -218,6 +218,9 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
 
 
 class ClaudeCode(Provider):
+    about = "Made by Anthropic. It needs an account."
+    install = "curl -fsSL https://claude.ai/install.sh | bash"
+    website = "https://code.claude.com/docs"
     can_be_safe = True
     watched = True
     copies = (".claude", "worktrees")

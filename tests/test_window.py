@@ -243,3 +243,23 @@ def test_the_files_of_others_are_those_that_were_checked():
     vendor = window.WEB / "vendor"
     said = dict(reversed(line.split("  ")) for line in (vendor / "SOURCES").read_text().splitlines() if "  " in line)
     assert said == {file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in vendor.iterdir() if file.name != "SOURCES"}
+
+
+def test_the_page_can_only_copy_and_open_what_briareo_knows(noted_api, monkeypatch):
+    opened, copied = [], []
+
+    class Workspace:
+        openURL_ = staticmethod(lambda url: opened.append(str(url)))
+
+    class Board:
+        clearContents = staticmethod(lambda: None)
+        setString_forType_ = staticmethod(lambda text, kind: copied.append(text))
+
+    import AppKit
+    monkeypatch.setattr(AppKit, "NSWorkspace", type("W", (), {"sharedWorkspace": staticmethod(Workspace)}))
+    monkeypatch.setattr(AppKit, "NSPasteboard", type("P", (), {"generalPasteboard": staticmethod(Board)}))
+    for id in ("claude", "opencode", "https://x.dev", None, ["claude"]):
+        noted_api[0].copy_install(id)
+        noted_api[0].website(id)
+    assert opened == ["https://code.claude.com/docs", "https://opencode.ai"]
+    assert copied == ["curl -fsSL https://claude.ai/install.sh | bash", "curl -fsSL https://opencode.ai/v2/install | bash"]

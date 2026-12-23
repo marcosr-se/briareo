@@ -108,6 +108,9 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
 
 
 class OpenCode(Provider):
+    about = "Open source, and works with models of many makers."
+    install = "curl -fsSL https://opencode.ai/v2/install | bash"
+    website = "https://opencode.ai"
     watched = True
     usage = "conversation"
 
