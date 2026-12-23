@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-windows="{{windows}}">
 <head>
 <meta charset="utf-8">
 <!-- pywebview needs unsafe-eval to make its functions, and xterm.js writes its own styles. -->
@@ -28,12 +28,12 @@
     <div class="meter" id="usage-week" hidden><span>Week</span><b></b><progress max="100" aria-label="Weekly usage"></progress><small></small></div>
   </section>
   </div>
-  <p id="quiet-note" hidden>No sound, bouncing or notifications. Warnings still show here and in the Dock icon.</p>
+  <p id="quiet-note" hidden>No sound, {{bouncing|flashing}} or notifications. Warnings still show here and in the {{Dock icon|taskbar}}.</p>
   <div id="foot">
-    <button id="terminal" title="New terminal (⇧⌘T), in your home folder"><span aria-hidden="true">+</span> New terminal</button>
-    <button id="new" title="New agent (⌘T)"><span aria-hidden="true">+</span> New agent</button>
-    <button id="settings" title="Settings (⌘,)">Settings</button>
-    <button id="quiet" role="switch" aria-checked="false" aria-describedby="quiet-note" title="Quiet (⌘D): no sound, bouncing or notifications. Warnings still show here and in the Dock icon.">Quiet<i></i></button>
+    <button id="terminal" title="New terminal ({{⇧⌘T|Ctrl+Shift+T}}), in your home folder"><span aria-hidden="true">+</span> New terminal</button>
+    <button id="new" title="New agent ({{⌘T|Ctrl+Shift+N}})"><span aria-hidden="true">+</span> New agent</button>
+    <button id="settings" title="Settings ({{⌘|Ctrl+}},)">Settings</button>
+    <button id="quiet" role="switch" aria-checked="false" aria-describedby="quiet-note" title="Quiet ({{⌘D|Ctrl+Shift+D}}): no sound, {{bouncing|flashing}} or notifications. Warnings still show here and in the {{Dock icon|taskbar}}.">Quiet<i></i></button>
   </div>
 </aside>
 <main>
@@ -41,7 +41,7 @@
     <div>
       <h2 id="picker-title">Which agent?</h2>
       <p id="picker-folder"></p>
-      <div id="missing" hidden><p>None was found on this Mac. Install one in a terminal and come back here: Briareo installs nothing by itself.</p><div id="missing-list"></div></div>
+      <div id="missing" hidden><p>None was found on this {{Mac|PC}}. Install one in a terminal and come back here: Briareo installs nothing by itself.</p><div id="missing-list"></div></div>
       <div id="picker-list"></div>
       <form id="picker-form" hidden><input id="picker-command" maxlength="1000" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Command to open" aria-describedby="picker-error" placeholder="program --option"><button class="primary">Open</button></form>
       <p id="picker-error" role="alert"></p>
@@ -59,10 +59,10 @@
     <div>
       <h2 id="options-title">Settings</h2>
       <ul>
-        <li><span><b id="font-title">Terminal text size</b><small>Also with ⌘+ and ⌘−. ⌘0 goes back to 13.</small></span><span id="font" role="group" aria-labelledby="font-title"><button id="font-less" aria-label="Smaller">−</button><output id="font-size"></output><button id="font-more" aria-label="Larger">+</button></span></li>
-        <li><span><b>Quiet</b><small>No sound, bouncing or notifications. Also with ⌘D.</small></span><button id="set-quiet" class="switch" role="switch" aria-label="Quiet"><i></i></button></li>
+        <li><span><b id="font-title">Terminal text size</b><small>Also with {{⌘+ and ⌘−. ⌘0|Ctrl and + or −. Ctrl+0}} goes back to 13.</small></span><span id="font" role="group" aria-labelledby="font-title"><button id="font-less" aria-label="Smaller">−</button><output id="font-size"></output><button id="font-more" aria-label="Larger">+</button></span></li>
+        <li><span><b>Quiet</b><small>No sound, {{bouncing|flashing}} or notifications. Also with {{⌘D|Ctrl+Shift+D}}.</small></span><button id="set-quiet" class="switch" role="switch" aria-label="Quiet"><i></i></button></li>
         <li><span><b>Warn when little usage is left</b><small>Once at 80% and once at 95% of the session and of the week.</small></span><button id="set-warn_usage" class="switch" role="switch" aria-label="Warn when little usage is left"><i></i></button></li>
-        <li><span><b>Keep the Mac awake while an agent works</b><small>Only when it is plugged in. Closing the lid still puts it to sleep.</small></span><button id="set-awake" class="switch" role="switch" aria-label="Keep the Mac awake while an agent works"><i></i></button></li>
+        <li><span><b>Keep the {{Mac|PC}} awake while an agent works</b><small>Only when it is plugged in. Closing the lid still puts it to sleep.</small></span><button id="set-awake" class="switch" role="switch" aria-label="Keep the {{Mac|PC}} awake while an agent works"><i></i></button></li>
         <li id="history"><span><b>History</b><small id="history-note"></small></span><button id="history-ask">Delete history</button><span id="history-sure" hidden><button id="history-cancel">Cancel</button><button id="history-delete">Delete</button></span></li>
       </ul>
       <div class="actions"><button id="options-done" class="primary">Done</button></div>
@@ -94,7 +94,7 @@
         <pre id="danger-command" tabindex="0" aria-label="The whole command"></pre>
         <p id="danger-why"></p>
         <p id="danger-safe" hidden>Safe mode stays on if you allow it, so it may still be stopped.</p>
-        <div class="actions"><button id="reject" class="primary">Reject</button><button id="allow">Allow</button><span id="danger-hint" role="status"></span><span id="danger-keys">⌘J to answer with the keyboard</span></div>
+        <div class="actions"><button id="reject" class="primary">Reject</button><button id="allow">Allow</button><span id="danger-hint" role="status"></span><span id="danger-keys">{{⌘J|Ctrl+Shift+J}} to answer with the keyboard</span></div>
       </div>
     </div>
     <div id="terminals"><p id="away" hidden>Everything is minimized. Click one on the left to bring it back.</p></div>

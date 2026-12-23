@@ -61,7 +61,7 @@ def spin(done, seconds=10):
 
 
 class Page:
-    def __init__(self, *agents, size=(1240, 780), **start):
+    def __init__(self, *agents, size=(1240, 780), windows=0, **start):
         start = {"page": 1, "agents": agents, "usage": {}, "offers": [], "choices": [], "quiet": False,
                  "settings": {"font": 13, "warn_usage": True, "awake": True}} | start
         AppKit.NSApplication.sharedApplication().setActivationPolicy_(2)  # neither a window nor an icon
@@ -70,7 +70,7 @@ class Page:
         self.guard = BrowserView.BrowserDelegate.alloc().init()
         self.view.setNavigationDelegate_(self.guard)
         self.view.setUIDelegate_(self.guard)
-        self.view.loadHTMLString_baseURL_(window.page("the-code"), None)
+        self.view.loadHTMLString_baseURL_(window.page("the-code", windows), None)
         self.until("typeof listen === 'function' && document.readyState === 'complete'")
         # The page does not call Briareo until it is told that it can.
         self.js(f"void (0, eval)({json.dumps(STANDIN.replace('START', json.dumps(start)))})")
@@ -783,3 +783,47 @@ def test_the_texts_and_the_edges_can_be_seen(page):
     assert contrast("getComputedStyle($('allow')).borderTopColor", "'rgb(29, 25, 18)'") >= 3
     assert contrast("getComputedStyle($('first')).borderTopColor", "'rgb(11, 19, 17)'") >= 3 or it.js("$('first').className") == "primary"
     assert float(it.js("getComputedStyle(document.querySelector('nav .exited')).opacity")) >= 0.85
+
+
+def test_on_windows_the_page_speaks_of_windows(page):
+    seen = [page(info("api"), windows=build).js("document.documentElement.outerHTML") for build in (0, 26100)]
+    mac, windows = [html[:html.index("<style>")] + html[html.index("</style>"):html.rindex("<script")] for html in seen]
+    assert not [word for word in ("⌘", "⇧", " Mac", "Dock", "bouncing") if word in windows]
+    assert not [word for word in ("Ctrl", " PC", "taskbar", "flashing") if word in mac]
+    assert "{{" not in windows + mac
+
+
+KEY = "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, cancelable: true, ctrlKey: true, %s}))"
+
+
+@pytest.mark.parametrize("key, call", [
+    ("shiftKey: true, key: 'T', code: 'KeyT'", ["terminal"]), ("shiftKey: true, key: 'N', code: 'KeyN'", ["choose_folder"]),
+    ("shiftKey: true, key: 'D', code: 'KeyD'", ["quiet", True]), ("key: '+', code: 'BracketRight'", ["set", "font", 14]),
+    # These are for the terminals, or write a character.
+    ("key: 't', code: 'KeyT'", None), ("key: 'd', code: 'KeyD'", None), ("key: 'j', code: 'KeyJ'", None),
+    ("altKey: true, key: '@', code: 'Digit2'", None), ("altKey: true, shiftKey: true, key: 'T', code: 'KeyT'", None)])
+def test_the_keys_of_windows(page, key, call):
+    it = page(info("api"), windows=26100)
+    it.js("void (calls.length = 0)")
+    it.js(f"void {KEY % key}")
+    it.wait(0.1)
+    calls = [one for one in it.js("calls") if one[0] not in ("look", "resize", "start", "write")]
+    assert calls == ([call] if call else [])
+
+
+def test_on_windows_ctrl_c_copies_only_what_is_selected(page):
+    it = page(info("api"), windows=26100)
+    it.js("void (window.copied = 0, document.execCommand = () => ++copied, agents.get('api').term.write('hello'))")
+    it.wait(0.1)
+    press = lambda more: it.js(f"void {KEY % more}")
+    c = "key: 'c', code: 'KeyC', keyCode: 67"
+    it.js("void (calls.length = 0, agents.get('api').term.focus())")
+    press(c)
+    it.until("calls.some(([name, , text]) => name === 'write' && text === '\\x03')")
+    it.js("void (calls.length = 0, agents.get('api').term.selectAll())")
+    press(c)
+    it.wait(0.1)
+    assert it.js("[copied, agents.get('api').term.hasSelection(), calls.filter(([name]) => name === 'write')]") == [1, False, []]
+    press("key: 'v', code: 'KeyV', keyCode: 86")  # the paste of the page brings it
+    it.wait(0.1)
+    assert it.js("calls.filter(([name]) => name === 'write')") == []

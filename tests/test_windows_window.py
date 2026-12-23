@@ -1,0 +1,123 @@
+"""The real window on Windows, with its real page. The other systems skip it."""
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+if sys.platform != "win32":
+    pytest.skip("only for Windows", allow_module_level=True)
+
+SCRIPT = r"""
+import ctypes, json, os, sys, time, traceback
+from pathlib import Path
+from briareo import window
+from briareo.windows import window as native
+
+window.default_log_dir = lambda: Path(sys.argv[1])
+said = {}
+user = ctypes.WinDLL("user32")
+
+def until(condition, timeout=20):
+    end = time.monotonic() + timeout
+    while not (found := condition()):
+        if time.monotonic() > end:
+            raise TimeoutError
+        time.sleep(0.05)
+    return found
+
+def here(what):
+    from System import Func, Object
+    return native._it.form.Invoke(Func[Object](what))
+
+def check(page, api):
+    try:
+        steps(page, api)
+    except BaseException:
+        said["error"] = traceback.format_exc()
+    Path(sys.argv[2]).write_text(json.dumps(said), "utf-8")
+    os._exit(0)
+
+def steps(page, api):
+    js = page.evaluate_js
+    until(lambda: page.events.loaded.is_set() and js("connected"))
+    until(lambda: native._it.tray is not None)
+    said["summary"] = js("document.querySelector('#summary').textContent")
+    said["build"] = js("WINDOWS")
+    said["font"] = js("getComputedStyle(document.body).fontFamily")
+    # Nothing takes the place of the page.
+    js("location.href = 'https://example.com/'")
+    js("window.open('https://example.com/')")
+    js("const frame = document.createElement('iframe'); frame.src = 'https://example.com/'; document.body.append(frame)")
+    js("location.reload()")
+    time.sleep(1.5)
+    said["still"] = js("connected")
+    said["no code"] = js("window.pywebview.api.call('no', 'terminal', []); 1")
+    # A terminal, from the page to the shell and back.
+    js("openTerminal()")
+    until(lambda: js("agents.size") == 1)
+    text = lambda: js("(() => { const b = [...agents.values()][0].term.buffer.active; let t = ''; for (let i = 0; i < b.length; i++) t += b.getLine(i).translateToString(true) + '\\n'; return t; })()")
+    until(lambda: ">" in text(), 40)
+    js("[...agents.values()][0].term.paste('echo (6*7)\\r')")
+    until(lambda: "\n42" in text(), 40)
+    said["terminal"] = True
+    # A danger, with the window put away.
+    form = native._it.form
+    said["closed"] = here(lambda: form.Close())
+    until(lambda: not here(lambda: form.Visible))
+    said["alive"] = js("connected")
+    front = user.GetForegroundWindow()
+    api._alarm(1, {"agent": "a", "why": "why"})
+    until(lambda: here(lambda: form.Visible))
+    said["minimized"] = str(here(lambda: form.WindowState))
+    said["front is the same"] = user.GetForegroundWindow() == front
+    said["tray"] = here(lambda: native._it.tray.Text)
+    said["badge"] = here(lambda: native._badge(native._handle(), native._icon("alert.ico").Handle.ToInt64()))
+    api._alarm(0, None)
+    until(lambda: here(lambda: native._it.tray.Text) == "Briareo")
+    # Another Briareo only brings this one.
+    said["another"] = native.another_is_open(Path(sys.argv[1]))
+    until(lambda: str(here(lambda: form.WindowState)) == "Normal")
+    api.copy_install("claude")
+    time.sleep(0.5)
+    from System.Windows.Forms import Clipboard
+    said["copied"] = here(lambda: Clipboard.GetText())
+
+window.run([], check)
+"""
+
+
+@pytest.fixture(scope="module")
+def said(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("window")
+    (folder / "state").mkdir()
+    (folder / "it.py").write_text(SCRIPT, "utf-8")
+    done = subprocess.run([sys.executable, "-X", "utf8", str(folder / "it.py"), str(folder / "state"), str(folder / "said.json")],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=150,
+                          env=os.environ | {"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER": "C:\\nothing"})
+    print(done.stdout[-3000:], done.stderr[-3000:])
+    said = json.loads((folder / "said.json").read_text("utf-8"))
+    print(said)
+    assert "error" not in said, said["error"]
+    return said
+
+
+def test_the_page_opens_and_nothing_takes_its_place(said):
+    assert said["summary"] != "Connecting…" and said["still"] is True
+    assert said["build"] == sys.getwindowsversion().build and "Segoe UI" in said["font"]
+
+
+def test_a_terminal_works_from_the_page(said):
+    assert said["terminal"]
+
+
+def test_closing_puts_it_away_and_a_danger_brings_its_button_back(said):
+    assert said["alive"] is True and said["minimized"] == "Minimized" and said["front is the same"]
+    assert said["tray"] == "Briareo: something needs you" and said["badge"] is True
+
+
+def test_there_is_only_one_and_it_copies(said):
+    assert said["another"] is True
+    assert said["copied"] == "irm https://claude.ai/install.ps1 | iex"

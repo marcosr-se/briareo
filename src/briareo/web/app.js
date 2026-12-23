@@ -6,6 +6,7 @@ let shown = null;  // the warning on screen: {agent, id}
 let connected = false;  // whether what the page shows is up to date
 let page = null;  // the number Briareo gave to this load of the page
 
+const WINDOWS = Number(document.documentElement.dataset.windows);  // its version, or 0 on a Mac
 const CODE = "{{code}}";  // Briareo only answers to the page that has it
 const ask = (name, ...args) => window.pywebview.api.call(CODE, name, args);
 const pause = (time) => new Promise((resolve) => setTimeout(resolve, time));
@@ -59,7 +60,7 @@ function add(info) {
   box.append(head, unwatched, notice, screen);
   box.addEventListener("focusin", () => focusOn(info.id));
   $("terminals").append(box);
-  const term = new Terminal({ theme: THEME, fontFamily: "Menlo, monospace", fontSize: settings.font, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false, macOptionClickForcesSelection: true,
+  const term = new Terminal({ theme: THEME, fontFamily: 'Menlo, "Cascadia Mono", Consolas, monospace', ...(WINDOWS && { windowsPty: { backend: "conpty", buildNumber: WINDOWS } }), fontSize: settings.font, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false, macOptionClickForcesSelection: true,
     linkHandler: { activate() {} } });  // an agent can write any link
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -77,10 +78,32 @@ function add(info) {
   term.onData((data) => callInOrder(agent, "write", data));
   term.onBinary((data) => callInOrder(agent, "write", data));
   term.onResize(({ cols, rows }) => callInOrder(agent, "resize", cols, rows));
-  term.attachCustomKeyEventHandler((event) => !event.metaKey);
+  term.attachCustomKeyEventHandler((event) => (WINDOWS ? keyOfWindows(term, event) : !event.metaKey));
   callInOrder(agent, "start", term.cols, term.rows);
   feed(agent);
   if (!editing) term.focus();
+}
+
+// The shortcuts of Briareo on Windows. Ctrl alone belongs to the terminals, and with Alt it is
+// how some keyboards write @ or |. It gives which one it is, or nothing.
+function shortcut(event) {
+  if (!WINDOWS) return event.metaKey ? { t: event.shiftKey ? "terminal" : "new", j: "danger", d: event.shiftKey ? "" : "quiet", ",": "settings" }[event.key.toLowerCase()] ?? "other" : "";
+  if (!event.ctrlKey || event.altKey || event.metaKey) return "";
+  if (event.shiftKey) return { KeyT: "terminal", KeyN: "new", KeyJ: "danger", KeyD: "quiet" }[event.code] ?? (event.key === "+" || event.key === "=" ? "other" : "");
+  return event.key === "," ? "settings" : /^[-+=0-9]$/.test(event.key) ? "other" : "";
+}
+
+// Whether the terminal takes the key. Ctrl+C copies what is selected and, if nothing is, it is for the agent.
+function keyOfWindows(term, event) {
+  if (shortcut(event)) return false;
+  if (!event.ctrlKey || event.altKey) return true;
+  if (event.code === "KeyV") return false;  // the page pastes it
+  if (event.code !== "KeyC" || !(event.shiftKey || term.hasSelection())) return true;
+  if (event.type === "keydown") {
+    event.preventDefault();
+    if (term.hasSelection()) { document.execCommand("copy"); term.clearSelection(); }
+  }
+  return false;
 }
 
 // Each terminal asks for its output apart from the messages, and only asks for more when it has
@@ -593,7 +616,7 @@ function renderHistory(bytes, sure = false) {
   $("history-sure").hidden = !sure;
   if (sure) { $("history-note").textContent = "Delete the logs of every agent? It can't be undone. Your conversations stay."; return; }
   const size = bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
-  $("history-note").textContent = `What each agent did, on this Mac. It goes after 30 days.${bytes ? ` Now ${size}.` : bytes === 0 ? " Now it is empty." : ""}`;
+  $("history-note").textContent = `What each agent did, on this {{Mac|PC}}. It goes after 30 days.${bytes ? ` Now ${size}.` : bytes === 0 ? " Now it is empty." : ""}`;
   $("history-ask").disabled = bytes === 0;
 }
 async function readHistory(name) {
@@ -694,12 +717,13 @@ document.addEventListener("click", (event) => {
   if (event.detail > 1 && event.target.closest("#close, #reject, #allow, #minimized, #choice, #picker-list, #picker-cancel")) event.stopPropagation();
 }, true);
 document.addEventListener("keydown", (event) => {
-  if (!event.metaKey) return;
-  if (event.key.toLowerCase() === "t") { event.preventDefault(); if (event.shiftKey) openTerminal(); else create(); }
+  const which = shortcut(event);
+  if (!which) return;
+  if (which === "terminal" || which === "new") { event.preventDefault(); if (which === "terminal") openTerminal(); else create(); }
   // Only to its text: from there, Tab goes to the answers, so no key approves anything by itself.
-  if (event.key.toLowerCase() === "j" && shown) { event.preventDefault(); $("danger-command").focus(); }
-  if (event.key === "d") { event.preventDefault(); if (!event.repeat) toggleQuiet(); }
-  if (event.key === ",") { event.preventDefault(); if (!shown) openSettings($("options").hidden); }
+  if (which === "danger" && shown) { event.preventDefault(); $("danger-command").focus(); }
+  if (which === "quiet") { event.preventDefault(); if (!event.repeat) toggleQuiet(); }
+  if (which === "settings") { event.preventDefault(); if (!shown) openSettings($("options").hidden); }
   const size = { "+": settings.font + 1, "=": settings.font + 1, "-": settings.font - 1, 0: 13 }[event.key];
   if (size) { event.preventDefault(); sizeText(size); }
   // As they are in the list, and also in the keyboards where the numbers need Shift.

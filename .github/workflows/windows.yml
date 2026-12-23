@@ -21,6 +21,8 @@ jobs:
         include:
           - name: system
             files: tests/test_windows.py tests/test_windows_pty.py tests/test_windows_channel.py tests/test_windows_agents.py
+          - name: window
+            files: tests/test_windows_window.py
           - name: rules
             files: tests/test_rules.py tests/test_powershell.py tests/test_names.py tests/test_usage.py
     runs-on: windows-latest

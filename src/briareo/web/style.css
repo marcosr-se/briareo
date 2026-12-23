@@ -1,13 +1,13 @@
 :root {
   --bg: #0B1311; --panel: #14231E; --line: #1E2F2A; --text: #D6E2DD; --muted: #8A9E97;
-  --green: #2BD46F; --amber: #FFB454; --amber-bg: #1D1912; --edge: #4F6C62; --amber-edge: #8A7450; --mono: Menlo, monospace;
+  --green: #2BD46F; --amber: #FFB454; --amber-bg: #1D1912; --edge: #4F6C62; --amber-edge: #8A7450; --mono: Menlo, "Cascadia Mono", Consolas, monospace;
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
 body {
   display: flex; overflow: hidden; background: var(--bg); color: var(--text);
-  font: 14px/1.45 -apple-system, "Helvetica Neue", sans-serif; user-select: none; cursor: default;
+  font: 14px/1.45 -apple-system, "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", sans-serif; user-select: none; cursor: default;
 }
 button { font: inherit; color: var(--text); background: none; border: 1px solid var(--edge); border-radius: 8px; padding: 7px 16px; }
 button:hover { background: var(--panel); }
@@ -263,7 +263,7 @@ body.danger #choice, body.danger #picker, body.danger #send, body.danger #option
 #log .row { display: grid; grid-template-columns: 62px 140px 1fr; column-gap: 10px; white-space: nowrap; }
 #log time { color: var(--muted); }
 #log span { overflow: hidden; text-overflow: ellipsis; }
-#log .why { grid-column: 3; white-space: normal; font-family: -apple-system, sans-serif; color: var(--amber); }
+#log .why { grid-column: 3; white-space: normal; font-family: -apple-system, "Segoe UI", sans-serif; color: var(--amber); }
 .xterm-viewport { background: transparent !important; }
 @media (max-width: 860px) { aside { width: 208px; } #logo { width: 48px; height: 48px; } #foot button { padding: 9px 8px; } }
 @media (max-height: 560px) {

@@ -1,4 +1,4 @@
-"""The Briareo window: a web page inside a native macOS window."""
+"""The Briareo window: a web page inside a native window."""
 
 from __future__ import annotations
 
@@ -17,8 +17,11 @@ import webview
 from .agents import WATCHED
 from .awake import Awake
 from .events import ASKING, FAILED, FINISHED
-from .hub import Hub, default_log_dir
+from .hub import SYSTEM, Hub, default_log_dir
 from .names import MAX_NAME
+
+if sys.platform == "win32":
+    from .windows import window as native
 
 WEB = Path(__file__).parent / "web"
 BACKGROUND = "#0B1311"
@@ -30,12 +33,14 @@ WAITS = {
 }
 
 
-def page(code: str) -> str:
-    """The page, with the code that it has to say in all that it asks for."""
+def page(code: str, windows: int = 0) -> str:
+    """The page, with the code that it has to say in all that it asks for. On Windows, with its version."""
     def read(name: str) -> str:
-        return (WEB / name).read_text(encoding="utf-8")
+        text = (WEB / name).read_text(encoding="utf-8")
+        # {{what it says on a Mac|what it says on Windows}}
+        return text if "/" in name else re.sub(r"\{\{([^{}|]*)\|([^{}|]*)\}\}", r"\2" if windows else r"\1", text)
 
-    html = read("index.html")
+    html = read("index.html").replace("{{windows}}", str(windows))
     html = html.replace("{{logo}}", read("logo.svg")).replace("{{alert}}", read("alert.svg"))
     html = html.replace("/*{{css}}*/", read("vendor/xterm.css") + read("style.css"))
     scripts = ";\n".join(read(name) for name in ("vendor/xterm.js", "vendor/addon-fit.js", "app.js", "panels.js", "send.js"))
@@ -62,6 +67,9 @@ def answer_to(api: Api, code: str) -> Callable[[object, object, object], object]
 
 def notify(title: str, message: str) -> None:
     """A system notification. The texts travel as arguments, never as code."""
+    if sys.platform == "win32":
+        native.notify(*(re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text) for text in (title, message)))
+        return
     script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
     texts = [re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text) for text in (title, message)]
     # Everything after "--" is an argument, even if it looks like an option.
@@ -121,7 +129,7 @@ class Api:
 
     def __init__(self, folders: list[Path]) -> None:
         self._folders = folders
-        self._dock = Dock()
+        self._dock = native.Taskbar() if sys.platform == "win32" else Dock()
         self._hub = Hub(default_log_dir(), on_alarm=self._alarm, on_waiting=self._waiting,
                         on_usage=self._usage, on_busy=Awake().update)
         self._window: webview.Window | None = None
@@ -194,17 +202,23 @@ class Api:
 
     # The page only says which agent, so it can neither open any address nor copy any text.
     def copy_install(self, provider_id: str) -> None:
-        import AppKit
-
         if one := next((one for one in WATCHED if one.id == provider_id), None):
+            if sys.platform == "win32":
+                native.copy(one.install)
+                return
+            import AppKit
+
             board = AppKit.NSPasteboard.generalPasteboard()
             board.clearContents()
             board.setString_forType_(one.install, AppKit.NSPasteboardTypeString)
 
     def website(self, provider_id: str) -> None:
-        import AppKit
-
         if one := next((one for one in WATCHED if one.id == provider_id), None):
+            if sys.platform == "win32":
+                os.startfile(one.website)
+                return
+            import AppKit
+
             AppKit.NSWorkspace.sharedWorkspace().openURL_(AppKit.NSURL.URLWithString_(one.website))
 
     def safe(self, choice_id: str, on: bool) -> None:
@@ -272,6 +286,8 @@ class Api:
 
 def _dress(window: webview.Window) -> None:
     """Make the title bar blend in with the page."""
+    if sys.platform == "win32":
+        native.dress(window)
     if sys.platform != "darwin":
         return
     import AppKit
@@ -292,6 +308,8 @@ def _outlive_the_window(window: webview.Window) -> None:
 
     The page goes on living in it, so it comes back as it was.
     """
+    if sys.platform == "win32":
+        native.outlive_the_window(window)
     if sys.platform != "darwin":
         return
     from PyObjCTools import AppHelper
@@ -353,6 +371,8 @@ def _keep_the_page() -> None:
     Another page would have the same way to talk to Briareo. It has to be done before the
     window exists, because its page starts to load at once.
     """
+    if sys.platform == "win32":
+        native.keep_the_page()
     if sys.platform != "darwin":
         return
     from webview.platforms.cocoa import BrowserView
@@ -379,6 +399,9 @@ def _page_keeper() -> type:
 
 def _say(problem: str) -> None:
     """Before there is a window, or a Dock icon that goes away without a word would be all you see."""
+    if sys.platform == "win32":
+        native.say(problem)
+        return
     import AppKit
 
     AppKit.NSApplication.sharedApplication().setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)
@@ -389,16 +412,23 @@ def _say(problem: str) -> None:
 
 
 def run(folders: list[Path], after_start=None) -> None:
+    if sys.platform == "win32":
+        if problem := native.problem():
+            _say(problem)
+            sys.exit(1)
+        # With a folder, it is another one that you have asked for.
+        if not folders and native.another_is_open(default_log_dir()):
+            return
     try:
         api = Api(folders)
     except OSError as error:
-        _say(f"Briareo needs to keep its files in {default_log_dir()}, and macOS did not allow it: {error.strerror or error}.")
+        _say(f"Briareo needs to keep its files in {default_log_dir()}, and {SYSTEM} did not allow it: {error.strerror or error}.")
         sys.exit(1)
     code = secrets.token_urlsafe(32)
     webview.settings["ALLOW_FILE_URLS"] = False
     _keep_the_page()
     window = webview.create_window(
-        "Briareo", html=page(code), width=1240, height=780, min_size=(720, 460),
+        "Briareo", html=page(code, native.build() if sys.platform == "win32" else 0), width=1240, height=780, min_size=(720, 460),
         background_color=BACKGROUND, text_select=True,
         localization={"global.quitConfirmation": "Quit Briareo? Running agents will stop.",
                       "global.quit": "Quit", "global.cancel": "Cancel"},
@@ -407,7 +437,10 @@ def run(folders: list[Path], after_start=None) -> None:
     api._window = window
     window.events.shown += lambda: (_dress(window), _outlive_the_window(window), api._dock.show(False))
     window.events.closed += api._hub.close_all
-    webview.start(after_start, (window, api) if after_start else None)
+    icon = {"icon": str(WEB / "briareo.ico")} if sys.platform == "win32" else {}
+    webview.start(after_start, (window, api) if after_start else None, **icon)
+    if sys.platform == "win32":
+        native.leave()
     # A thread that was handing something to the page never hears back from it, and Python
     # would wait for that thread for ever before ending.
     api._hub.close_all()
