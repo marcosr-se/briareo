@@ -22,6 +22,7 @@ from .events import (
     append, checked, conversation_after, critical_reason, default_log_dir, state_after,
 )
 from .listener import Listener, Question
+from .logs import make_private, tidy
 from .mailbox import Mailbox, Output
 from .names import clean, readable, unique, visible
 from .pty_process import PtyProcess
@@ -203,7 +204,8 @@ class Hub:
         self._env: dict[str, str] | None = None
         self._preparing = threading.Lock()  # to look at the shell and at the program one agent at a time
         self._asking_shell = threading.Lock()  # opening a folder needs the shell too, but not the program
-        log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_private(log_dir)
+        tidy(log_dir)
         self._usage = read_usage(usage_path(log_dir))
         self._saved = Saved(log_dir)
         self.quiet = self._saved.quiet()  # whether warnings stay inside the window
@@ -280,6 +282,7 @@ class Hub:
         with self._lock:
             agent.name = self._free(name or agent.name)
             self.agents[agent.id] = agent
+            tidy(self.log_dir, [one.log for one in self.agents.values()])
             self.send("added", agent=agent.describe())
             if not provider.watched:
                 self._save()  # no event will say that there is something to keep

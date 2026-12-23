@@ -55,6 +55,7 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 | `agents/` | The agents it can open. `claude.py` and `opencode.py` launch each one and have its hooks, which tell Briareo every action and wait for your answer |
 | `opencode/` | The plugin that OpenCode loads to be watched |
 | `events.py` | What the events of an agent mean and the log where they are kept, the same for any agent |
+| `logs.py` | Who can read the logs and how long they are kept |
 | `saved.py` | Keeps the list of conversations to offer next time and your settings |
 | `awake.py` | Keeps the Mac from sleeping while an agent works |
 | `names.py` | Makes the names of the agents short, visible and different from each other |
@@ -102,7 +103,7 @@ The hooks talk to Briareo through a local socket that only your user can open, a
 
 What Briareo stores is in `~/.local/state/briareo`, readable only by you:
 
-- The log of each agent: its actions, the commands it ran and the folder it was in.
+- The log of each agent: its actions, the commands it ran and the folder it was in. Logs go after 30 days without changes, and the oldest ones before that if all of them take more than 50 MB.
 - `state.json`: the folder, the session id and the name of the agent of each conversation to offer, and nothing of what was said. In an isolated copy, the folder is that of the copy. It also remembers your settings, the projects where safe mode is off and which usage warnings you have had. A conversation is removed when you take it off the list, and only the last 50 are kept; the settings stay. If two copies of Briareo are open, only the first one uses this file: the second starts with the initial settings, and forgets your choices when it ends.
 - `usage.json`: the latest usage figures.
 
