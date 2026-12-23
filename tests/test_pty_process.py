@@ -7,8 +7,15 @@ import time
 import pytest
 
 from briareo import processes, pty_process
-from briareo.processes import find
+from briareo.processes import find, program
 from briareo.pty_process import PtyProcess
+
+
+def until(condition, timeout=8):
+    end = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.01)
 
 
 def test_closing_frees_whoever_writes_to_a_program_that_does_not_read():
@@ -91,7 +98,7 @@ def test_what_it_left_ends_even_if_it_had_already_ended(tmp_path):
 def test_without_a_mark_only_the_program_is_closed(tmp_path):
     process = opened(tmp_path, f"nohup {LONG} >/dev/null 2>&1 & echo $! > $D/it; wait")
     its = left(tmp_path, "it")
-    time.sleep(0.2)
+    until(lambda: "nohup" not in program(its) and not program(its).endswith("sh"))  # which would not have ignored it yet
     process.terminate()
     assert process._ended.wait(5) and find(its.pid) == its
     os.kill(its.pid, signal.SIGKILL)
@@ -111,12 +118,9 @@ def test_an_app_that_it_opened_goes_on_with_all_that_is_in_it(monkeypatch):
 def test_knows_whether_its_shell_is_who_reads(tmp_path):
     process = PtyProcess(["/bin/bash", "--norc", "--noprofile", "-i"], str(tmp_path), {"PATH": "/usr/bin:/bin"}, 80, 24, lambda data: None, lambda code: None)
     try:
-        assert process.at_the_shell()
+        until(process.at_the_shell)  # it takes the terminal when it starts
         process.write(b"cat\n")
-        limit = time.monotonic() + 5
-        while process.at_the_shell() and time.monotonic() < limit:
-            time.sleep(0.02)
-        assert not process.at_the_shell()
+        until(lambda: not process.at_the_shell())
     finally:
         process.terminate()
         process.wait_closed()

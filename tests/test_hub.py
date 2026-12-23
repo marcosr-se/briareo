@@ -319,7 +319,7 @@ def test_a_reload_while_starting_launches_once_with_the_new_size(tmp_path, monke
     threads = [threading.Thread(target=hub.start, args=(a.id, 80, 24)) for a in (agent, closed)]
     for thread in threads:
         thread.start()
-    checking.wait(5)
+    until(lambda: agent.tried and closed.tried)
     hub.start(agent.id, 100, 30)
     hub.resize(agent.id, 120, 40)
     until(lambda: closed.tried)
@@ -519,7 +519,7 @@ def test_an_agent_that_is_not_watched_is_opened_again_in_another_run(hub, folder
     later.close_all()
 
 
-def test_an_agent_that_is_not_watched_is_opened_again_in_another_run(hub, folders, programs):
+def test_an_agent_that_is_not_watched_is_opened_again_from_its_own_place(hub, folders, programs):
     hub.command = None
     open_with(hub, folders[0], "codex")
     hub.close_all()
@@ -1296,7 +1296,7 @@ def test_a_conversation_goes_on_in_its_copy(hub, project, reopened_claude):
     again.resume(offer["id"])
     agent = next(iter(again.agents.values()))
     again.start(agent.id, 80, 24)
-    until((copy / "launches").exists)
+    until(lambda: (copy / "launches").exists() and (copy / "launches").read_text())
     assert (copy / "launches").read_text() == f"--resume {ONE}\n" and not (project / "launches").exists()
     again.close_all()
 
@@ -1601,8 +1601,7 @@ def test_a_text_reaches_another_agent_as_you_saw_it(hub, pair):
 def test_enter_is_not_pressed_without_knowing_what_it_would_answer(hub, pair, monkeypatch):
     first, second, got = pair
     assert second.state == STARTING and hub.hand_over(first.id, second.id, "text") == ""
-    time.sleep(0.5)
-    assert got.read_bytes().endswith(b"text\x1b[201~")
+    until(lambda: got.read_bytes().endswith(b"text\x1b[201~"))
     # A question that comes between the text and its Enter.
     second.state = IDLE
     monkeypatch.setattr(hub_module.time, "sleep", lambda pause: second.asked.update({"1": {"subagent": "", "tool": "Bash", "detail": ""}})

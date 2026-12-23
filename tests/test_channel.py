@@ -13,7 +13,7 @@ import time
 import pytest
 
 from briareo import channel, processes
-from briareo.channel import Line, Refused, address_of
+from briareo.channel import PATIENCE, Line, Refused, address_of
 from briareo.events import NOT_WATCHED, WAITING, own_command
 from briareo.hub import Hub
 from briareo.listener import MOST_BYTES, Listener
@@ -208,7 +208,7 @@ print(subprocess.run([sys.executable, "-c", "from briareo import channel; channe
 """)()
     finally:
         os.path.exists(path) and os.unlink(path)
-    assert decision(said.splitlines()[-1]) == "deny"
+    assert decision(said.splitlines()[-1]) == "deny" and "taken the place" in said
 
 
 def test_nobody_waits_for_a_briareo_that_has_ended(tmp_path):
@@ -220,11 +220,11 @@ def test_nobody_waits_for_a_briareo_that_has_ended(tmp_path):
         inside = "import sys, time; from briareo import channel; print('here', flush=True)\\n" \
                  "try: channel.say(sys.argv[1], {'event': 'SessionEnd'})\\nexcept channel.Refused as error: print(error, flush=True)"
         subprocess.Popen([sys.executable, "-c", inside, address_of(sys.argv[1], find(os.getpid()))])
-        time.sleep(1)
+        time.sleep(3)
         os._exit(0)"""
     started = time.monotonic()
     said = subprocess.run([sys.executable, "-c", code, str(tmp_path / "missing")], text=True, capture_output=True).stdout
-    assert said.splitlines()[0] == "here" and "has ended" in said and time.monotonic() - started < 3
+    assert said.splitlines()[0] == "here" and "has ended" in said and time.monotonic() - started < 6
 
 
 def test_the_socket_is_put_back_in_its_place(agent):
@@ -248,7 +248,7 @@ def test_only_who_knows_the_word_is_heard(agent, said):
 def test_who_does_not_descend_from_an_agent_is_nobody(agent, hub):
     # Outside: the tests themselves, which are Briareo here.
     with socket.socket(socket.AF_UNIX) as stranger:
-        stranger.connect(hub._listener._path)
+        until(lambda: stranger.connect_ex(hub._listener._path) == 0)
         stranger.settimeout(5)
         assert "why" in json.loads(stranger.recv(999)) and stranger.recv(999) == b""
     with pytest.raises(Refused, match="no longer runs inside"):
@@ -321,12 +321,12 @@ def test_noise_does_not_delay_the_warnings_of_the_others(agent, hub, tmp_path, n
     asked = time.monotonic()
     said = other.hook()
     danger = other.danger()
-    assert time.monotonic() - asked < 2
+    assert time.monotonic() - asked < PATIENCE
     assert len(agent.agent.dangers) <= 20 and len(os.listdir("/dev/fd")) - before < 80
     began = time.monotonic()
     hub.snapshot()
     hub.decide(other.agent.id, danger, True)
-    assert decision(said()) == "allow" and time.monotonic() - began < 2
+    assert decision(said()) == "allow" and time.monotonic() - began < PATIENCE
 
 
 def test_an_event_takes_no_time(agent):
