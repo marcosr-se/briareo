@@ -29,7 +29,7 @@ In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
 
 ## Install
 
-You need macOS, [uv](https://docs.astral.sh/uv/) and at least one coding agent. For Claude Code, [version 2.1.295](https://code.claude.com/docs) or later.
+You need macOS 13 or later, [uv](https://docs.astral.sh/uv/) and at least one coding agent. For Claude Code, [version 2.1.295](https://code.claude.com/docs) or later.
 
 ```sh
 git clone https://github.com/marcosr-se/briareo.git
@@ -121,9 +121,9 @@ The rules read a command much as a shell would, without running anything: what c
 - Deleting your home folder, one of its main folders, those of the system, or a folder that contains the project.
 - Running what has just been downloaded or decoded, opening a reverse shell, or erasing a disk.
 - Changing what runs by itself later: the startup files of your shell, `LaunchAgents`, git hooks and the settings of Claude Code. Also Briareo itself and what it stores.
-- Reading passwords from your keychain, or starting another agent with its permissions turned off.
+- Reading passwords from your keychain, or starting another agent in a way that it does not ask before running commands.
 
-Other risky commands only get a warning, and so does a command that Briareo couldn't fully read. The rules catch the usual ways of writing each thing, but a command made to hide what it does can get past them. They don't look inside the scripts and programs that a command runs, unless that same command wrote them, and see only the most obvious in Python, JavaScript and other languages. They do not replace Claude Code's permissions or a sandbox. The card shows credentials as they are, so that nothing in the command is hidden from you. The log hides the most recognisable ones, but it cannot catch them all.
+Other risky commands only get a warning, and so does a command that Briareo couldn't fully read. The rules catch the usual ways of writing each thing, but a command made to hide what it does can get past them. They don't look inside the scripts and programs that a command runs, unless that same command wrote them, nor at what is run in a container or in another computer, and see only the most obvious in Python, JavaScript and other languages. They do not replace Claude Code's permissions or a sandbox. The card shows credentials as they are, so that nothing in the command is hidden from you. The log hides the most recognisable ones, but it cannot catch them all.
 
 Safe mode limits the commands that Claude runs. It doesn't limit what they read, except for some places with credentials, nor Claude's own tools to edit files, MCP servers, the hooks of the project or what you type after `!`. Anthropic says that it isn't a security boundary: for code that you don't trust, use a container or a virtual machine.
 
