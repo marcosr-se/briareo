@@ -134,6 +134,8 @@ _NAMING, _SEARCHING = {"echo", "printf", "ls", "test", "[", "[["}, {"grep", "egr
 # What git and other programs run when it is written in a setting or in a variable.
 _RUN_SETTINGS = re.compile(r"(?i)core\.(?:sshcommand|pager|editor|fsmonitor)|sequence\.editor|(?:diff|merge)\..*|credential\.helper")
 _RUN_VARIABLES = {"GIT_SSH_COMMAND", "GIT_PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "PAGER", "EDITOR", "VISUAL", "PROMPT_COMMAND"}
+# Of those, the ones that nearly nobody changes and that git runs without being asked to, also later.
+_LASTING = re.compile(r"(?i)core\.(?:sshcommand|fsmonitor)|include(?:if\..*)?\.path|filter\..*\.(?:smudge|clean|process)")
 # They run what is in one of their arguments.
 _HOSTS = {"tmux", "screen", "vim", "nvim", "vi", "expect", "entr", "hyperfine", "nix-shell", "watchexec", "sqlite"}
 _BEFORE_ORDER = re.compile(r"^(?:\+?:?!|\+|spawn |\.(?:shell|system) )")
@@ -155,7 +157,7 @@ _PROTECTED = re.compile(r"""
     | (?P<git_hook> (?:^|/)\.git/hooks(?:/|$) )
     | (?P<git_settings> (?:^|/)\.git/config$ | ^~/\.gitconfig$ | ^~/\.config/git/config$ )
     | (?P<claude_settings> (?:^|/)\.claude/settings[^/]*$ | (?:^|/)\.claude/hooks/ | ^~/\.claude\.json$ | ^~/\.claude/plugins/ )
-    | (?P<opencode_settings> (?:^|/)opencode\.jsonc?$ | (?:^|/)\.opencode/(?:plugins?(?:/|$)|config\.json) | ^~/\.config/opencode/(?:plugins?(?:/|$)|config\.json) )
+    | (?P<opencode_settings> (?:^|/)opencode\.jsonc?$ | (?:^|/)\.opencode(?:$|/(?:plugins?(?:/|$)|config\.json)) | ^~/\.config/opencode/(?:plugins?(?:/|$)|config\.json) )
     | (?P<ssh_access> ^~/\.ssh/(?:authorized_keys2?|rc)$ )
     | (?P<briareo_itself> ^~?/applications/briareo\.app(?:/|$) | ^~/\.local/state/briareo(?:/|$) )
     | (?P<disk> ^/dev/r?(?:disk|sd|hd|nvme) )""", re.VERBOSE)
@@ -667,6 +669,8 @@ class _Reader:
         self.variables[name] = value
         if name in _RUN_VARIABLES:
             self._may_run(value)
+        if name.startswith("GIT_CONFIG_KEY_") and value.lower() == "core.hookspath":
+            self._find("git-hook")
 
     def _xargs(self, options: list[str], words: list[str], stdin: str | None) -> str:
         given = _UNKNOWN if stdin is None else stdin
@@ -725,6 +729,8 @@ class _Reader:
                     self._may_run(_BEFORE_ORDER.sub("", arg))
         if name not in _KNOWN and (order := next((at for at, arg in enumerate(args) if _program_name(arg) in _DELETING), None)) is not None:
             self._judge(args[order:], stdin)  # there is always one more program that runs another
+        if name == "chmod" and ("777" in args or "0777" in args):
+            self._find("chmod-777")
         match name:
             case "for" if args:
                 self.variables[args[0]] = (args[2] if len(args) == 3 else _OPEN + _COMMA.join(args[2:]) + _CLOSE if 3 < len(args) < 200
@@ -805,6 +811,13 @@ class _Reader:
             case "sed" if "i" in _letters(args) or any(arg.startswith("--in-place") for arg in args):
                 for arg in args:
                     self._write(arg)
+            case "patch" | "ed" | "ex":
+                for file in _operands(args):
+                    self._write(file)
+            case "tar" | "unzip" | "bsdtar":
+                for option, folder in zip(args, args[1:]):
+                    if option in ("-C", "-d", "--directory"):
+                        self._write(folder)
             case "truncate" | "shred":
                 self._remove(_operands(args), recursive=False)
             case "dd":
@@ -829,10 +842,11 @@ class _Reader:
                 return _DECODED
             case "git":
                 self._git(args)
-            case "chmod" if "777" in args or "0777" in args:
-                self._find("chmod-777")
+            case "chmod" if any(self._place(file).find("/.git/hooks/") >= 0 for file in _operands(args)[1:]):
+                self._find("git-hook")
             case "chmod" | "chown" | "chflags" if _letters(args) & {"R"}:
                 for place in map(self._place, _operands(args)[1:]):
+                    self._write(place)
                     if place == "~" or place[:2] == "~/" and _MAIN_FOLDER.fullmatch(place):
                         self._find("locks-main-folder")
             case "tmutil" if args[:1] and re.match("delete|disable", args[0]):
@@ -1055,6 +1069,9 @@ class _Reader:
                     or option in ("-F", "--form") and re.search("=[@<](?!-$)", value)
                     or option in ("-T", "--upload-file", "--post-file", "--body-file") and value != "-"):
                 self._find("upload-file")
+        for option, folder in zip(args, args[1:]):
+            if option in ("--output-dir", "-P", "--directory-prefix"):
+                self._write(folder)
         if own_name and not saved:
             saved = [address.partition("?")[0].rstrip("/").rpartition("/")[2] for address in addresses]
         for file in saved:
@@ -1068,7 +1085,12 @@ class _Reader:
         order, args = args[at:at + 1], args[at + 1:]
         letters = _letters(args)
         if order == ["config"]:
-            named = [arg for arg in _operands(args) if arg != "set"]
+            for option, file in zip(args, args[1:]):
+                if option in ("-f", "--file"):
+                    self._write(file)
+            named = [arg for before, arg in zip(["", *args], args) if arg[:1] != "-" and arg != "set" and before not in ("-f", "--file")]
+            if len(named) > 1 and _LASTING.fullmatch(named[0]) and named[1].lower() not in ("true", "false"):
+                self._find("git-settings")
             settings.append((named[0], " ".join(named[1:])) if named else ("", ""))
         # Where git looks for its hooks. Nowhere is fine.
         if any(name.lower() == "core.hookspath" and value not in ("", "/dev/null") for name, value in settings):

