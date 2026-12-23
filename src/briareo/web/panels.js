@@ -30,6 +30,7 @@ function bring(id) {
 
 // One less in sight. Another that was waiting for room takes its turn.
 function takeAway(id) {
+  for (const { box } of agents.values()) box.classList.remove("over");  // it could be the one being dragged
   panels.ids = panels.ids.filter((other) => other !== id);
   for (const [other, { minimized }] of agents) {
     if (panels.ids.length < MOST && other !== id && !minimized && !panels.ids.includes(other)) panels.ids.push(other);

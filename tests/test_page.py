@@ -680,3 +680,59 @@ def test_the_settings_do_not_wait_behind_a_danger(page):
     it.js("shown = { owner: 'a', id: '1' }")
     it.js("void document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true }))")
     assert it.js("$('options').hidden")
+
+
+def in_danger(agent, *ids):
+    return {"agent": info(agent, state="dangerous command", dangers=[a_danger(agent, f"rm -rf ~/{agent}{id}", id=id) for id in ids])}
+
+
+def test_the_danger_that_you_read_is_not_changed_by_another_one(page):
+    it = page(info("a"), info("b"), info("c"))
+    it.js("show('a')")
+    it.receive("agent", **in_danger("b", "1"))
+    it.receive("agent", **in_danger("a", "1"))
+    assert "~/b1" in it.text("#danger-command")
+    it.js("show('c')")
+    it.js("show('a')")
+    assert "~/a1" in it.text("#danger-command")
+    # A click that was for the other one says nothing of this one.
+    it.click("#reject")
+    assert it.calls("decide") == []
+    it.wait(0.7)
+    it.click("#reject")
+    assert it.calls("decide") == [["a", "1", False]]
+
+
+def test_a_double_click_is_for_one_thing_only(page):
+    it = page(info("a"), info("b"), info("c"))
+    it.js("putAway('a')")
+    it.js("show('c')")
+    it.receive("agent", **in_danger("b", "1", "2"))
+    for selector in ("#close", "#reject", "#minimized .side"):
+        assert it.js(f"Boolean(document.querySelector({selector!r}))"), selector
+        for detail in (1, 2):
+            it.js(f"void document.querySelector({selector!r}).dispatchEvent(new MouseEvent('click', {{ bubbles: true, detail: {detail} }}))")
+    assert it.calls("close") == [["c"], ["a"]] and it.calls("decide") == [["b", "1", False]]
+
+
+def test_the_question_under_a_danger_gets_the_keys_back(page):
+    it = page(info("a"))
+    it.click("#settings")
+    it.receive("agent", **in_danger("a", "1"))
+    it.js("document.activeElement.blur()")
+    it.receive("agent", agent=info("a"))
+    assert it.shown("#options") and it.js("document.activeElement === $('options-done')")
+
+
+def test_a_failed_call_leaves_the_agents_as_you_had_them(page):
+    it = page(info("a"), info("b"), info("c"))
+    it.js("putAway('a')")
+    it.js("show('b')")
+    it.js("""void ((call) => { pywebview.api.call = async (code, name, args) => {
+        if (name === "poll") { pywebview.api.call = call; throw new Error("lost"); }
+        return call(code, name, args);
+    }; })(pywebview.api.call)""")
+    it.receive("quiet", quiet=False)
+    it.until("failures.length && connected && agents.size === 3")
+    assert it.js("agents.get('a').minimized") and it.js("active") == "b"
+    it.js("void (failures.length = 0)")

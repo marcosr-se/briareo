@@ -258,23 +258,26 @@ function render() {
     $("close").title = copy ? "The isolated copy and its branch are kept" : "";
   }
 
-  // The agent on screen goes first, then the oldest warning.
-  const next = pending.find((danger) => danger.owner === active) ?? pending[0];
+  // The one you may be reading stays until you go to another agent. Then the agent on screen goes
+  // first, and then the oldest warning.
+  const same = shownWith === active && shown && pending.find((danger) => danger.owner === shown.owner && danger.id === shown.id);
+  const next = same || (pending.find((danger) => danger.owner === active) ?? pending[0]);
+  shownWith = active;
   if (next) $("danger-title").textContent = `${next.agent} wants to run something dangerous`;
   const key = next ? `${next.owner}/${next.id}` : null;
   if (key === (shown && `${shown.owner}/${shown.id}`)) return;
+  const instead = Boolean(shown);  // of another one, so a click could be meant for that one
   shown = next ?? null;
   $("danger").hidden = !next;
-  if (next) {
-    renderDanger(next);
-  }
+  if (next) renderDanger(next, instead); else focusQuestion();
   requestAnimationFrame(() => place());
 }
 
 // All that it is about to do, with what could go unnoticed in sight.
-const reading = { seen: false, ready: false, cut: 0 };
+let shownWith;  // the agent that was in front when it was shown
+const reading = { seen: false, ready: false, instead: false, cut: 0 };
 let pausing;
-function renderDanger({ rows, lines, folder, unsandboxed, safe, cut, why }) {
+function renderDanger({ rows, lines, folder, unsandboxed, safe, cut, why }, instead) {
   $("danger-about").replaceChildren(`${folder} · ${lines === 1 ? "1 line" : `${lines} lines`}`);
   if (unsandboxed) $("danger-about").append(" · ", Object.assign(document.createElement("b"), { textContent: "Asks to run outside the sandbox" }));
   $("danger-command").replaceChildren(...rows.flatMap(({ line, blank, parts }) => {
@@ -289,7 +292,7 @@ function renderDanger({ rows, lines, folder, unsandboxed, safe, cut, why }) {
   $("danger-command").scrollTop = 0;
   $("danger-why").textContent = why;
   $("danger-safe").hidden = !safe;
-  Object.assign(reading, { seen: false, ready: false, cut });
+  Object.assign(reading, { seen: false, ready: false, instead, cut });
   // A moment of pause, so a click meant for something else cannot approve it.
   clearTimeout(pausing);
   pausing = setTimeout(() => { reading.ready = true; checkRead(); }, 600);
@@ -307,6 +310,7 @@ $("danger-command").onscroll = checkRead;
 new ResizeObserver(checkRead).observe($("danger-command"));
 
 function decide(allow) {
+  if (!allow && reading.instead && !reading.ready) return;
   if (shown) call("decide", shown.owner, shown.id, allow);
   agents.get(active)?.term.focus();
 }
@@ -476,6 +480,11 @@ function renderChoices(choices) {
 let settings = { font: 13, warn_usage: true, awake: true };  // until Briareo says what you chose
 let picked = null;  // the folder that the list is for
 // What is asked over the terminals gets the keys, unless a dangerous command has hidden it.
+// Once the danger that was over it has gone, it gets them back.
+function focusQuestion() {
+  const first = { picker: () => $("picker-list").firstChild, send: () => $("send-note"), options: () => $("options-done") };
+  for (const [name, find] of Object.entries(first)) if (!$(name).hidden) { find()?.focus(); return; }
+}
 function blockWork() {
   $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden && $("options").hidden);
 }
@@ -616,10 +625,14 @@ async function listen() {
   for (;;) {
     try {
       const snapshot = await ask("snapshot");
+      // Only this page knows how you had them.
+      const before = { active, away: [...agents].filter(([, { minimized }]) => minimized).map(([id]) => id) };
       page = snapshot.page;
       for (const id of [...agents.keys()]) remove(id);
       handlers.settings(snapshot);
       for (const agent of snapshot.agents) add(agent);
+      for (const id of before.away) if (agents.has(id)) putAway(id);
+      if (agents.has(before.active)) show(before.active);
       connected = true;
       looking = undefined;  // Briareo starts each snapshot without knowing
       look();
@@ -673,6 +686,10 @@ for (const name of ["warn_usage", "awake"]) $(`set-${name}`).onclick = () => cal
 $("dismiss").onclick = () => call("dismiss");
 $("reject").onclick = () => decide(false);
 $("allow").onclick = () => decide(true);
+// The second click of a double one would be for what has just taken the place of the first.
+document.addEventListener("click", (event) => {
+  if (event.detail > 1 && event.target.closest("#close, #reject, #allow, #minimized, #choice, #picker-list, #picker-cancel")) event.stopPropagation();
+}, true);
 document.addEventListener("keydown", (event) => {
   if (!event.metaKey) return;
   if (event.key.toLowerCase() === "t") { event.preventDefault(); if (event.shiftKey) openTerminal(); else create(); }
