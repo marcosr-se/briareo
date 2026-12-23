@@ -151,7 +151,8 @@ def test_only_you_can_use_the_pipe(briareo):
         # SE_KERNEL_OBJECT, and its permissions.
         assert advapi.GetSecurityInfo(ctypes.c_void_p(connection._pipe), 6, 4, None, None, None, None, ctypes.byref(descriptor)) == 0
         assert advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 4, ctypes.byref(text), None)
-        assert text.value == f"D:P(A;;FA;;;{pipe._you()})"
+        # The system writes LA for its own administrator, which is who runs the tests in GitHub.
+        assert text.value in (f"D:P(A;;FA;;;{pipe._you()})", "D:P(A;;FA;;;LA)")
         # The first one with a name has to be the first one.
         with pytest.raises(OSError):
             pipe._Server(pipe.PLACE + briareo.listener._path)
