@@ -368,3 +368,19 @@ except OSError as error:
     print("cut")
 """)()
     assert said in ("cut", "b''") and channel.MOST_BYTES == MOST_BYTES
+
+
+def test_closing_twice_does_not_cut_the_first_one_short(tmp_path, monkeypatch):
+    failed = []
+    monkeypatch.setattr(threading, "excepthook", failed.append)
+    nothing = lambda *_: None
+    for turn in range(60):
+        listener = Listener(tmp_path / "channel", nothing, nothing, nothing, nothing)
+        running = [thread for thread in threading.enumerate() if getattr(thread, "_target", None) == listener._run]
+        time.sleep(0.002)
+        for _ in range(20):
+            listener.close()
+        for thread in running:
+            thread.join(5)
+            assert not thread.is_alive()
+    assert not failed

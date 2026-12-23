@@ -108,6 +108,8 @@ class Listener:
 
     def close(self) -> None:
         """Stop listening. Whoever was waiting is left without an answer."""
+        if self._closed:
+            return  # a second stop would cut short what the first one leaves to do
         self._closed = True
         if self._is_ours():
             os.unlink(self._path)
