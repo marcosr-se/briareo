@@ -57,7 +57,7 @@ To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 | `names.py` | Makes the names of the agents short, visible and different from each other |
 | `copies.py` | Tells when two agents would share their files, and makes the isolated copies |
 | `usage.py` | Reads the usage that the agents report |
-| `rules.py` | The rules that classify commands |
+| `rules.py` | Reads each command, finds what is risky in it and hides credentials from the log |
 
 An agent that is not watched is only a program in a terminal: Briareo doesn't read what it does, doesn't know which conversation it was in, so when you open it again you have to look for it there, and never counts it as "all good". A command that you type is not read by a shell, and its program is never looked for in the folder you open.
 
@@ -97,7 +97,14 @@ In a terminal, an agent is only noticed when you type its name: not by its full 
 
 Briareo only checks the commands of watched agents. It can neither see nor stop those of the others.
 
-The rules are text patterns, so an obfuscated command can get past them. They do not replace Claude Code's permissions or a sandbox, and a malicious program running under your user could forge an answer. The log hides the most recognisable credentials, but it cannot catch them all.
+The rules read a command much as a shell would, without running anything: what counts is the programs it runs and what they are given, not the text it carries. These stop the agent:
+
+- Deleting your home folder, one of its main folders, those of the system, or a folder that contains the project.
+- Running what has just been downloaded or decoded, opening a reverse shell, or erasing a disk.
+- Changing what runs by itself later: the startup files of your shell, `LaunchAgents`, git hooks and the settings of Claude Code. Also Briareo itself and what it stores.
+- Reading passwords from your keychain, or starting another agent with its permissions turned off.
+
+Other risky commands only get a warning, and so does a command that Briareo couldn't fully read. The rules catch the usual ways of writing each thing, but a command made to hide what it does can get past them. They don't look inside the scripts and programs that a command runs, unless that same command wrote them, and see only the most obvious in Python, JavaScript and other languages. They do not replace Claude Code's permissions or a sandbox, and a malicious program running under your user could forge an answer. The log hides the most recognisable credentials, but it cannot catch them all.
 
 ## Tests
 
