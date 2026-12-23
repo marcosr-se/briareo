@@ -68,7 +68,7 @@ _BRACES = str.maketrans("{,}", _OPEN + _COMMA + _CLOSE)
 _CONTROL = {code: "\ufffd" for code in range(32) if chr(code) not in "\t\n\r"}
 
 # Enough for any real command. What goes over is not read, so that nothing can hang the agent.
-_MOST_WORK, _DEEPEST, _LONGEST_PATH = 3_000_000, 40, 5_000
+_MOST_WORK, _DEEPEST, _LONGEST_PATH = 2_000_000, 40, 5_000
 
 _BLANK = re.compile(r"(?:[ \t\r]|\\\n)*+")
 _PLAIN = re.compile(r"[^\s\\'\"`$<>|&;(){},]+")
