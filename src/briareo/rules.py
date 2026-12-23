@@ -166,12 +166,17 @@ _SECRETS = re.compile(
 _KEYCHAIN = re.compile(r"\blibrary/keychains/", re.IGNORECASE)
 _REMOTE = re.compile(r"/dev/(?:tcp|udp)/(?!localhost/|127\.)")
 
+_HOME_FOLDERS = {"documents", "desktop", "downloads", "library", "pictures", "movies", "music", "applications"}
+
 # What is looked for in the code of other languages, which is not read as such.
 _TEXT = r"[bfru]{0,2}(?P<quote>['\"`])(?P<text>(?:(?!(?P=quote))[^\\\n]|\\.)*+)(?P=quote)?"
 _LITERAL = re.compile(_TEXT)
 _RUNS = re.compile(
     r"(?:\b(?:system|popen|run|call|check_call|check_output|getoutput|exec|execSync|execFileSync|execFile|spawn|spawnSync|shell_exec|passthru)"
-    r"\s*+\(|\bdo shell script\b)\s*+(?:\[(?P<list>[^\]]{0,1000})\]|" + _TEXT + ")", re.IGNORECASE)
+    r"\s*+\(|\b(?:system|exec)(?=\s++['\"])|\bdo shell script\b)\s*+(?:\[(?P<list>[^\]]{0,1000})\]|" + _TEXT + ")", re.IGNORECASE)
+_MORE_WORDS = re.compile(r"\s*+,[^)\n]{0,1000}")
+_BETWEEN_BACKTICKS = re.compile(r"`([^`\n]{1,2000}+)`")
+_GIVES_A_SHELL = re.compile(r"\bdup2\b|\bpty\.spawn\b|['\"](?:/bin/)?(?:ba|z)?sh['\"]")
 _DELETES = re.compile(r"\b(?:rmtree|rmSync|rmdirSync|removeSync|rm_rf|rm_r|rimraf|fs(?:p|\.promises)?\.rm)\b")
 _HOME_IN_CODE = re.compile(r"\b(?:Path\.home|homedir)\(\)|\bHOME\b|" + _TEXT)
 _WRITES = re.compile(r"write|append|copy|rename|\.dump\(|,\s*['\"][wax]b?\+?['\"]")
@@ -185,10 +190,13 @@ class _Unreadable(Exception):
 class _TooMuch(Exception):
     """Reading it all would take too long."""
 
+# With a "g" before, they are the ones of GNU.
+_GNU = {"rm", "find", "cp", "mv", "ln", "chmod", "chown", "truncate", "shred", "sed", "awk", "dd", "tee", "xargs", "install", "env", "unlink"}
 _KNOWN = {*_SHELLS, *_LANGUAGES, *_AGENTS, *_NAMING, *_SEARCHING, *_ELSEWHERE, *_DELETING, "git", "find", "fd", "alias", "eval", "cp", "mv", "ln", "cat", "cd", "tee"}
 
 def _program_name(word: str) -> str:
-    return _VERSION.sub("", word.rpartition("/")[2].lower())
+    name = _VERSION.sub("", word.rpartition("/")[2].lower())
+    return name[1:] if name[:1] == "g" and name[1:] in _GNU else name
 
 
 def _operands(args: list[str]) -> list[str]:
@@ -649,6 +657,8 @@ class _Reader:
                 return " ".join(words[at + 2:])
             if name in ("sudo", "doas"):
                 self._find("sudo")
+            if name == "env" and words[at + 1:at + 2] in (["-S"], ["--split-string"]):
+                return self.run(" ".join(words[at + 2:]), stdin)
             start = at + 1
             at = _after_options(words, start, _WRAPPERS[name])
             if name == "xargs":
@@ -784,6 +794,15 @@ class _Reader:
                     if assignment := _ASSIGNMENT.match(arg):
                         self._assign(assignment, arg)
                 return ""
+            case "set" if "--" in args:
+                self._arguments(args[args.index("--") + 1:])
+                return ""
+            case "read" if stdin and (names := _operands(args)):
+                values = stdin.partition("\n")[0].split(None, len(names) - 1)
+                self.variables |= dict(zip(names, values))
+                return ""
+            case "ztcp" if args:
+                self._find("reverse-shell")
             case "eval":
                 return self.run(" ".join(args), stdin, same_shell=True)
             case "source" | "." if args:
@@ -889,6 +908,7 @@ class _Reader:
             rest = rest[1:]
         if "c" in letters:
             self._arguments(rest[2:])
+            self.variables |= {"0": rest[1]} if rest[1:] else {}
             return self.run(rest[0], stdin) if rest else ""
         if rest and "s" not in letters:
             self._arguments(rest[1:])
@@ -955,8 +975,15 @@ class _Reader:
         for call in _RUNS.finditer(code):
             if call["list"] is not None:
                 self._judge([_unescaped(literal["text"]) for literal in _LITERAL.finditer(call["list"])], None)
+            elif (more := _MORE_WORDS.match(code, call.end())) and not re.search(r"\s", call["text"]):
+                self._judge([_unescaped(call["text"]), *(_unescaped(literal["text"]) for literal in _LITERAL.finditer(more[0]))], None)
             else:
                 self.run(_unescaped(call["text"]))
+        if language in ("ruby", "perl", "php"):
+            for call in _BETWEEN_BACKTICKS.finditer(code):
+                self.run(call[1])
+        if re.search(r"\bconnect\s*\(", code) and "socket" in code and _GIVES_A_SHELL.search(code):
+            self._find("reverse-shell")
         if not unread:
             # That text may not be shell at all.
             self.found.pop("unread", None)
@@ -1013,6 +1040,9 @@ class _Reader:
             for before, option, value in zip(args, args[1:], args[2:]))
         # With a filter it does not reach the folder itself, only something inside.
         results = [root.rstrip("/") + "/some/result" if some else root for root in args[start:at] or ["."]]
+        # A folder of your home that is looked for by its name.
+        results += [f"{root.rstrip('/')}/{name}" for option, name in zip(args, args[1:]) if option in ("-name", "-iname") and name.lower() in _HOME_FOLDERS
+                    for root in args[start:at]]
         if "-delete" in args:
             self._remove(results, recursive=True)
         while at < len(args):
