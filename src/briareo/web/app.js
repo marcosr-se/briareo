@@ -415,10 +415,12 @@ function renderOffers(offers) {
 
 // A folder to open. First you pick the agent and then, if another one is at work there, how.
 // They are asked one at a time.
-let picking = null;  // the folder on screen that still has no agent
+let unpicked = [];  // the folders that still have no agent
+let picking = null;  // the one on screen
 function renderChoices(choices) {
   const choice = choices.find(({ others }) => others);
-  picking = choices.find(({ others, provider }) => !others && !provider) ?? null;
+  unpicked = choices.filter(({ others, provider }) => !others && !provider);
+  picking = unpicked[0] ?? null;
   $("choice").hidden = !choice;
   renderPicker();
   if (!choice) return;
@@ -559,7 +561,12 @@ const resume = (id) => { leaveSettings(); return call("resume", id); };
 const create = () => { leaveSettings(); return window.pywebview.api.choose_folder(); };
 $("new").onclick = create;
 $("first").onclick = create;
-const openTerminal = () => { leaveSettings(); return call("terminal"); };
+// The list of agents would cover the terminal too, and the terminal is the last thing you asked for.
+const openTerminal = async () => {
+  leaveSettings();
+  for (const { id } of unpicked) await call("choose", id, "cancel");
+  await call("terminal");
+};
 $("terminal").onclick = openTerminal;
 $("first-terminal").onclick = openTerminal;
 $("one").onclick = () => seeAll(false);

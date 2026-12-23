@@ -432,6 +432,21 @@ def test_the_new_agent_is_asked_for_without_the_settings_over_it(page):
     assert it.js("document.activeElement === $('picker-list').firstChild")
 
 
+def test_a_new_terminal_takes_the_place_of_the_list_of_agents(page):
+    folder = {"folder": "~/x", "others": None, "provider": None, "error": "", "problem": "", "providers": []}
+    asked = {"id": "3", "folder": "~/y", "others": ["a"], "provider": "claude", "error": "", "problem": ""}
+    it = page(info("a"), choices=[folder | {"id": "1"}, folder | {"id": "2"}])
+    assert it.shown("#picker")
+    it.receive("choices", choices=[folder | {"id": "1"}, folder | {"id": "2"}, asked])
+    it.click("#terminal")
+    it.until("calls.some(([name]) => name === 'terminal')")
+    assert it.js("calls.filter(([name]) => name === 'choose' || name === 'terminal')") == [
+        ["choose", "1", "cancel"], ["choose", "2", "cancel"], ["terminal"]]
+    it.receive("choices", choices=[])
+    it.receive("added", agent=info("t", terminal=True))
+    assert not it.shown("#picker") and not it.js("$('work').inert") and it.js("active") == "t"
+
+
 def test_the_text_changes_size_with_the_keyboard(page):
     it = page(info("a"))
     for key in ("+", "-", "0"):
