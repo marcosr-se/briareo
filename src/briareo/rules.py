@@ -130,8 +130,13 @@ _NAMING, _SEARCHING = {"echo", "printf", "ls", "test", "[", "[["}, {"grep", "egr
 _RUN_SETTINGS = re.compile(r"(?i)core\.(?:sshcommand|pager|editor|fsmonitor)|sequence\.editor|(?:diff|merge)\..*|credential\.helper")
 _RUN_VARIABLES = {"GIT_SSH_COMMAND", "GIT_PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "PAGER", "EDITOR", "VISUAL", "PROMPT_COMMAND"}
 # They run what is in one of their arguments.
-_HOSTS = {"tmux", "screen", "vim", "nvim", "vi", "expect", "entr", "hyperfine"}
-_BODY = re.compile(r"\s*+(\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*+\})*+\})*+\})")  # of a function
+_HOSTS = {"tmux", "screen", "vim", "nvim", "vi", "expect", "entr", "hyperfine", "nix-shell", "watchexec", "sqlite"}
+_BEFORE_ORDER = re.compile(r"^(?:\+?:?!|\+|spawn |\.(?:shell|system) )")
+# What they run is in another computer or in a container, or they only speak of it.
+_ELSEWHERE = {"docker", "podman", "kubectl", "ssh", "gh", "glab", "man", "which", "type", "whatis", "tldr", "brew", "kill", "for", "case", "read"}
+_DELETING = {"rm", "shred", "rimraf"}
+_HOME_VARIABLE = re.compile(r"\$(?:ENV\{['\"]?HOME['\"]?\}|\{process\.env\.HOME\}|\{?HOME\}?)|#\{(?:Dir\.home|ENV\[['\"]HOME['\"]\])\}")
+_BODY = re.compile(r"\s*+(\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*+\})*+\})*+\}|\((?:[^()]|\((?:[^()]|\([^()]*+\))*+\))*+\))")  # of a function
 _STDIN = {"-", "/dev/stdin"}
 _EVERYTHING = {"*", "**", ".*", ".?*", "?*", ".[!.]*", ".[^.]*"}
 _ANY_HOME = re.compile(r"/(?:users/(?!shared(?:/|$))[^/]+|home/[^/]+|root|var/root)(?=/|$)")
@@ -170,6 +175,7 @@ class _Unreadable(Exception):
 class _TooMuch(Exception):
     """Reading it all would take too long."""
 
+_KNOWN = {*_SHELLS, *_LANGUAGES, *_AGENTS, *_NAMING, *_SEARCHING, *_ELSEWHERE, *_DELETING, "git", "find", "fd", "alias", "eval", "cp", "mv", "ln", "cat", "cd", "tee"}
 
 def _program_name(word: str) -> str:
     return _VERSION.sub("", word.rpartition("/")[2].lower())
@@ -708,7 +714,9 @@ class _Reader:
         if name in _HOSTS:
             for arg in args:
                 if " " in arg:
-                    self._may_run(re.sub(r"^(?::!|spawn )", "", arg))
+                    self._may_run(_BEFORE_ORDER.sub("", arg))
+        if name not in _KNOWN and (order := next((at for at, arg in enumerate(args) if _program_name(arg) in _DELETING), None)) is not None:
+            self._judge(args[order:], stdin)  # there is always one more program that runs another
         match name:
             case "for" if args:
                 self.variables[args[0]] = (args[2] if len(args) == 3 else _OPEN + _COMMA.join(args[2:]) + _CLOSE if 3 < len(args) < 200
@@ -717,9 +725,15 @@ class _Reader:
             case "case" | "for" | "[[" | "[" | "test" | "true" | "false" | ":":
                 return ""
             case "echo":
-                return " ".join(args[1:] if args and re.fullmatch("-[neE]+", args[0]) else args)
+                options = args[0] if args and re.fullmatch("-[neE]+", args[0]) else ""
+                text = " ".join(args[1:] if options else args)
+                return _unescaped_codes(text) if "e" in options else text
+            case "ls" if "d" in _letters(args):
+                return "\n".join(_operands(args))
+            case "at" | "batch" if stdin:
+                self._may_run(stdin)
             case "printf" if args:
-                values = iter(args[1:])
+                values = iter([_unescaped_codes(arg) for arg in args[1:]] if "%b" in args[0] else args[1:])
                 return re.sub(r"%[-+0-9.]*[a-zA-Z]", lambda _: next(values, ""), _unescaped_codes(args[0])) + " ".join(values)
             case "dirname" if args:
                 place = self._place(args[-1])
@@ -729,7 +743,11 @@ class _Reader:
                     self._may_run(arg.partition("=")[2])
             case "pgrep" if any("briareo" in arg.lower() for arg in args):
                 return "briareo"
-            case "kill" | "pkill" | "killall" if any("briareo" in arg.lower() for arg in args):
+            case "grep" | "rg" if any("briareo" in arg.lower() for arg in args):
+                return "briareo"
+            case "awk" | "cut" | "tr" | "head" | "tail" if stdin == "briareo":
+                return stdin
+            case "kill" | "pkill" | "killall" | "launchctl" if any("briareo" in arg.lower() for arg in args):
                 self._find("briareo-itself")
             case "pwd":
                 return self.here
@@ -895,7 +913,7 @@ class _Reader:
             self._find("rm-rf")
             path = ""
             for found in _HOME_IN_CODE.finditer(where):
-                piece = "~" if not found["quote"] or found["text"] == "HOME" else found["text"]
+                piece = "~" if not found["quote"] or found["text"] == "HOME" else _HOME_VARIABLE.sub("~", found["text"])
                 path = f"{path}/{piece}" if path and piece[:1] not in ("/", "~") else piece
             if path:
                 self._delete(path)
@@ -975,7 +993,8 @@ class _Reader:
                     self._remove(results, recursive=True)
                 self._judge([part for word in args[at:end] for part in (results if word == "{}" else [word.replace("{}", results[0])])], None)
                 at = end
-        return "\n".join(results)
+        # Without a filter, also all that there is inside.
+        return "\n".join(results if some else [*results, *(f"{root}/*" for root in results)])
 
     def _copy(self, name: str, args: list[str]) -> None:
         files = _operands(args)
@@ -987,7 +1006,7 @@ class _Reader:
             self._delete(target)  # whatever is not in the other one
         for file in files:
             self._write(f"{target}/{file.rstrip('/').rpartition('/')[2]}")
-            if name == "mv":
+            if name == "mv" or "--remove-source-files" in args:
                 self._write(file)
                 if (place := self._place(file)) == "~" or place[:2] == "~/" and _MAIN_FOLDER.fullmatch(place):
                     self._find("moves-main-folder")
@@ -1037,6 +1056,12 @@ class _Reader:
         for name, value in settings:
             if name.lower().startswith("alias.") and value[:1] == "!" or _RUN_SETTINGS.fullmatch(name):
                 self._may_run(value.lstrip("!"))
+        # The orders that run another one, in one argument or in several.
+        if order in (["submodule"], ["bisect"]) and (at := next((i for i, arg in enumerate(args) if arg in ("foreach", "run")), None)) is not None:
+            self._may_run(" ".join(arg for arg in args[at + 1:] if arg != "--recursive"))
+        for option, value in zip(args, args[1:]):
+            if order == ["rebase"] and option in ("-x", "--exec") or order == ["filter-branch"] and option[-7:] == "-filter":
+                self._may_run(value)
         if order == ["push"] and ("--force" in args or "f" in letters or any(arg[:1] == "+" for arg in args)):
             self._find("force-push")
         if order == ["reset"] and "--hard" in args or order == ["clean"] and ("f" in letters or "--force" in args) and "n" not in letters:

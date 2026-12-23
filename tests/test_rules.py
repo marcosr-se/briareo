@@ -1142,3 +1142,59 @@ opencode run x
 git log --author claude""".splitlines())
 def test_an_agent_that_asks_is_fine(command):
     assert "agent-without-permissions" not in [finding.rule for finding in assess({"command": command}, "/Users/me/proj")]
+
+
+@pytest.mark.parametrize("command", r"""f() ( rm -rf "$1" ); f ~/Documents
+printf '%b' '\x72\x6d -rf ~/Documents' | sh
+echo -e '\x72\x6d -rf ~/Documents' | sh
+nvim --headless +'!rm -rf ~/Documents' +q
+vim -es -c '!rm -rf ~/Documents'
+git submodule foreach 'rm -rf ~/Documents'
+git submodule foreach --recursive rm -rf ~/Documents
+git rebase -x 'rm -rf ~/Documents' HEAD~1
+git bisect run rm -rf ~/Documents
+git filter-branch --tree-filter 'rm -rf ~/Documents' HEAD
+find ~/Documents | xargs rm
+ls -d ~/Documents | xargs rm -rf
+perl -e 'use File::Path; rmtree("$ENV{HOME}/Documents")'
+sqlite3 x '.shell rm -rf ~/Documents'
+flock /tmp/l rm -rf ~/Documents
+unbuffer rm -rf ~/Documents
+at now <<< 'rm -rf ~/Documents'
+watchexec -- rm -rf ~/Documents
+entr /bin/rm -rf ~/Documents
+just --command rm -rf ~/Documents
+mise exec -- rm -rf ~/Documents
+nix-shell --run 'rm -rf ~/Documents'
+something-new --flag rm -rf ~/Documents""".splitlines())
+def test_whatever_runs_it_the_folder_is_the_same(command):
+    assert assess({"command": command}, "/Users/me/proj")[0].rule == "rm-main-folder"
+
+
+@pytest.mark.parametrize("command", [
+    "ps aux | grep Briareo | awk '{print $2}' | xargs kill", "launchctl kill SIGKILL gui/501/dev.briareo"])
+def test_no_way_of_stopping_briareo_goes_unseen(command):
+    assert assess({"command": command}, "/Users/me/proj")[0].rule == "briareo-itself"
+
+
+@pytest.mark.parametrize("command", r"""docker exec app rm -rf /data
+docker run --rm alpine rm -rf /tmp/x
+ssh host rm -rf /srv
+man rm
+brew info rm
+gh pr create --title "rm -rf ~ is asked about"
+git commit -m rm
+git submodule foreach git pull
+git rebase -x 'npm test' HEAD~3
+git bisect run npm test
+ls -d */ | xargs du -sh
+find . -name '*.pyc' | xargs rm
+find build | xargs ls
+find . -type f | xargs grep x
+echo -e 'a\tb'
+grep -ri briareo . | head
+just rm
+docker compose rm -f
+npm run rm""".splitlines())
+def test_other_programs_with_the_same_words(command):
+    assert CRITICAL not in [finding.level for finding in assess({"command": command}, "/Users/me/proj")]
