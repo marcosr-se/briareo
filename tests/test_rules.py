@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from briareo.rules import CRITICAL, WARNING, assess, redact
@@ -88,3 +90,27 @@ def test_hides_literal_values(text, expected):
 ])
 def test_shows_whole_what_is_not_a_literal_value(text):
     assert redact(text) == text
+
+
+def secrets_padded_with(*texts):
+    return [pytest.param(text * (600_000 // len(text)) + end, id=f"{text[:12]!r} {end!r}") for text in texts for end in ("", "$(x)")]
+
+
+@pytest.mark.parametrize("text", secrets_padded_with(
+    "a-", "token=", "token-", "token ", "token:", "TOKEN=abc\" ", "sk-", "ghp_", "authorization:bearer ", "authorization: ", " ", "\"'"))
+def test_hiding_does_not_take_long(text):
+    start = time.process_time()
+    redact(text)
+    assert time.process_time() - start < 1
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("a=token=abc", "a=token=[hidden]"),
+    ("--token=abc --x", "--token=[hidden] --x"),
+    ("x-sk-" + "a" * 20 + "-ghp_" + "b" * 20, "x-[hidden]"),
+    ("ghp_" + "b" * 20 + "-sk-" + "a" * 20, "[hidden]-[hidden]"),
+    ("token=token=abc$(x) token=abc", "token=token=abc$(x) token=[hidden]"),
+    ("'token=abc' \"token=abc\" token=abc'x'", "'token=[hidden]' \"token=[hidden]\" token=abc'x'"),
+])
+def test_hides_the_same_values_however_they_are_mixed(text, expected):
+    assert redact(text) == expected

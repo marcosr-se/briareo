@@ -98,25 +98,46 @@ def assess(tool_input: dict) -> list[Finding]:
 
 # Only plain values are hidden: characters that the shell never expands, up to the end of
 # the word. Anything else may be part of what runs, so it is shown whole.
-_VALUE = r"[A-Za-z0-9._~+/=@%:,-]++(?=[\s;&|]|\Z|(?P<quote>[\"'])(?:[\s;&|)]|\Z))"
-_SECRETS = (
-    re.compile(r"(?i)(authorization:[ \t]*(?:bearer|basic)[ \t]+)" + _VALUE),
+_VALUE = re.compile(r"(?i)[A-Za-z0-9._~+/=@%:,-]++(?P<whole>(?=[\s;&|]|\Z|(?P<quote>[\"'])(?:[\s;&|)]|\Z)))?")
+# What comes before one. Each word is looked at once, from its start, or a long text would take minutes.
+_NAMES = (
+    re.compile(r"(?i)authorization:[ \t]*(?:bearer|basic)[ \t]+"),
     # "NAME= program" runs that program, so nothing may come between "=" and the value.
-    re.compile(r"(?i)(\b[\w-]*(?:token|secret|passw(?:or)?d|api[_-]?key)[\w-]*(?:=|[ \t]*:[ \t]*))" + _VALUE),
-    re.compile(r"()\b(?:gh[pousr]_\w{20,}+|github_pat_\w{20,}+|sk-[\w-]{20,}+|AKIA[0-9A-Z]{16})(?![\"']*[$`(\\])"),
+    re.compile(r"(?i)(?<![\w-])(?=[\w-]*?(?:token|secret|passw(?:or)?d|api[_-]?key))[\w-]*+(?:=|[ \t]*+:[ \t]*+)"),
+)
+_NOT_EXPANDED = r"(?![\"']*+[$`(\\])"
+_KEYS = (
+    re.compile(r"(?<![\w-])((?>[\w-]*?\b(?=sk-)))sk-[\w-]{20,}+" + _NOT_EXPANDED),
+    re.compile(r"()\b(?:gh[pousr]_\w{20,}+|github_pat_\w{20,}+|AKIA[0-9A-Z]{16})" + _NOT_EXPANDED),
 )
 
 
-def _hide(match: re.Match[str]) -> str:
-    quote = match.groupdict().get("quote")
-    if quote and match.string.count(quote, 0, match.start()) % 2 == 0:
-        # That quote opens here instead of closing, so the value goes on.
-        return match[0]
-    return f"{match[1]}[hidden]"
+def _hide_values(name: re.Pattern[str], text: str) -> str:
+    shown, copied, value = [], 0, None
+    quotes, counted = {'"': 0, "'": 0}, 0
+    found = name.search(text)
+    while found:
+        start = found.end()
+        # Inside the same run of plain characters, what follows it is the same.
+        if value is None or start >= value.end():
+            value = _VALUE.match(text, start)
+        if value and value["whole"] is not None:
+            for quote in quotes:
+                quotes[quote] += text.count(quote, counted, found.start())
+            counted = found.start()
+            # An even number means that the quote opens here instead of closing, so the value goes on.
+            if not value["quote"] or quotes[value["quote"]] % 2:
+                shown += text[copied:start], "[hidden]"
+                copied = value.end()
+            start = value.end()
+        found = name.search(text, start)
+    return "".join(shown) + text[copied:]
 
 
 def redact(text: str) -> str:
     """Hide recognisable credentials before they are written to the log."""
-    for pattern in _SECRETS:
-        text = pattern.sub(_hide, text)
+    for name in _NAMES:
+        text = _hide_values(name, text)
+    for key in _KEYS:
+        text = key.sub(r"\1[hidden]", text)
     return text
