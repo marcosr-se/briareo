@@ -111,6 +111,7 @@ _NOT_ASKING = re.compile(
 # They only name files, or their first word is a pattern.
 _NAMING, _SEARCHING = {"echo", "printf", "ls", "test", "[", "[["}, {"grep", "egrep", "fgrep", "rg", "ag", "sed", "awk", "jq"}
 
+_STDIN = {"-", "/dev/stdin"}
 _EVERYTHING = {"*", "**", ".*", ".?*", "?*", ".[!.]*", ".[^.]*"}
 _ANY_HOME = re.compile(r"/(?:users/(?!shared(?:/|$))[^/]+|home/[^/]+|root|var/root)(?=/|$)")
 _SAME_DISK = re.compile(r"/(?:system/volumes/data|private)(?=/)")
@@ -235,6 +236,7 @@ class _Reader:
         text, printed, cases = self.text, [], 0
         words, targets, stdin, out = [], [], given, ""
         first, fresh, piped = True, False, False  # nothing but keywords yet, something was run, after a |
+        pattern = False  # of a case
         while True:
             at = self.at = _BLANK.match(text, self.at).end()
             char = text[at:at + 1]
@@ -263,7 +265,8 @@ class _Reader:
                     if word in _KEYWORDS:
                         if word == "function" and (name := _FUNCTION.match(text, self.at)):
                             self.at = name.end()
-                        cases = max(0, cases + (word == "case") - (word == "esac"))
+                        if word in ("case", "esac"):
+                            cases, pattern = max(0, cases + (1 if word == "case" else -1)), word == "case"
                         if word == "case":
                             words, first = ["case"], False
                         continue
@@ -273,6 +276,9 @@ class _Reader:
                 words += read
                 continue
             operator = found[0] if found else ""
+            if operator == "(" and pattern:
+                self.at += 1
+                continue
             if operator == "(":
                 if words and (empty := _NO_ARGUMENTS.match(text, at)):
                     self.at, words, first = empty.end(), [], True
@@ -290,9 +296,8 @@ class _Reader:
                 self.at, self.document = self.document[1], None
             if operator == "\n" and piped and not words and not fresh:
                 continue
-            if operator == ")" and cases:
-                # What came before was one of the patterns of the case.
-                words, targets, stdin, first, fresh = [], [], given, True, False
+            if operator == ")" and pattern:
+                words, targets, stdin, first, fresh, pattern = [], [], given, True, False, False
                 continue
             if words:
                 out, fresh = self._judge(words, stdin), True
@@ -307,7 +312,7 @@ class _Reader:
                 stdin = given
                 if fresh and out:
                     printed.append(out)
-            words, targets, first, fresh = [], [], True, False
+            words, targets, first, fresh, pattern = [], [], True, False, pattern or (cases > 0 and operator[:2] in (";;", ";&"))
             if operator in ("", ")"):
                 if operator != closing:
                     raise _Unreadable
@@ -542,7 +547,9 @@ class _Reader:
         if not name:
             raise _Unreadable
         self.at = name.end()
+        self._deeper()
         change = self._quoted("}")
+        self.depth -= 1
         value = self._variable(name[2])
         other = change.lstrip(":")[1:].strip("'\"")
         match change.lstrip(":")[:1]:
@@ -590,6 +597,8 @@ class _Reader:
             if name == "xargs":
                 return self._xargs(words[start:at], words[at:], stdin)
             at += name in ("timeout", "gtimeout")
+            if at >= len(words) and name in ("sudo", "doas"):
+                return self._shell([], stdin)
         return ""
 
     def _assign(self, assignment: re.Match[str], word: str) -> None:
@@ -660,7 +669,7 @@ class _Reader:
                 return " ".join(args)
             case "cat":
                 files = _operands(args) or ["-"]
-                contents = [stdin if file == "-" else self._contents(file) for file in files]
+                contents = [stdin if file in _STDIN else self._contents(file) for file in files]
                 return contents[0] or _UNKNOWN if len(contents) == 1 else "\n".join(part or _UNKNOWN for part in contents)
             case "cd" | "pushd":
                 target = next(iter(_operands(args)), "~")
@@ -754,7 +763,7 @@ class _Reader:
                 break
             at += args[at - 1] in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file")
         letters, rest = _letters(args[:at]), args[at:]
-        if rest[:1] == ["-"]:
+        if rest and rest[0] in _STDIN:
             rest = rest[1:]
         if "c" in letters:
             self._arguments(rest[2:])
@@ -781,6 +790,8 @@ class _Reader:
                     break
             elif arg in ("-r", "--require", "-W", "-X", "-I", "-M", "-l"):
                 at += 1
+            elif arg in _STDIN:
+                break
             elif arg[:1] != "-":
                 script = arg
                 break
