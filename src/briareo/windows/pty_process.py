@@ -16,7 +16,7 @@ from collections.abc import Callable
 from ctypes import wintypes
 
 from ..processes import Process, find
-from .processes import Handle, started
+from .processes import Handle, end as end_process, started
 
 REDRAW_PAUSE = 0.2
 GRACE = 3  # seconds that a program has to save its things and end by itself
@@ -120,7 +120,7 @@ def _block(env: dict[str, str]) -> ctypes.Array:
 class PtyProcess:
     def __init__(self, argv: list[str], cwd: str, env: dict[str, str], cols: int, rows: int,
                  on_output: Callable[[bytes], None], on_exit: Callable[[int], None], mark: str = "") -> None:
-        """The program has to be a whole path. OSError if it cannot start."""
+        """With a mark, closing it also ends what it left running. The program has to be a whole path. OSError if it cannot start."""
         if os.path.splitext(argv[0])[1].lower() != ".exe":
             # The system would give a script to cmd.exe, which reads some letters of the arguments as orders.
             raise OSError(0, "It is not a program", argv[0])
@@ -129,7 +129,7 @@ class PtyProcess:
         self._writing = threading.Lock()
         self._ended = threading.Event()
         self._cleaning: threading.Thread | None = None
-        self._closing = False
+        self._closing, self._all_goes = False, bool(mark)
         kernel, opened = _kernel(), []
         self._console: int | None = None
         try:
@@ -267,8 +267,14 @@ class PtyProcess:
         end = time.monotonic() + GRACE
         while not self._ended.is_set() and time.monotonic() < end:
             self._ended.wait(0.05)
-        left = {process for pid in self._pids() if (process := find(pid))}
-        _kernel().TerminateJobObject(self._job, 1)
+        left = {process for pid in self._pids() if (process := find(pid)) and (self._all_goes or pid == self.pid)}
+        if self._all_goes:
+            _kernel().TerminateJobObject(self._job, 1)
+        else:
+            # What you leave running in your own terminal goes on when the job is closed.
+            _kernel().SetInformationJobObject(self._job, JOB_LIMITS, ctypes.byref(_Limits()), ctypes.sizeof(_Limits))
+            if self.root:
+                end_process(self.root.pid, self.root.started)
         end = time.monotonic() + LAST_GRACE
         while (left := {process for process in left if find(process.pid) == process}) and time.monotonic() < end:
             time.sleep(0.02)

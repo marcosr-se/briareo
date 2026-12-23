@@ -24,6 +24,8 @@ class Shell(Provider):
 
     def launch(self, address: str, session: str = "", copy: str = "", safe: bool = False) -> list[str]:
         shell = self.argv[0]
+        if sys.platform == "win32":
+            return [shell, *(["-NoLogo"] if os.path.basename(shell).lower() != "cmd.exe" else [])]
         if os.path.basename(shell) == "bash":
             return [shell, "--init-file", str(FILES / "bashrc"), "-i"]
         return [shell, "-l"]
@@ -48,6 +50,9 @@ def notices(shell: str) -> bool:
 
 
 def terminal(env: dict[str, str], programs: Iterable[str]) -> Provider:
+    if sys.platform == "win32":
+        found = (find_program(name, env) for name in ("pwsh", "powershell", "cmd"))
+        return Shell("terminal", "Terminal", (next(filter(None, found), "cmd.exe"), *programs))
     shell = env.get("SHELL", "")
     usable = os.path.isabs(shell) and os.path.isfile(shell) and os.access(shell, os.X_OK)
     return Shell("terminal", "Terminal", (shell if usable else "/bin/sh", *programs))

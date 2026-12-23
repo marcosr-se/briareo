@@ -25,6 +25,8 @@ PATH_SIZE = 4096
 CTL_KERN, KERN_PROCARGS2, ARGS_SIZE = 1, 49, 1 << 20  # from <sys/sysctl.h>
 SYSTEM = 1  # the first process, whose session is that of the apps
 MOST_ANCESTORS = 64
+# For the programs that Briareo runs to ask them something. On Windows they would open a window.
+QUIETLY = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW
 
 
 @dataclass(frozen=True)

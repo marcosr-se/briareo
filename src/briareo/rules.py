@@ -1302,7 +1302,7 @@ def _languages(tool: str) -> tuple[bool, ...]:
     name = tool.lower()
     if name in ("powershell", "pwsh"):
         return (True,)
-    return (False,) if sys.platform != "win32" or name == "bash" else (False, True)
+    return (False, True) if sys.platform == "win32" and name != "bash" else (False,)
 
 
 def _read(tool_input: dict, folder: str | os.PathLike[str] | None, in_powershell: bool) -> _Reader:
@@ -1315,7 +1315,7 @@ def _read(tool_input: dict, folder: str | os.PathLike[str] | None, in_powershell
     return reader
 
 
-def assess(tool_input: dict, folder: str | os.PathLike[str] | None = None, tool: str = "") -> list[Finding]:
+def assess(tool_input: dict, folder: str | os.PathLike[str] | None = None, tool: str = "Bash") -> list[Finding]:
     """Assess a tool call, most serious finding first.
 
     What counts is what it carries and not the name of the tool, which each agent chooses:
@@ -1332,7 +1332,7 @@ def assess(tool_input: dict, folder: str | os.PathLike[str] | None = None, tool:
     return sorted((Finding(rule, *RULES[rule]) for rule in rules), key=lambda f: -_ORDER[f.level])
 
 
-def critical_parts(tool_input: dict, folder: str | os.PathLike[str] | None = None, tool: str = "") -> list[tuple[int, int]]:
+def critical_parts(tool_input: dict, folder: str | os.PathLike[str] | None = None, tool: str = "Bash") -> list[tuple[int, int]]:
     """From where to where are the critical commands in the one of a tool call, as far as it is known."""
     readers = [_read(tool_input, folder, language) for language in _languages(tool)]
     found: list[tuple[int, int]] = []

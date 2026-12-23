@@ -16,9 +16,10 @@ from pathlib import Path
 
 from ..channel import Line, Refused
 from ..card import whole
-from ..events import MAX_DETAIL, UNANSWERED, critical_reason, default_log_dir, own_command, summarize
+from ..processes import QUIETLY
+from ..events import MAX_DETAIL, UNANSWERED, critical_reason, default_log_dir, own_command, own_words, summarize
 from ..rules import assess, redact
-from .base import Provider
+from .base import Provider, find_program
 
 # What a skill carries runs while it loads, without being a call of a tool, and it can only be blocked.
 SKILL = "PreSkillShellCommand"
@@ -93,10 +94,28 @@ def _safe() -> dict:
     }
 
 
+def _called(*args: str) -> dict:
+    if sys.platform != "win32":
+        return {"command": own_command(*args)}
+    # Without a shell, because there it could be one or another, and each one reads the bars in its way.
+    program, *args = own_words(*args)
+    return {"command": program.replace("\\", "/"), "args": args}
+
+
+def _status_command(address: str) -> str:
+    if sys.platform != "win32":
+        return own_command("--status", address)
+    # This one always goes through a shell, and only what has no spaces is the same in both.
+    from ..windows.processes import short_path
+
+    program, *args = own_words("--status", address)
+    return " ".join([short_path(program).replace("\\", "/"), *args])
+
+
 def settings_for(address: str, copy: bool = False, safe: bool = False) -> str:
     """Session settings that connect an agent to Briareo: its hooks and its usage figures."""
     def entry(name: str) -> list:
-        hook = {"type": "command", "command": own_command("--hook", "claude", address), "timeout": 10}
+        hook = {"type": "command", **_called("--hook", "claude", address), "timeout": 10}
         if name in CHECKED:
             # If the check itself fails, the tool does not run.
             hook |= {"timeout": HOOK_TIMEOUT, "onFailure": "block"}
@@ -109,7 +128,7 @@ def settings_for(address: str, copy: bool = False, safe: bool = False) -> str:
         # Stated here because these settings take precedence over the project's.
         "disableAllHooks": False,
         "hooks": {name: entry(name) for name in HOOK_EVENTS},
-        "statusLine": {"type": "command", "command": own_command("--status", address)},
+        "statusLine": {"type": "command", "command": _status_command(address)},
     })
 
 
@@ -157,8 +176,10 @@ def build_event(payload: dict) -> dict:
 def claude_problem(env: dict[str, str]) -> str | None:
     """Why agents cannot start with the installed Claude Code, or None if they can."""
     try:
+        if (program := find_program("claude", env)) is None:
+            raise FileNotFoundError
         # Outside the project, so that nothing in its folder takes part.
-        done = subprocess.run(["claude", "--version"], env=env, cwd="/", stdin=subprocess.DEVNULL,
+        done = subprocess.run([program, "--version"], env=env, cwd="/", stdin=subprocess.DEVNULL, **QUIETLY,
                               capture_output=True, text=True, errors="replace", timeout=VERSION_TIMEOUT)
     except FileNotFoundError:
         return "Claude Code was not found. Install it from https://code.claude.com/docs and open it again."
@@ -224,9 +245,9 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
 
 class ClaudeCode(Provider):
     about = "Made by Anthropic. It needs an account."
-    install = "curl -fsSL https://claude.ai/install.sh | bash"
+    install = "irm https://claude.ai/install.ps1 | iex" if sys.platform == "win32" else "curl -fsSL https://claude.ai/install.sh | bash"
     website = "https://code.claude.com/docs"
-    can_be_safe = True
+    can_be_safe = sys.platform != "win32"  # it has no sandbox there
     watched = True
     copies = (".claude", "worktrees")
     usage = "plan"

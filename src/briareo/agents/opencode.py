@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import re
-import shlex
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -21,9 +20,10 @@ from pathlib import Path
 
 from ..channel import Line, Refused, say
 from ..card import whole
-from ..events import critical_reason, own_command, summarize
+from ..events import critical_reason, own_words, summarize
+from ..processes import QUIETLY
 from ..rules import assess, redact
-from .base import Provider
+from .base import Provider, find_program
 
 PLUGIN = Path(__file__).parent.parent / "opencode"
 CONFIG = "OPENCODE_CONFIG_CONTENT"
@@ -40,8 +40,10 @@ ELSEWHERE = {"upgrade", "update", "uninstall", "acp", "api", "debug", "auth", "m
 
 def opencode_problem(env: dict[str, str]) -> str | None:
     try:
+        if (program := find_program("opencode", env)) is None:
+            raise FileNotFoundError
         # Outside the project, so that nothing in its folder takes part.
-        done = subprocess.run(["opencode", "--version"], env=env, cwd="/", stdin=subprocess.DEVNULL,
+        done = subprocess.run([program, "--version"], env=env, cwd="/", stdin=subprocess.DEVNULL, **QUIETLY,
                               capture_output=True, text=True, errors="replace", timeout=VERSION_TIMEOUT)
     except FileNotFoundError:
         return "OpenCode was not found. Install it from https://opencode.ai and open it again."
@@ -65,8 +67,8 @@ def config_for(address: str, yours: str) -> str:
     config = json.loads(yours) if yours.strip() else {}
     if not isinstance(config, dict) or not isinstance(config.setdefault("plugins", []), list):
         raise ValueError(CONFIG)
-    options = {"address": address, "hook": shlex.split(own_command("--hook", "opencode", address)),
-               "feed": shlex.split(own_command("--feed", address))}
+    options = {"address": address, "hook": own_words("--hook", "opencode", address),
+               "feed": own_words("--feed", address)}
     # The last one sees what the others have changed.
     return json.dumps(config | {"plugins": [*config["plugins"], {"package": str(PLUGIN), "options": options}]})
 
@@ -86,9 +88,9 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
     tool_input = payload.get("input")
     tool_input = tool_input if isinstance(tool_input, dict) else {"command": str(tool_input or "")}
     event |= {"event": "PreToolUse", "tool": str(payload["tool"])[:MAX_NAME], "detail": summarize(tool_input),
-              "findings": [vars(finding) for finding in assess(tool_input, payload.get("folder"))]}
+              "findings": [vars(finding) for finding in assess(tool_input, payload.get("folder"), str(payload.get("tool")))]}
     if critical_reason(event):
-        event["card"] = whole(tool_input, payload.get("folder"))
+        event["card"] = whole(tool_input, payload.get("folder"), tool=str(payload.get("tool")))
     try:
         with Line(address) as line:
             asked = line.tell(event)

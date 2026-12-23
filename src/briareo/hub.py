@@ -35,6 +35,7 @@ if sys.platform == "win32":
 else:
     from .pty_process import PtyProcess
 
+SYSTEM = "Windows" if sys.platform == "win32" else "macOS"
 # Seconds from launch without hearing from an agent until the window says it is not watched.
 WATCH_TIMEOUT = 30
 # In these states an agent takes what you write as a message, not as the answer to a question.
@@ -67,6 +68,12 @@ def agent_environment() -> dict[str, str]:
     env = {name: value for name, value in os.environ.items() if not name.startswith(NOT_FOR_AGENTS)}
     env |= {"TERM": "xterm-256color", "COLORTERM": "truecolor"}
     env.setdefault("LANG", "en_US.UTF-8")
+    if sys.platform == "win32":
+        # The apps get yours there. These are where the agents install themselves, which not always say it.
+        env.pop("SHELL", None)  # of the terminal that opened Briareo, if any
+        more = (os.path.expanduser(one) for one in ("~/.local/bin", "~/.opencode/bin", "~/AppData/Roaming/npm"))
+        env["PATH"] = os.pathsep.join([env.get("PATH", ""), *map(os.path.normpath, more)])
+        return env
     mark = "__BRIAREO__"
     try:
         out = subprocess.run(
@@ -573,7 +580,7 @@ class Hub:
             except OSError as error:  # such as a folder of yours that you cannot write in, or no terminals left
                 agent.stale = True
                 about = f" ({visible(str(error.filename))})" if error.filename else ""
-                self._exited(agent, 1, {"title": "Not started.", "text": f"macOS did not allow it: {error.strerror or error}{about}.", "button": "Try again"})
+                self._exited(agent, 1, {"title": "Not started.", "text": f"{SYSTEM} did not allow it: {error.strerror or error}{about}.", "button": "Try again"})
 
     def _launch(self, agent: Agent, env: dict[str, str]) -> None:
         with self._lock:

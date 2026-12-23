@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
+import sys
 
 from ..names import clean
 from .base import Provider, find_program
@@ -48,10 +50,16 @@ def installed(env: dict[str, str]) -> list[Provider]:
     return watched + sorted(others, key=lambda one: one.name.casefold())
 
 
+def _split(command: str) -> list[str]:
+    if sys.platform != "win32":
+        return shlex.split(command)
+    return [re.sub(r"^([\"'])(.*)\1$", r"\2", word) for word in shlex.split(command, posix=False)]  # where a bar is only a bar
+
+
 def custom(command: object, env: dict[str, str]) -> Provider:
     """Any other program, as you typed it. No shell reads it. ValueError says what is wrong."""
     try:
-        words = shlex.split(command) if isinstance(command, str) else []
+        words = _split(command) if isinstance(command, str) else []
     except ValueError:
         raise ValueError("There is a quote without its pair.") from None
     if not words or not words[0]:

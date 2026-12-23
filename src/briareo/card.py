@@ -34,7 +34,7 @@ def _all_of(tool_input: dict) -> str:
     return "\n".join(found)
 
 
-def whole(tool_input: dict, folder: str | os.PathLike[str] | None, unsandboxed: bool = False, tool: str = "") -> dict:
+def whole(tool_input: dict, folder: str | os.PathLike[str] | None, unsandboxed: bool = False, tool: str = "Bash") -> dict:
     """What a tool is about to do, in parts that say whether they are dangerous, and how much was left out."""
     command = command_of(tool_input)
     only = bool(command) and set(tool_input) <= ASIDE

@@ -13,6 +13,7 @@ from pathlib import Path
 from .agents import WATCHED
 from .files import read_file
 from .names import visible
+from .processes import QUIETLY
 
 GIT_TIMEOUT = 5
 COPY_TIMEOUT = 120  # for all the files of a large project
@@ -117,7 +118,7 @@ def _bare(env: dict[str, str], settings: dict[str, str] | None = None) -> dict[s
 
 def _run(folder: Path, env: dict[str, str], settings: dict[str, str], *args: str) -> str:
     try:
-        done = subprocess.run(["git", "-C", str(folder), *args], env=_bare(env, settings), cwd="/", stdin=subprocess.DEVNULL,
+        done = subprocess.run(["git", "-C", str(folder), *args], env=_bare(env, settings), cwd="/", **QUIETLY, stdin=subprocess.DEVNULL,
                               capture_output=True, timeout=COPY_TIMEOUT)
     except FileNotFoundError:
         raise ValueError("Git was not found.") from None
@@ -196,7 +197,7 @@ def why_no_copy(folder: Path, env: dict[str, str]) -> str:
 
     def fails(what: str) -> int:
         return subprocess.run(["git", "-C", os.path.abspath(folder), "rev-parse", "--quiet", "--verify", what],
-                              env=env, cwd="/", stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT).returncode
+                              env=env, cwd="/", **QUIETLY, stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT).returncode
 
     try:
         # The first looks for the commit itself, and the second only for a mention of it.

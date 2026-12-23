@@ -16,7 +16,7 @@ export default {
     // All of them go through the same program, so that they arrive in order.
     const feeder = () => {
       if (kept.feed) return kept.feed
-      const child = spawn(feed[0], feed.slice(1), { stdio: ["pipe", "ignore", "ignore"], cwd: "/" })
+      const child = spawn(feed[0], feed.slice(1), { stdio: ["pipe", "ignore", "ignore"], cwd: "/", windowsHide: true })
       const gone = () => { if (kept.feed === child) kept.feed = null }
       child.on("error", gone)
       child.on("exit", gone)
@@ -35,7 +35,7 @@ export default {
     // Anything but a clear yes is a no.
     const tell = (payload, session) => new Promise((resolve) => {
       let said = ""
-      const child = spawn(hook[0], hook.slice(1), { stdio: ["pipe", "pipe", "ignore"], cwd: "/" })
+      const child = spawn(hook[0], hook.slice(1), { stdio: ["pipe", "pipe", "ignore"], cwd: "/", windowsHide: true })
       const mine = asking.get(session) ?? asking.set(session, new Set()).get(session)
       mine.add(child)
       const end = (answer) => { mine.delete(child); resolve(answer) }

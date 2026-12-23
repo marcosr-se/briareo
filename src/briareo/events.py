@@ -54,16 +54,18 @@ def default_log_dir() -> Path:
 def own_program() -> str:
     """The program that agents and terminals run to talk to Briareo."""
     # The packaged app carries a small console twin, so hooks never touch the Dock.
-    return str(Path(sys.executable).with_name("briareo-hook")) if getattr(sys, "frozen", False) else sys.executable
+    return str(Path(sys.executable).with_name("briareo-hook.exe" if sys.platform == "win32" else "briareo-hook")) if getattr(sys, "frozen", False) else sys.executable
+
+
+def own_words(*args: str | Path) -> list[str]:
+    """How an agent calls Briareo back."""
+    # Isolated (-I), so Python loads nothing from the project the agent works in.
+    return [own_program(), *([] if getattr(sys, "frozen", False) else ["-I", "-m", "briareo"]), *map(str, args)]
 
 
 def own_command(*args: str | Path) -> str:
-    """The shell command that makes an agent call Briareo back."""
-    args = [str(arg) for arg in args]
-    if getattr(sys, "frozen", False):
-        return shlex.join([own_program(), *args])
-    # Isolated (-I), so Python loads nothing from the project the agent works in.
-    return shlex.join([own_program(), "-I", "-m", "briareo", *args])
+    """The same, for a shell."""
+    return shlex.join(own_words(*args))
 
 
 def summarize(tool_input: dict) -> str:

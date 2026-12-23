@@ -91,6 +91,14 @@ def program(pid: int) -> str:
         return path.value if found else ""
 
 
+def short_path(path: str) -> str:
+    """The same file without spaces in its name, if the disk keeps such names. If not, as it was."""
+    if " " not in path:
+        return path
+    short = ctypes.create_unicode_buffer(PATH_SIZE)
+    return short.value if ctypes.WinDLL("kernel32").GetShortPathNameW(ctypes.c_wchar_p(path), short, PATH_SIZE) else path
+
+
 def end(pid: int, since: int) -> None:
     """End that process, and not another one that has got its number since."""
     with Handle(pid, PROCESS_TERMINATE) as process:

@@ -946,6 +946,7 @@ def test_reading_those_files_is_fine():
     assert assess({"file_path": "/x/notes.md", "content": "echo x > ~/.zshrc; rm -rf ~"}) == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="there it is always in the same place")
 def test_the_folder_of_the_state_can_be_another(monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", "/x/state")
     assert assess({"file_path": "/x/state/briareo/a.jsonl", "content": ""})[0].rule == "briareo-itself"

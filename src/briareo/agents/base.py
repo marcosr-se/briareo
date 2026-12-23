@@ -8,7 +8,9 @@ know which one it is.
 from __future__ import annotations
 
 import os
+import re
 import shutil
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -16,7 +18,28 @@ from dataclasses import dataclass
 def find_program(name: str, env: dict[str, str]) -> str | None:
     """Where a program is. Never in the folder of a project, so relative places are skipped."""
     places = [place for place in env.get("PATH", "").split(os.pathsep) if os.path.isabs(place)]
+    if sys.platform == "win32":
+        return _windows_program(name, places)
     return shutil.which(name, path=os.pathsep.join(places)) if places else None
+
+
+def _windows_program(name: str, places: list[str]) -> str | None:
+    """Always a real program. What npm leaves there is a script for cmd.exe, which would read the arguments again."""
+    if os.path.isabs(name):
+        return name if name.lower().endswith(".exe") and os.path.isfile(name) else None
+    for place in places:
+        base = os.path.join(place, name)
+        for file in (base, f"{base}.exe"):
+            if file.lower().endswith(".exe") and os.path.isfile(file):
+                return file
+        try:
+            with open(f"{base}.cmd", encoding="utf-8", errors="replace") as script:
+                inside = re.search(r"%(?:~dp0|dp0%)\\?([^\"%\n]{1,300}\.exe)\"", script.read(10_000))
+        except OSError:
+            continue
+        if inside and os.path.isfile(real := os.path.normpath(os.path.join(place, inside[1]))):
+            return real
+    return None
 
 
 @dataclass(frozen=True)

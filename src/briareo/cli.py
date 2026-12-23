@@ -6,6 +6,10 @@ from pathlib import Path
 
 
 def main() -> None:
+    if sys.platform == "win32":
+        for one in (sys.stdin, sys.stdout, sys.stderr):
+            if one is not None:  # the window has none
+                one.reconfigure(encoding="utf-8")
     # The agents call this on every event, so it skips loading the window.
     if len(sys.argv) == 4 and sys.argv[1] == "--hook":
         from .agents import find
