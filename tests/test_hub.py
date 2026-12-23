@@ -1829,3 +1829,27 @@ def test_an_agent_installed_meanwhile_is_found_without_opening_briareo_again(tmp
         assert [one["id"] for one in shown["providers"]] == ["claude"] and shown["missing"] == []
     finally:
         hub.close_all()
+
+
+def test_coming_back_many_times_looks_once_at_a_time(tmp_path, monkeypatch):
+    asked, go_on = [], threading.Event()
+    go_on.set()
+    monkeypatch.setattr("briareo.hub.agent_environment", lambda: (asked.append(1), go_on.wait(5)) and {"PATH": "/nowhere"})
+    hub = Hub(tmp_path / "log")
+    try:
+        hub.open(tmp_path)
+        id = next(iter(hub.choices))
+        asked.clear(), go_on.clear()
+        threads = [threading.Thread(target=hub.look_again, args=(id,)) for _ in range(5)]
+        for thread in threads:
+            thread.start()
+        until(lambda: sum(thread.is_alive() for thread in threads) == 1)
+        go_on.set()
+        for thread in threads:
+            thread.join(5)
+        assert asked == [1]
+        hub.look_again(id)
+        assert asked == [1, 1]
+    finally:
+        go_on.set()
+        hub.close_all()

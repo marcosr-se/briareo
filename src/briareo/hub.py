@@ -203,6 +203,7 @@ class Hub:
         self._mailbox = Mailbox(page=0)
         self._lock = threading.RLock()
         self._env: dict[str, str] | None = None
+        self._looking = False  # for an agent that you may have just installed
         self._preparing = threading.Lock()  # to look at the shell and at the program one agent at a time
         self._asking_shell = threading.Lock()  # opening a folder needs the shell too, but not the program
         make_private(log_dir)
@@ -326,9 +327,13 @@ class Hub:
         """See whether there is an agent now, for who had none and has just installed one."""
         with self._lock:
             choice = self.choices.get(choice_id)
-            if choice is None or choice.providers:
+            if choice is None or choice.providers or self._looking:
                 return
-        found = installed(self._environment(again=True))
+            self._looking = True  # one at a time, however many times you come back
+        try:
+            found = installed(self._environment(again=True))
+        finally:
+            self._looking = False
         with self._lock:
             if found and self.choices.get(choice_id) is choice:
                 choice.providers = found
