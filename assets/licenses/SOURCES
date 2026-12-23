@@ -1,3 +1,3 @@
 The Python of uv carries these inside. Their licenses are as they are in
-https://github.com/astral-sh/python-build-standalone, in its version 20260310.
+https://github.com/astral-sh/python-build-standalone, copied from its version 20260310.
 The app takes them, and those of its Python packages, in Contents/Resources/licenses.
