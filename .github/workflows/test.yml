@@ -16,7 +16,8 @@ concurrency:
 jobs:
   test:
     name: Test and build
-    runs-on: macos-latest
+    # GitHub has few Macs with an Apple chip, and a test that never starts says nothing.
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
       # Each action is fixed to a commit, because a tag can be moved to another one.
