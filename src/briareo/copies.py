@@ -24,6 +24,9 @@ NO_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 INERT = {"core.hooksPath": os.devnull, "core.fsmonitor": "false", "submodule.recurse": "false", "core.protectHFS": "true"}
 
 
+MOST_LINK = 4096  # characters of the file where git says where the rest is
+
+
 def project_of(folder: Path) -> Path | None:
     """The project that a copy belongs to, or None if the path is not that of a copy."""
     for place in (OURS, *(one.copies for one in WATCHED if one.copies)):
@@ -60,6 +63,26 @@ def root_of(folder: Path) -> str:
     """The path of the project that a folder is in, the same for all its folders and copies."""
     folder = Path(os.path.realpath(project_of(folder) or folder))
     return str(_root(folder) or folder)
+
+
+def main_of(folder: Path) -> Path:
+    """The main folder of the repository, when this one is in another worktree of it.
+
+    Both have to name each other, as git leaves them, or a project could pass for part of another.
+    """
+    root = _root(folder)
+    if root is None or (root / ".git").is_dir():
+        return root or folder
+    try:
+        with open(root / ".git") as said:
+            kept = Path(root, said.read(MOST_LINK).removeprefix("gitdir:").strip())
+        with open(kept / "gitdir") as back:
+            named = Path(kept, back.read(MOST_LINK).strip())
+        if kept.parts[-3:-1] == (".git", "worktrees") and os.path.samefile(named, root / ".git"):
+            return kept.parents[2]
+    except (OSError, ValueError):
+        pass
+    return root
 
 
 def territory(folder: Path) -> object:

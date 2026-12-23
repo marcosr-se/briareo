@@ -4,7 +4,7 @@ import subprocess
 import pytest
 
 from briareo import copies
-from briareo.copies import is_there, make_copy, project_of, territory, why_no_copy
+from briareo.copies import is_there, main_of, make_copy, project_of, territory, why_no_copy
 
 ENV = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
 
@@ -202,3 +202,19 @@ def test_a_copy_that_fails_leaves_nothing(project, monkeypatch):
         make_copy(project, "briareo-1", ENV)
     assert not (project / ".briareo" / "worktrees" / "briareo-1").exists()
     assert "briareo-1" not in subprocess.run(["git", "-C", project, "branch"], env=ENV, capture_output=True, text=True).stdout
+
+
+def test_a_worktree_knows_its_repository(tmp_path, project, copy):
+    (copy / "sub").mkdir()
+    other = tmp_path / "other"
+    git(project, "worktree", "add", str(other), "-b", "other")
+    assert [main_of(place) for place in (project, project / "sub", copy, copy / "sub", other)] == [project] * 5
+    assert main_of(tmp_path) == tmp_path
+
+
+def test_a_project_does_not_pass_for_a_worktree_of_another(tmp_path, project, copy):
+    false = tmp_path / "false"
+    false.mkdir()
+    for text in ((copy / ".git").read_text(), "gitdir: /missing", "gitdir: a\0b", "", "x" * 10_000):
+        (false / ".git").write_text(text)
+        assert main_of(false) == false

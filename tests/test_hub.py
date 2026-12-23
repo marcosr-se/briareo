@@ -1853,3 +1853,12 @@ def test_coming_back_many_times_looks_once_at_a_time(tmp_path, monkeypatch):
     finally:
         go_on.set()
         hub.close_all()
+
+
+def test_the_copy_of_an_agent_in_another_worktree_is_found(hub, project, tmp_path):
+    other = tmp_path / "other"
+    git(project, "worktree", "add", str(other), "-b", "other")
+    agent = hub.add(other, copy=True)
+    copy = make_copy(project, agent)  # Claude Code makes it in the main folder
+    tell(hub, agent, says("SessionStart", ONE, source="startup", cwd=str(copy)))
+    assert agent.folder == copy and not agent.copying

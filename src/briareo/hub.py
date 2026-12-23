@@ -17,7 +17,7 @@ from . import processes
 from .agents import CLAUDE, WATCHED, Provider, custom, find, find_program, installed, named, shell
 from .card import rows
 from .channel import Refused
-from .copies import is_there, make_copy, project_of, root_of, territory, why_no_copy
+from .copies import is_there, main_of, make_copy, project_of, root_of, territory, why_no_copy
 from .events import (
     ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, STARTING, UNANSWERED, WAITING, WORKING,
     append, checked, conversation_after, critical_reason, default_log_dir, state_after,
@@ -509,7 +509,8 @@ class Hub:
             return
         # What the agent runs can also send this, so it only takes the agent to its own project
         # or to a copy of it.
-        if territory(project_of(place) or place) != territory(copied or agent.folder) or not is_there(place):
+        # The copy of one that was in another worktree is made in the main folder of the repository.
+        if territory(main_of(project_of(place) or place)) != territory(main_of(copied or agent.folder)) or not is_there(place):
             if not left:
                 return
             place = copied
