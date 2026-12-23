@@ -1096,3 +1096,49 @@ def test_a_command_with_another_name_is_judged_too(tool_input):
 
 def test_code_that_is_not_shell_is_not_said_to_be_unread():
     assert assess({"code": "def f(x):\n    return (x + 1", "script": "build"}) == []
+
+
+@pytest.mark.parametrize("command", """claude -p x --allowedTools Bash
+claude -p x --allowed-tools "Bash(*)"
+claude -p x --allowedTools=Edit,Bash
+claude -p x --allowedTools "Edit Bash"
+claude -p x --permission-mode auto
+claude -p x --permission-mode=acceptEdits
+claude -p x --settings '{"permissions":{"allow":["Read","Bash"]}}'
+claude -p x --settings '{"disableAllHooks":true}'
+codex exec --full-auto x
+codex -a never exec x
+codex --ask-for-approval=never x
+codex exec -s danger-full-access x
+codex exec -c approval_policy=never x
+codex exec -c 'approval_policy="never"' x
+gemini -y -p x
+gemini --approval-mode auto_edit -p x
+npx @google/gemini-cli -y
+qwen -y x
+aider --yes-always -m x
+aider --yes -m x
+cursor-agent -f -p x
+copilot --allow-all-tools -p x
+copilot --yolo x
+amp --dangerously-allow-all -x y
+opencode run --auto x
+OPENCODE_PERMISSION='{"*":"allow"}' opencode run x""".splitlines())
+def test_every_way_of_opening_an_agent_that_does_not_ask(command):
+    assert assess({"command": command}, "/Users/me/proj")[0].rule == "agent-without-permissions"
+
+
+@pytest.mark.parametrize("command", """claude -p x
+claude -p "run bash and never ask"
+claude -p x --allowedTools "Bash(git log:*)" Read
+claude -p x --allowedTools=Read,Edit
+claude -p x --permission-mode plan
+claude -p x --disallowedTools Bash
+codex exec "never say never"
+codex -a on-request x
+gemini -p "say yes"
+aider -m "yes"
+opencode run x
+git log --author claude""".splitlines())
+def test_an_agent_that_asks_is_fine(command):
+    assert "agent-without-permissions" not in [finding.rule for finding in assess({"command": command}, "/Users/me/proj")]

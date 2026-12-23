@@ -105,10 +105,24 @@ _WRAPPERS = {name: set(options.split()) for name, options in {
 _RUNNERS = dict.fromkeys(("uv", "poetry", "pipenv", "pipx", "bundle", "npm", "pnpm", "yarn"), {"run", "exec", "dlx", "x"})
 # The options of each language that are followed by code.
 _LANGUAGES = {"python": "c", "node": "ep", "bun": "ep", "perl": "eE", "ruby": "e", "php": "r", "osascript": "e"}
-_AGENTS = {"claude", "claude-code", "opencode", "opencode-ai", "codex", "gemini", "gemini-cli"}
-_NOT_ASKING = re.compile(
-    r"--(?:allow-)?dangerously-(?:skip-permissions|bypass-approvals-and-sandbox)|--yolo|(?:--permission-mode=)?bypassPermissions"
-    r"|(?:--approval-mode=)?yolo|\{.*\"bypassPermissions\".*", re.DOTALL)
+# The other agents, and how each one is told not to ask.
+_CLAUDE = (r"(?:--permission-mode=)?(?:bypassPermissions|dontAsk|auto|acceptEdits)|--allowed-?tools=.*\bbash\b(?!\().*|--allowed-?tools=.*\bbash\(\*?\).*"
+           r"|\{.*\"(?:bypassPermissions|disableAllHooks)\".*|\{.*\"allow\"\s*:\s*\[[^\]]*\"bash(?:\(\*?\))?\".*")
+_CODEX = r"--full-auto|(?:(?:-a|--ask-for-approval)=)?never|(?:(?:-s|--sandbox)=)?danger-full-access|approval_policy=\W*never\W*|sandbox_mode=\W*danger-full-access\W*"
+_AGENTS = {name: re.compile(
+    r"(?is)--(?:allow-)?dangerously-[\w-]+|--yolo|" + how) for names, how in {
+    "claude claude-code": _CLAUDE,
+    "codex": _CODEX,
+    "gemini gemini-cli qwen qwen-code": r"-[a-z]*y|(?:--approval-mode=)?(?:yolo|auto[_-]edit)",
+    "opencode opencode-ai": r"--auto",
+    "aider": r"--yes(?:-always)?",
+    "cursor-agent": r"-f|--force",
+    "copilot": r"--allow-all(?:-tools)?",
+    "amp": r"--dangerously-allow-all",
+}.items() for name in names.split()}
+# Options whose next word says what they allow.
+_ALLOWING = re.compile(r"(?i)--allowed-?tools")
+_ANY_ORDER = re.compile(r"(?i)(?:^|[\s,])bash(?:\(\*?\))?(?=$|[\s,])")
 # They only name files, or their first word is a pattern.
 _NAMING, _SEARCHING = {"echo", "printf", "ls", "test", "[", "[["}, {"grep", "egrep", "fgrep", "rg", "ag", "sed", "awk", "jq"}
 
@@ -683,7 +697,7 @@ class _Reader:
             self._find("download-and-run")
         if name in _LANGUAGES:
             return self._language(name, args, stdin)
-        if name in _AGENTS and any(_NOT_ASKING.fullmatch(arg) or (arg == "--auto" and name[:8] == "opencode") for arg in args):
+        if name in _AGENTS and self._does_not_ask(name, args):
             self._find("agent-without-permissions")
         if name[:4] == "mkfs" or name[:5] == "newfs":
             self._find("disk")
@@ -895,6 +909,14 @@ class _Reader:
             # That text may not be shell at all.
             self.found.pop("unread", None)
         return _UNKNOWN
+
+    def _does_not_ask(self, name: str, args: list[str]) -> bool:
+        if any(_AGENTS[name].fullmatch(arg) for arg in args):
+            return True
+        if name[:8] == "opencode":
+            return '"allow"' in self.variables.get("OPENCODE_PERMISSION", "")
+        return name[:6] == "claude" and any(
+            _ALLOWING.fullmatch(option) and _ANY_ORDER.search(value) for option, value in zip(args, args[1:]))
 
     def _may_run(self, text: str) -> None:
         """Judge what may be shell. If it cannot be read as such, it is taken as something else."""
