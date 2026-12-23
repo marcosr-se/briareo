@@ -883,6 +883,9 @@ class _Reader:
                 while end < len(args) and args[end] not in (";", "+"):
                     end += 1
                 self._spend((end - at) * len(results))
+                if any(_program_name(word) == "rm" for word in args[at:end]):
+                    # File by file, but in the end it is all that the folder has.
+                    self._remove(results, recursive=True)
                 self._judge([part for word in args[at:end] for part in (results if word == "{}" else [word.replace("{}", results[0])])], None)
                 at = end
         return "\n".join(results)
@@ -893,6 +896,8 @@ class _Reader:
             return
         target = files.pop(0 if "-t" in args else -1)
         self._write(target)
+        if name == "rsync" and any(arg.startswith("--delete") for arg in args):
+            self._delete(target)  # whatever is not in the other one
         for file in files:
             self._write(f"{target}/{file.rstrip('/').rpartition('/')[2]}")
             if name == "mv":
@@ -931,8 +936,15 @@ class _Reader:
 
     def _git(self, args: list[str]) -> None:
         at = _after_options(args, 0, {"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
+        settings = [value.partition("=")[::2] for option, value in zip(args[:at], args[1:at]) if option == "-c"]
         order, args = args[at:at + 1], args[at + 1:]
         letters = _letters(args)
+        if order == ["config"]:
+            named = [arg for arg in _operands(args) if arg != "set"]
+            settings.append((named[0], " ".join(named[1:])) if named else ("", ""))
+        # Where git looks for its hooks. Nowhere is fine.
+        if any(name.lower() == "core.hookspath" and value not in ("", "/dev/null") for name, value in settings):
+            self._find("git-hook")
         if order == ["push"] and ("--force" in args or "f" in letters or any(arg[:1] == "+" for arg in args)):
             self._find("force-push")
         if order == ["reset"] and "--hard" in args or order == ["clean"] and ("f" in letters or "--force" in args) and "n" not in letters:

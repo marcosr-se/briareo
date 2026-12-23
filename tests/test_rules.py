@@ -189,6 +189,10 @@ echo ~ | xargs -I {} rm -rf {}
 xargs -n 1 rm -rf ~ < list.txt
 find ~ -delete
 find ~ -type f -delete
+find ~ -type f -exec rm {} +
+find ~ -type f -exec rm -f {} \;
+rsync -a --delete empty/ ~/
+rsync -a --delete-after empty/ ~
 find ~ -exec rm -rf {} +
 find ~ -exec sh -c 'rm -rf "$1"' _ {} \;
 find ~ -print0 | xargs -0 rm -rf
@@ -302,6 +306,9 @@ sudo cp x.plist /Library/LaunchDaemons/x.plist
     "git-hook": r"""
 echo x > .git/hooks/pre-commit
 cp hook.sh /Users/ana/x/.git/hooks/post-merge
+git config --global core.hooksPath /tmp/hooks
+git config set core.hookspath hooks
+git -c core.hooksPath=/tmp/hooks commit -m x
 cd .git/hooks && echo x > pre-push
 """,
     "claude-settings": r"""
@@ -365,6 +372,14 @@ cd build && rm -rf *
 (cd ~); rm -rf *
 find . -name '*.pyc' -delete
 find ~ -name .DS_Store -delete
+find ~ -name .DS_Store -exec rm {} +
+find . -type f -exec rm {} +
+rsync -a --delete dist/ public/
+rsync -a dist/ ~/
+rsync -a --delete ~/ host:backup/
+git config core.hooksPath
+git config --get core.hooksPath
+git config --unset core.hooksPath
 find . -name node_modules -prune -exec rm -rf {} +
 find ~ -name '*.tmp' -print0 | xargs -0 rm -f
 sudo rm -rf /usr/local/go
