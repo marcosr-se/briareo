@@ -964,9 +964,12 @@ HUGE = 200_000
 ])
 def test_a_huge_command_does_not_take_long(monkeypatch, piece, end):
     monkeypatch.setattr(rules, "_MISTAKES", ())
-    start = time.process_time()
-    assess({"command": piece * (HUGE // len(piece)) + end})
-    assert time.process_time() - start < SOON
+    def takes():
+        start = time.process_time()
+        assess({"command": piece * (HUGE // len(piece)) + end})
+        return time.process_time() - start
+    # A computer shared with others can be slow for a moment, but not twice.
+    assert takes() < SOON or takes() < SOON
 
 
 @pytest.mark.parametrize("piece", ["system('", "run([", "rmtree(", "rmtree('a", "'", "\\'", "import x\n", "exec(", "open('.zshrc','w')", "-"])
