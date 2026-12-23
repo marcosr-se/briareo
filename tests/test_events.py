@@ -177,3 +177,33 @@ def test_only_an_isolated_copy_starts_from_the_last_commit():
     assert "worktree" not in json.loads(settings_for("a.jsonl"))
     plain, copy = (json.loads(settings_for("a.jsonl", copy)) for copy in (False, True))
     assert copy == plain | {"worktree": {"baseRef": "head"}}
+
+
+def test_a_safe_agent_cannot_leave_its_sandbox():
+    safe, plain = (json.loads(settings_for("a", safe=safe)) for safe in (True, False))
+    assert "sandbox" not in plain and "permissions" not in plain and "env" not in plain
+    assert safe["hooks"] == plain["hooks"]
+    box = safe["sandbox"]
+    # Said here, the last one also makes Claude Code ignore whatever the project says to loosen it.
+    assert (box["enabled"], box["failIfUnavailable"], box["autoAllowBashIfSandboxed"], box["allowUnsandboxedCommands"]) == (True, True, False, False)
+    assert safe["permissions"]["disableBypassPermissionsMode"] == "disable"
+
+
+def test_a_safe_agent_cannot_change_who_watches_it(monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", "/state")
+    safe = json.loads(settings_for("a", safe=True))
+    kept, denied = safe["sandbox"]["filesystem"]["denyWrite"], safe["permissions"]["deny"]
+    for place in ("/state/briareo", "/Applications/Briareo.app"):
+        assert place in kept and f"Edit(/{place}/**)" in denied
+    assert "~/.claude/settings.json" in kept and "Edit(~/.claude/settings.json)" in denied
+    # Its own memory is there too, and it has to be able to write it.
+    assert not {"~/.claude", "~/.claude/projects"} & set(kept) and "Edit(~/.claude/**)" not in denied
+
+
+def test_a_safe_agent_has_its_own_caches():
+    """Yours would let it leave something there that you would run later out of the sandbox."""
+    safe = json.loads(settings_for("a", safe=True))
+    allowed = safe["sandbox"]["filesystem"]["allowWrite"]
+    assert len(allowed) == 1 and os.path.isabs(allowed[0]) and "briareo" in allowed[0]
+    assert {"UV_CACHE_DIR", "PIP_CACHE_DIR", "npm_config_cache"} == set(safe["env"])
+    assert all(place.startswith(allowed[0] + "/") for place in safe["env"].values())

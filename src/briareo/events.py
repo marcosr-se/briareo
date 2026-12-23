@@ -42,6 +42,12 @@ LIMITS = "Limits"
 
 MAX_DETAIL = 20_000
 
+
+def default_log_dir() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
+    return Path(base) / "briareo"
+
+
 def own_command(*args: str | Path) -> str:
     """The shell command that makes an agent call Briareo back."""
     args = [str(arg) for arg in args]

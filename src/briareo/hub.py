@@ -18,7 +18,7 @@ from .channel import Refused
 from .copies import is_there, make_copy, project_of, territory, why_no_copy
 from .events import (
     ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, STARTING, UNANSWERED, WAITING, WORKING,
-    append, checked, conversation_after, critical_reason, state_after,
+    append, checked, conversation_after, critical_reason, default_log_dir, state_after,
 )
 from .listener import Listener, Question
 from .mailbox import Mailbox, Output
@@ -45,11 +45,6 @@ MOST_ALARMS, ALARMS_PERIOD = 5, 10
 TICK = 0.15
 # A program that prints too much each time it repaints must not be asked for ever.
 MOST_REPAINTS, REPAINTS_PERIOD = 3, 60
-
-
-def default_log_dir() -> Path:
-    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
-    return Path(base) / "briareo"
 
 
 def agent_environment() -> dict[str, str]:

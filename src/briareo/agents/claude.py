@@ -12,9 +12,10 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 from ..channel import Line, Refused
-from ..events import MAX_DETAIL, UNANSWERED, critical_reason, own_command, summarize
+from ..events import MAX_DETAIL, UNANSWERED, critical_reason, default_log_dir, own_command, summarize
 from ..rules import assess, redact
 from .base import Provider
 
@@ -54,7 +55,41 @@ def valid_session(value: object) -> str:
     return value if isinstance(value, str) and SESSION_ID.fullmatch(value) else ""
 
 
-def settings_for(address: str, copy: bool = False) -> str:
+# What decides how Claude Code behaves next time. Its memory and its conversations are in the same
+# folder, and it has to go on writing them.
+OWN_FILES = ("~/.claude/settings.json", "~/.claude/settings.local.json", "~/.claude/CLAUDE.md", "~/.claude.json")
+OWN_FOLDERS = tuple(f"~/.claude/{name}" for name in ("agents", "commands", "hooks", "plugins", "rules", "skills"))
+
+
+def safe_caches() -> Path:
+    """Where what a safe agent installs is kept, apart from yours: what it left in yours, you would run."""
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "briareo"
+
+
+def _safe() -> dict:
+    """The sandbox of Claude Code, so that commands only write in the project.
+
+    It limits the commands, but not the tools that edit files, so those have rules of their own.
+    """
+    caches = str(safe_caches())
+    folders = [str(default_log_dir()), "/Applications/Briareo.app", *OWN_FOLDERS]
+    # In these rules a path from the root begins with two bars.
+    rules = [f"Edit({'/' if folder[0] == '/' else ''}{folder}/**)" for folder in folders]
+    return {
+        "sandbox": {
+            "enabled": True,
+            "failIfUnavailable": True,
+            "autoAllowBashIfSandboxed": False,
+            # It also makes Claude Code ignore what the project says to loosen the sandbox.
+            "allowUnsandboxedCommands": False,
+            "filesystem": {"allowWrite": [caches], "denyWrite": [*folders, *OWN_FILES]},
+        },
+        "permissions": {"disableBypassPermissionsMode": "disable", "deny": [*rules, *(f"Edit({file})" for file in OWN_FILES)]},
+        "env": {"UV_CACHE_DIR": f"{caches}/uv", "PIP_CACHE_DIR": f"{caches}/pip", "npm_config_cache": f"{caches}/npm"},
+    }
+
+
+def settings_for(address: str, copy: bool = False, safe: bool = False) -> str:
     """Session settings that connect an agent to Briareo: its hooks and its usage figures."""
     def entry(name: str) -> list:
         hook = {"type": "command", "command": own_command("--hook", "claude", address), "timeout": 10}
@@ -66,7 +101,7 @@ def settings_for(address: str, copy: bool = False) -> str:
     # An isolated copy starts from what is committed here. Otherwise it would start from the
     # main branch of the remote, which may lack your last commits.
     base = {"worktree": {"baseRef": "head"}} if copy else {}
-    return json.dumps(base | {
+    return json.dumps(base | (_safe() if safe else {}) | {
         # Stated here because these settings take precedence over the project's.
         "disableAllHooks": False,
         "hooks": {name: entry(name) for name in HOOK_EVENTS},
