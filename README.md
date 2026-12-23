@@ -16,7 +16,7 @@ It is a help, not a guarantee: read its [limits](#limits) before you trust it wi
 
 ## Install
 
-You need macOS 13 or later and at least one coding agent. For Claude Code, [version 2.1.295](https://code.claude.com/docs) or later.
+You need macOS 13.3 or later and at least one coding agent. Briareo watches [Claude Code](https://code.claude.com/docs) from version 2.1.295 and [OpenCode](https://opencode.ai) from version 2.6.7.
 
 Download it from [Releases](https://github.com/marcosr-se/briareo/releases): `apple` for a Mac with an Apple chip (M1 or later) and `intel` for the others. Open the zip and move Briareo to your Applications folder.
 
@@ -38,6 +38,10 @@ cp -R dist/Briareo.app /Applications/
 ```
 
 To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
+
+Briareo doesn't look for new versions by itself: you can **Watch** this repository to know of them. To update it, quit Briareo, move the old app to the Trash and install the new one in the same way. Don't copy it over the old one, or macOS may not open it. What it keeps stays.
+
+To uninstall it, move the app to the Trash and delete `~/.local/state/briareo` and `~/.cache/briareo`. The isolated copies stay in your projects until you remove them, because your work may be in them.
 
 `⌘T` starts an agent, `⇧⌘T` opens a terminal, `⌘1` to `⌘9` switch between them, `⌘D` turns Quiet on or off, and `⌘,` opens the settings.
 
@@ -98,7 +102,7 @@ Briareo does not call you about the agent you have in front, and calls once for 
 
 Warnings do not wait for the terminals. If an agent prints more than the window can show, Briareo skips the oldest output of that terminal, says so there and in the activity panel, and asks Claude Code to repaint its screen.
 
-Conversations are resumed with `claude --resume`, in the same folder. Briareo offers the ones you closed and those that were in the window when it ended, even if it was killed. It leaves out terminals and the agents where nothing was written, also since the last `/clear`. They stay in the list until you resume or remove them; removing them does not delete the conversations from Claude Code. An agent opened with a command that you typed is only in the list until Briareo ends.
+Conversations are resumed by their own agent (`claude --resume`, `opencode --session`), in the same folder. Briareo offers the ones you closed and those that were in the window when it ended, even if it was killed. It leaves out terminals and the agents where nothing was written, also since the last `/clear`. They stay in the list until you resume or remove them; removing them does not delete the conversations from Claude Code. An agent opened with a command that you typed is only in the list until Briareo ends.
 
 Safe mode is the [sandbox of Claude Code](https://code.claude.com/docs/en/sandboxing), which Briareo turns on for each agent without changing your settings. In it:
 

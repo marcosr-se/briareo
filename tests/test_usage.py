@@ -40,7 +40,8 @@ def test_what_is_kept_for_the_next_time_is_checked(tmp_path):
     good = {"session": {"used": 1, "resets": 2}}
     save(path, good)
     assert read_usage(path) == good and list(tmp_path.iterdir()) == [path]
-    for wrong in ("", "[]", '{"session": 1}', '{"session": {"used": "x", "resets": 1}}', '{"session": {"used": 1}}', '{"other": {}}'):
+    for wrong in ("", "[]", '{"session": 1}', '{"session": {"used": "x", "resets": 1}}', '{"session": {"used": 1}}', '{"other": {}}',
+                  '{"session": {"used": 1, "resets": Infinity}}', '{"session": {"used": NaN, "resets": 1}}', "[" * 100_000):
         path.write_text(wrong)
         assert read_usage(path) == {}
 

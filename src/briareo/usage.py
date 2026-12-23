@@ -25,6 +25,11 @@ MARGIN = 3600
 STATUS_PATIENCE = 1  # seconds. The next status line will say it again
 
 
+def is_number(value: object) -> bool:
+    """A number that can be counted with: JSON in Python also takes endless ones and Infinity."""
+    return type(value) in (int, float) and abs(value) < 1e15
+
+
 def usage_path(log_dir: Path) -> Path:
     return log_dir / "usage.json"
 
@@ -32,11 +37,11 @@ def usage_path(log_dir: Path) -> Path:
 def read_usage(path: Path) -> dict:
     try:
         data = json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     data = data if isinstance(data, dict) else {}
     return {name: {"used": data[name]["used"], "resets": data[name]["resets"]} for name in WINDOWS.values()
-            if isinstance(data.get(name), dict) and all(type(data[name].get(key)) in (int, float) for key in ("used", "resets"))}
+            if isinstance(data.get(name), dict) and all(is_number(data[name].get(key)) for key in ("used", "resets"))}
 
 
 def merge(saved: dict, limits: dict, now: float) -> dict:

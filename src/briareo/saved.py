@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 from .agents import CLAUDE, find
 from .names import clean
+from .usage import is_number
 
 MAX_SIZE = 1_000_000
 MAX_CONVERSATIONS = 50
@@ -77,7 +78,7 @@ class Saved:
         self._standard = [one for one in standard if isinstance(one, str) and os.path.isabs(one)][-MAX_STANDARD:] if isinstance(standard, list) else []
         warned = found.get("warned")
         self._warned = {name: [float(number) for number in pair] for name, pair in warned.items()
-                        if isinstance(pair, list) and len(pair) == 2 and all(type(number) in (int, float) for number in pair)
+                        if isinstance(pair, list) and len(pair) == 2 and all(is_number(number) for number in pair)
                         } if isinstance(warned, dict) else {}
 
     def close(self) -> None:

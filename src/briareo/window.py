@@ -377,8 +377,23 @@ def _page_keeper() -> type:
     return BriareoPageKeeper
 
 
+def _say(problem: str) -> None:
+    """Before there is a window, or a Dock icon that goes away without a word would be all you see."""
+    import AppKit
+
+    AppKit.NSApplication.sharedApplication().setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)
+    alert = AppKit.NSAlert.alloc().init()
+    alert.setMessageText_("Briareo can't open")
+    alert.setInformativeText_(problem)
+    alert.runModal()
+
+
 def run(folders: list[Path], after_start=None) -> None:
-    api = Api(folders)
+    try:
+        api = Api(folders)
+    except OSError as error:
+        _say(f"Briareo needs to keep its files in {default_log_dir()}, and macOS did not allow it: {error.strerror or error}.")
+        sys.exit(1)
     code = secrets.token_urlsafe(32)
     webview.settings["ALLOW_FILE_URLS"] = False
     _keep_the_page()

@@ -168,3 +168,10 @@ def test_folders_are_safe_unless_it_says_otherwise(tmp_path, wrong):
     last = Saved(tmp_path)
     assert last.standard() == []
     last.close()
+
+
+def test_numbers_that_cannot_be_counted_with_are_ignored(tmp_path):
+    endless = "9" * 400
+    (tmp_path / "state.json").write_text(f'{{"quiet": true, "warned": {{"week": [80, {endless}], "session": [80, Infinity], "good": [80, 5]}}}}')
+    saved = Saved(tmp_path)
+    assert saved.warned() == {"good": [80.0, 5.0]} and saved.quiet()

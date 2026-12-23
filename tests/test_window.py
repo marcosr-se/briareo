@@ -263,3 +263,15 @@ def test_the_page_can_only_copy_and_open_what_briareo_knows(noted_api, monkeypat
         noted_api[0].website(id)
     assert opened == ["https://code.claude.com/docs", "https://opencode.ai"]
     assert copied == ["curl -fsSL https://claude.ai/install.sh | bash", "curl -fsSL https://opencode.ai/v2/install | bash"]
+
+
+def test_without_a_place_for_its_files_it_says_so_and_ends(monkeypatch):
+    def refuse(*args, **options):
+        raise PermissionError(13, "Permission denied")
+
+    said = []
+    monkeypatch.setattr(window, "Hub", refuse)
+    monkeypatch.setattr(window, "_say", said.append)
+    with pytest.raises(SystemExit):
+        window.run([])
+    assert len(said) == 1 and "Permission denied" in said[0]

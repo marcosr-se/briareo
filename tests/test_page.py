@@ -664,3 +664,19 @@ def test_who_has_no_agent_is_told_how_to_get_one(page):
     assert not it.shown("#missing") and it.text("#picker-title") == "Which agent?" and "Claude Code" in it.text("#picker-list")
     it.js("void window.dispatchEvent(new Event('focus'))")
     assert len(it.calls("look_again")) == 1
+
+
+def test_the_numbers_follow_the_list_that_you_see(page):
+    it = page(info("a"), info("b"), info("c"))
+    it.js("minimize(agents.get('a'), true)")
+    it.js("minimize(agents.get('a'), false)")
+    for key, code, found in (("1", "Digit1", "b"), ("é", "Digit2", "c"), ("3", "Numpad3", "a")):
+        it.js(f"void document.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', code: '{code}', metaKey: true }}))")
+        assert it.js("active") == found
+
+
+def test_the_settings_do_not_wait_behind_a_danger(page):
+    it = page(info("a"))
+    it.js("shown = { owner: 'a', id: '1' }")
+    it.js("void document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true }))")
+    assert it.js("$('options').hidden")

@@ -677,10 +677,13 @@ document.addEventListener("keydown", (event) => {
   if (!event.metaKey) return;
   if (event.key.toLowerCase() === "t") { event.preventDefault(); if (event.shiftKey) openTerminal(); else create(); }
   if (event.key === "d") { event.preventDefault(); if (!event.repeat) toggleQuiet(); }
-  if (event.key === ",") { event.preventDefault(); openSettings($("options").hidden); }
+  if (event.key === ",") { event.preventDefault(); if (!shown) openSettings($("options").hidden); }
   const size = { "+": settings.font + 1, "=": settings.font + 1, "-": settings.font - 1, 0: 13 }[event.key];
   if (size) { event.preventDefault(); sizeText(size); }
-  const agent = [...agents.keys()][Number(event.key) - 1];
+  // As they are in the list, and also in the keyboards where the numbers need Shift.
+  const number = Number(event.key) || Number(/^Digit(\d)$/.exec(event.code)?.[1]);
+  const row = !size && [...$("agents").children, ...$("minimized").children][number - 1];
+  const agent = row && [...agents].find(([, one]) => one.row === row)?.[0];
   if (agent) { event.preventDefault(); goTo(agent); }
 });
 new ResizeObserver(() => place()).observe($("terminals"));

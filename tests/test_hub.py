@@ -1862,3 +1862,24 @@ def test_the_copy_of_an_agent_in_another_worktree_is_found(hub, project, tmp_pat
     copy = make_copy(project, agent)  # Claude Code makes it in the main folder
     tell(hub, agent, says("SessionStart", ONE, source="startup", cwd=str(copy)))
     assert agent.folder == copy and not agent.copying
+
+
+def test_a_shell_that_prints_anything_still_says_its_path(tmp_path, monkeypatch):
+    shell = tmp_path / "shell"
+    shell.write_text("#!/bin/sh\nprintf '\\351\\377'\nPATH=/mine\neval \"$2\"\n")
+    shell.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(shell))
+    assert hub_module.agent_environment()["PATH"] == "/mine"
+
+
+@pytest.mark.parametrize("where", ["launch", "PtyProcess"])
+def test_what_macos_does_not_allow_is_said(tmp_path, monkeypatch, where):
+    def refuse(*args, **options):
+        raise PermissionError(13, "Permission denied", "/somewhere")
+
+    hub = Hub(tmp_path / "log")
+    hub._env = {"PATH": "/usr/bin:/bin", "SHELL": "/bin/sh"}
+    agent = hub.add(tmp_path, provider=agents_module.custom("true", hub._env))
+    monkeypatch.setattr(*((hub_module, where) if where == "PtyProcess" else (type(agent.provider), where)), refuse)
+    hub.start(agent.id, 80, 24)
+    assert agent.state == EXITED and "Permission denied (/somewhere)" in agent.notice["text"] and agent.notice["button"] == "Try again"

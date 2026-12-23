@@ -66,7 +66,7 @@ def agent_environment() -> dict[str, str]:
     try:
         out = subprocess.run(
             [env.get("SHELL", "/bin/zsh"), "-ilc", f'printf "{mark}%s{mark}" "$PATH"'],
-            capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL, env=env,
+            capture_output=True, text=True, errors="surrogateescape", timeout=5, stdin=subprocess.DEVNULL, env=env,
         ).stdout
         if out.count(mark) == 2:
             env["PATH"] = out.split(mark)[1]
@@ -416,8 +416,6 @@ class Hub:
         offer.look()  # without the lock, so that no warning waits for it
         if not offer.provider.watched and not os.path.isabs(offer.provider.argv[0]):
             offer.provider = next((one for one in installed(self._environment()) if one.id == offer.provider.id), offer.provider)
-        if not offer.provider.watched and not os.path.isabs(offer.provider.argv[0]):
-            offer.provider = next((one for one in installed(self._environment()) if one.id == offer.provider.id), offer.provider)
         with self._lock:
             if offer_id not in self.offers:
                 return  # taken or dismissed in the meantime
@@ -547,7 +545,7 @@ class Hub:
         with self._preparing:
             env = self._environment()
             problem = None
-            if not agent.folder.is_dir():
+            if not os.path.isdir(agent.folder):
                 problem = "Its folder is not there any more. If you moved it, choose it again with New agent."
             elif self.command is None:
                 problem = agent.provider.problem(env)
@@ -558,6 +556,15 @@ class Hub:
                 agent.stale = True  # you may install or update something before trying again
                 self._exited(agent, 1, {"title": "Not started.", "text": problem, "button": "Try again"})
                 return
+            try:
+                self._launch(agent, env)
+            except OSError as error:  # such as a folder of yours that you cannot write in, or no terminals left
+                agent.stale = True
+                about = f" ({visible(str(error.filename))})" if error.filename else ""
+                self._exited(agent, 1, {"title": "Not started.", "text": f"macOS did not allow it: {error.strerror or error}{about}.", "button": "Try again"})
+
+    def _launch(self, agent: Agent, env: dict[str, str]) -> None:
+        with self._lock:
             # The name of the copy is only ours: nothing from you or from the folder is in it.
             copy = f"briareo-{agent.id}" if agent.copying else ""
             argv = self.command or agent.provider.launch(self._listener.address, agent.session, copy, agent.safe)
@@ -578,7 +585,7 @@ class Hub:
 
     def _copied(self, agent: Agent) -> bool:
         """Make the isolated copy of an agent that cannot do it, and move the agent there."""
-        if not agent.folder.is_dir():
+        if not os.path.isdir(agent.folder):
             return True  # which is what the window has to say
         try:
             place = make_copy(agent.folder, f"briareo-{agent.id}", self._environment())

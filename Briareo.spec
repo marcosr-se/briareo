@@ -48,6 +48,6 @@ app = BUNDLE(
     icon="assets/Briareo.icns",
     bundle_identifier="io.github.marcosr-se.briareo",
     version=version,
-    info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "13.0",
+    info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "13.3",  # xterm.js needs the WebKit of Safari 16.4
                 "NSAppleEventsUsageDescription": "A program that you or an agent run in Briareo wants to control another app."},
 )

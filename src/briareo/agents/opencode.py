@@ -53,8 +53,10 @@ def opencode_problem(env: dict[str, str]) -> str | None:
     if done.returncode or not found:
         return 'Briareo could not read the version of OpenCode. Check what "opencode --version" says in a terminal.'
     if tuple(map(int, found.groups())) < MINIMUM_VERSION:
+        # Version 1 does not go to version 2 by itself.
+        how = 'Run "opencode upgrade" in a terminal' if int(found[1]) == MINIMUM_VERSION[0] else "Install it again from https://opencode.ai"
         return (f"OpenCode {'.'.join(found.groups())} is too old: Briareo needs {'.'.join(map(str, MINIMUM_VERSION))} or later. "
-                'Run "opencode upgrade" in a terminal and open it again.')
+                f"{how} and open it again.")
     return None
 
 
