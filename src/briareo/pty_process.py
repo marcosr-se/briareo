@@ -15,6 +15,8 @@ import time
 import warnings
 from collections.abc import Callable
 
+from .processes import find
+
 REDRAW_PAUSE = 0.2
 WRITE_PAUSE = 0.2  # seconds between looks at whether a program that is not reading has ended
 
@@ -35,6 +37,8 @@ class PtyProcess:
             except OSError as error:
                 os.write(2, f"Could not start {argv[0]}: {error}\r\n".encode())
             os._exit(127)
+        # Known before anybody waits for it, so its number cannot be of another one yet.
+        self.root = find(self.pid)
         # Writing to a program that is not reading must not leave a thread stuck for ever.
         os.set_blocking(fd, False)
         self._fd: int | None = fd

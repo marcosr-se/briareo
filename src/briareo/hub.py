@@ -1,4 +1,4 @@
-"""Keeps track of the agents: starts them, follows their logs and passes on your answers."""
+"""Keeps track of the agents: starts them, hears what they do and passes on your answers."""
 
 from __future__ import annotations
 
@@ -12,17 +12,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import processes
 from .agents import CLAUDE, Provider, custom, find, installed, named, shell
+from .channel import Refused
 from .copies import is_there, make_copy, project_of, territory, why_no_copy
 from .events import (
-    ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, NOT_WATCHED, OPEN, STARTING, UNANSWERED, WAITING, WORKING,
-    LogReader, conversation_after, critical_reason, state_after, write_answer,
+    ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, STARTING, UNANSWERED, WAITING, WORKING,
+    append, checked, conversation_after, critical_reason, state_after,
 )
+from .listener import Listener, Question
 from .mailbox import Mailbox, Output
 from .names import clean, readable, unique, visible
 from .pty_process import PtyProcess
 from .saved import MAX_CONVERSATIONS, Conversation, Saved, is_setting
-from .usage import read_usage, spent, to_warn, usage_path
+from .usage import merge, read_usage, save, spent, to_warn, usage_path
 
 # Seconds from launch without hearing from an agent until the window says it is not watched.
 WATCH_TIMEOUT = 30
@@ -33,6 +36,13 @@ PASTE_PAUSE = 0.3  # seconds from the text to its Enter
 # Seconds until an agent that waits calls you, in case it stops waiting by itself, and
 # between calls for the same reason while you have not looked at it.
 CALL_DELAY, CALL_PAUSE = 1, 30
+# What you press to answer when an agent asks in its terminal, whichever it is.
+ANSWER_KEYS = frozenset({"\r", "\x1b", "\x03", *"123456789"})
+# What an agent runs can also send events, so there is a limit to what is kept of one agent,
+# and to how many times in some seconds it can call you about dangerous commands.
+MOST_DANGERS, MOST_CALLS = 20, 500
+MOST_ALARMS, ALARMS_PERIOD = 5, 10
+TICK = 0.15
 # A program that prints too much each time it repaints must not be asked for ever.
 MOST_REPAINTS, REPAINTS_PERIOD = 3, 60
 
@@ -125,7 +135,6 @@ class Agent:
         self.session = session  # the conversation it is in, once there is one to resume
         self.state = STARTING if provider.watched else NOT_WATCHED if provider.agent else OPEN
         self.log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.id}.jsonl"
-        self.reader = LogReader(self.log)
         self.process: PtyProcess | None = None
         self.output = Output()
         self.repaints: list[float] = []  # when it was asked to repaint after skipping output
@@ -135,9 +144,17 @@ class Agent:
         # What went wrong, or that it ended: a title, what to do, and the button that opens it again.
         self.notice: dict[str, str] | None = None
         self.stale = False  # whether what is known of your computer may have to be looked at again
+        # The dangerous commands that wait for you, by the id of the connection that asks. Only its
+        # end, your answer or the end of the agent take one away: no event can.
         self.dangers: dict[str, dict] = {}
+        self.questions: dict[str, Question] = {}
+        self.alarms: list[float] = []  # when it last called you about them
+        self.beneath = self.state  # what its state would be without them
         self.calls: dict[str, dict] = {}  # the tool calls that have not ended, by id
         self.asked: dict[str, dict] = {}  # those it is asking you about in the terminal
+        # The same, until you press a key that answers. Events can say that a question is over
+        # when it is not, and then an Enter of Briareo's would answer it.
+        self.prompts: dict[str, None] = {}
         self.spent: dict | None = None  # what its conversation has cost, if it says so
         self.finished = False  # its last turn ended and you have not seen it
         self.reason = ""  # why it waits for you, apart from the dangers: ASKING, FINISHED or nothing
@@ -174,12 +191,12 @@ class Hub:
         self.viewed: frozenset[str] = frozenset()  # the agents you have in sight, as far as the page has said
         self.agents: dict[str, Agent] = {}
         self._mailbox = Mailbox(page=0)
-        self._usage: dict = {}
         self._lock = threading.RLock()
         self._env: dict[str, str] | None = None
         self._preparing = threading.Lock()  # to look at the shell and at the program one agent at a time
         self._asking_shell = threading.Lock()  # opening a folder needs the shell too, but not the program
         log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._usage = read_usage(usage_path(log_dir))
         self._saved = Saved(log_dir)
         self.quiet = self._saved.quiet()  # whether warnings stay inside the window
         self.choices: dict[str, Choice] = {}
@@ -187,7 +204,8 @@ class Hub:
         for found in self._saved.conversations():
             name = self._free(found.name or default_name(found.folder))
             self.offers[uuid.uuid4().hex[:8]] = Offer(found.folder, found.session, name, find(found.provider)).look()
-        threading.Thread(target=self._follow_logs, daemon=True).start()
+        self._listener = Listener(log_dir / "channel", self._owner, self.hear, self._ended, self._cut)
+        threading.Thread(target=self._tick, daemon=True).start()
 
     def send(self, kind: str, **data) -> None:
         self._mailbox.put({"kind": kind, **data})
@@ -429,10 +447,18 @@ class Hub:
         cwd = event.get("cwd")
         if event.get("subagent") or not isinstance(cwd, str) or not os.path.isabs(cwd):
             return
-        place = Path(cwd)
+        place, copied = Path(cwd), project_of(agent.folder)
         entered = event.get("event") == "SessionStart" and project_of(place) and place != agent.folder
-        left = project_of(agent.folder) and not place.is_relative_to(agent.folder)
-        if (agent.copying or entered or left) and os.path.isdir(place):
+        left = copied and not place.is_relative_to(agent.folder)
+        if not (agent.copying or entered or left) or not os.path.isdir(place):
+            return
+        # What the agent runs can also send this, so it only takes the agent to its own project
+        # or to a copy of it.
+        if territory(project_of(place) or place) != territory(copied or agent.folder) or not is_there(place):
+            if not left:
+                return
+            place = copied
+        if agent.copying or place != agent.folder:
             agent.folder, agent.territory, agent.copying = place, territory(place), False
             self._save()
             self.send("agent", agent=agent.describe())
@@ -478,10 +504,10 @@ class Hub:
                 return
             # The name of the copy is only ours: nothing from you or from the folder is in it.
             copy = f"briareo-{agent.id}" if agent.copying else ""
-            argv = self.command or agent.provider.launch(agent.log, agent.session, copy)
+            argv = self.command or agent.provider.launch(self._listener.address, agent.session, copy)
             agent.launched = time.monotonic()
             agent.process = PtyProcess(
-                argv, str(agent.folder), agent.provider.environment(agent.log, env), *agent.size,
+                argv, str(agent.folder), agent.provider.environment(self._listener.address, env), *agent.size,
                 on_output=lambda data: agent.output.put(data),
                 on_exit=lambda code: self._exited(agent, code),
             )
@@ -515,6 +541,9 @@ class Hub:
         agent = self.agents.get(agent_id)
         if agent and agent.process:
             agent.process.write(text.encode())
+            if agent.prompts and text in ANSWER_KEYS:
+                with self._lock:
+                    agent.prompts.pop(next(iter(agent.prompts), None), None)
             if agent.asked and text in agent.provider.answers:
                 self._answered(agent)
 
@@ -542,13 +571,13 @@ class Hub:
                 return f"That is too long. The most is {MOST_SENT} characters."
             if agent.dangers or agent.asked:
                 return f"{agent.name} is waiting for your answer. Answer it first."
-            enter = agent.provider.watched and agent.state in CAN_ENTER
+            enter = agent.provider.watched and agent.state in CAN_ENTER and not agent.prompts
             process = agent.process
         process.write(b"\x1b[200~" + whole.encode() + b"\x1b[201~")
         if enter:
             time.sleep(PASTE_PAUSE)  # together with the text it would be one more line of it
             with self._lock:
-                enter = not agent.dangers and not agent.asked and agent.state in CAN_ENTER
+                enter = not agent.dangers and not agent.asked and not agent.prompts and agent.state in CAN_ENTER
         if enter:
             process.write(b"\r")
         return ""
@@ -585,15 +614,14 @@ class Hub:
                 if agent.process:
                     agent.process.resize(cols, rows)
 
-    def decide(self, agent_id: str, tool_use_id: str, allow: bool) -> None:
+    def decide(self, agent_id: str, danger_id: str, allow: bool) -> None:
         with self._lock:
             agent = self.agents.get(agent_id)
-            if agent is None or tool_use_id not in agent.dangers:
+            if agent is None or danger_id not in agent.dangers:
                 return
-            del agent.dangers[tool_use_id]
-            write_answer(agent.log, tool_use_id, allow)
-            if agent.state == WAITING:
-                self._settle(agent, WORKING)
+            del agent.dangers[danger_id]
+            agent.questions.pop(danger_id).answer(allow)
+            self._settle(agent, agent.beneath)
             self._changed(agent)
 
     def close(self, agent_id: str, keep: bool = True) -> None:
@@ -605,7 +633,7 @@ class Hub:
             if keep:
                 self._offer(agent)
             self._save()
-            self._release(agent)
+            self._refuse(agent)
             agent.output.close()
             if agent.process:
                 agent.process.terminate()
@@ -618,6 +646,7 @@ class Hub:
             self._saved.close()
         for agent_id in list(self.agents):
             self.close(agent_id, keep=False)
+        self._listener.close()
 
     def pending(self) -> int:
         return sum(len(agent.dangers) for agent in self.agents.values())
@@ -628,6 +657,13 @@ class Hub:
 
     def _changed(self, agent: Agent, new: dict | None = None) -> None:
         self.send("agent", agent=agent.describe())
+        if new:
+            now = time.monotonic()
+            agent.alarms = [at for at in agent.alarms if now - at < ALARMS_PERIOD]
+            if len(agent.alarms) < MOST_ALARMS:
+                agent.alarms.append(now)
+            else:
+                new = None  # it is in the window, and there have just been others
         self.on_alarm(self.pending(), new)
         if (reason := agent.why_waiting()) != agent.reason:
             agent.reason, agent.due = reason, None
@@ -643,26 +679,42 @@ class Hub:
 
     def _settle(self, agent: Agent, state: str) -> None:
         """Set the state, unless something still needs an answer. A danger goes first."""
+        agent.beneath = WORKING if state in (WAITING, ASKING) else state
         agent.state = WAITING if agent.dangers else ASKING if agent.asked else state
 
     def _release(self, agent: Agent, over: Callable[[str], bool] = lambda subagent: True) -> None:
-        """Who asked is no longer there: its questions go, and any hook still waiting gets a no.
+        """Who asked in the terminal is no longer there, and its questions go.
 
         Subagents outlive the turn that launched them, so over says which ones are gone.
-        The agent itself is "".
+        The agent itself is "". The dangers stay: they go when their hook does.
         """
-        for tool_use_id in [id for id, danger in agent.dangers.items() if over(danger["subagent"])]:
-            write_answer(agent.log, tool_use_id, False)
-            del agent.dangers[tool_use_id]
         for calls in (agent.calls, agent.asked):
             for tool_use_id in [id for id, call in calls.items() if over(call["subagent"])]:
                 del calls[tool_use_id]
+
+    def _refuse(self, agent: Agent) -> None:
+        """The agent is no longer there. Whatever of it still waits gets a no."""
+        self._release(agent)
+        agent.dangers.clear()
+        agent.prompts.clear()
+        for question in agent.questions.values():
+            question.answer(False)
+        agent.questions.clear()
+
+    def _prompted(self, agent: Agent, id: str, asked: dict) -> None:
+        """The agent asks this in its terminal."""
+        agent.asked[id] = asked
+        if asked["tool"] not in ("AskUserQuestion", "question"):  # they approve nothing
+            agent.prompts[id] = None
+        for kept in (agent.asked, agent.prompts):
+            if len(kept) > MOST_CALLS:
+                del kept[next(iter(kept))]
 
     def _ask(self, agent: Agent, event: dict) -> None:
         """Note what the agent asks, under the id of its call, so that others do not hide it."""
         asked = {"subagent": event.get("subagent", ""), "tool": event.get("tool", ""), "detail": event.get("detail", "")}
         if id := event.get("id"):  # not every agent says which call it is about
-            agent.asked[id] = agent.calls.get(id) or asked
+            self._prompted(agent, id, agent.calls.get(id) or asked)
             return
         if asked["tool"] and asked in agent.asked.values():
             return  # known already, because its hook gave up waiting for you
@@ -671,7 +723,7 @@ class Hub:
         # The contents may differ, because another hook can change them on the way.
         same.sort(key=lambda id: agent.calls[id]["detail"] == asked["detail"])
         # Without its call, it lasts until the next event of any other.
-        agent.asked[same[-1] if same else ""] = asked
+        self._prompted(agent, same[-1] if same else "", asked)
 
     def _farewell(self, agent: Agent, code: int) -> dict[str, str]:
         """What to say of an agent that is no longer running."""
@@ -706,31 +758,128 @@ class Hub:
     def _exited(self, agent: Agent, code: int, notice: dict[str, str] | None = None) -> None:
         with self._lock:
             if agent.id in self.agents:
-                self._release(agent)
+                self._refuse(agent)
                 agent.notice = notice or self._farewell(agent, code)
                 agent.state, agent.finished = EXITED, False
                 self._changed(agent)
 
-    def _follow_logs(self) -> None:
+    def _owner(self, line: list[processes.Process]) -> str | None:
+        """The agent that a process descends from, given the process and its ancestors."""
+        with self._lock:
+            found = {agent.process.root: agent.id for agent in self.agents.values() if agent.process and agent.state != EXITED}
+            return next((found[one] for one in line if one in found), None)
+
+    def hear(self, agent_id: str, event: object, question: Question) -> bool:
+        """Something that descends from an agent says what happens in it. Returns whether you are asked.
+
+        It is usually its hook, but whatever the agent runs can say it too. So no event can
+        approve anything nor take a danger away, and what is said of one agent stays in it.
+        Raises Refused if it is not taken, and then its hook does not let anything run.
+        """
+        with self._lock:
+            agent = self.agents.get(agent_id)
+            if agent is None or not agent.provider.watched and not agent.shell:
+                raise Refused("Briareo does not watch this agent.")
+            try:
+                event = checked(event) | {"ts": time.time()}
+            except ValueError as error:
+                self._lose(agent)
+                raise Refused(f"Briareo could not understand it: {error}.") from None
+            if event["event"] in (BEGIN, END) and not self._is_its_shell(agent, question.asker):
+                raise Refused("Only the terminal can say this.")
+            if event["event"] == LIMITS:
+                self._note_limits(agent, event)
+                return False
+            critical = bool(critical_reason(event)) and event["event"] == "PreToolUse"
+            if critical and len(agent.dangers) >= MOST_DANGERS:
+                raise Refused("Too many commands of this agent are already waiting for your answer.")
+            # Whatever goes wrong with this event, the next ones must still be heard.
+            try:
+                self._handle(agent, event, question)
+            except Exception:
+                self._lose(agent, agent.dangers.get(question.id))
+            if critical and question.id not in agent.dangers:
+                raise Refused("Briareo could not ask you about it.")
+        self._keep(agent, event)
+        return critical
+
+    def _lose(self, agent: Agent, new: dict | None = None) -> None:
+        """Something of an agent has not been understood, so until its next event little is known of it."""
+        if agent.provider.watched and agent.state not in (NOT_WATCHED, EXITED):
+            self._settle(agent, NOT_WATCHED)
+            self._changed(agent, new)
+
+    def _keep(self, agent: Agent, event: dict) -> None:
+        try:
+            append(agent.log, event)
+        except OSError:
+            pass  # without a record, but it has been heard
+
+    def _is_its_shell(self, agent: Agent, asker: list[processes.Process]) -> bool:
+        """Whether what asks was run by the shell of the terminal itself, and not by a program in it."""
+        if agent.shell is None or agent.process is None or agent.process.root not in asker:
+            return False
+        between = asker[1:asker.index(agent.process.root)]  # the shell copies itself to run some things
+        return not between or {processes.program(one) for one in between} == {processes.program(agent.process.root)}
+
+    def _ended(self, agent_id: str, question: Question, event: object) -> None:
+        """Who asked about a danger no longer waits. It may say why before it goes."""
+        with self._lock:
+            agent = self.agents.get(agent_id)
+            danger = agent.dangers.pop(question.id, None) if agent else None
+            if danger is None:
+                return  # you had answered, or the agent ended
+            del agent.questions[question.id]
+            try:
+                event = checked(event) | {"ts": time.time(), "id": danger["call"]}
+            except ValueError:
+                event = None
+            if event and event["event"] == UNANSWERED:
+                # An answer here would reach nobody, and the agent asks by itself instead.
+                self._prompted(agent, danger["call"], agent.calls.get(danger["call"]) or {
+                    "subagent": danger["subagent"], "tool": "", "detail": danger["detail"]})
+            self._settle(agent, agent.beneath)
+            self._changed(agent)
+        if event:
+            self._keep(agent, event)
+
+    def _cut(self) -> None:
+        """Somebody removed the way in. It is back, but what happened meanwhile is not known."""
+        with self._lock:
+            for agent in self.agents.values():
+                self._lose(agent)
+
+    def _note_limits(self, agent: Agent, event: dict) -> None:
+        if agent.provider.usage != "plan":
+            return
+        merged = merge(self._usage, event.get("limits", {}), time.time())
+        if merged != self._usage:
+            self._usage = merged
+            self.send("usage", usage=merged)
+            try:
+                save(usage_path(self.log_dir), merged)
+            except OSError:
+                pass  # it will be said again
+
+    def _tick(self) -> None:
+        """What depends on the time and not on an event."""
         while True:
-            latest = read_usage(usage_path(self.log_dir))
             with self._lock:
                 for agent in self.agents.values():
-                    self._follow(agent)
-                if latest and latest != self._usage:
-                    self._usage = latest
-                    self.send("usage", usage=latest)
-                for agent in self.agents.values():
+                    if (agent.state == STARTING and agent.launched is not None
+                            and time.monotonic() - agent.launched > WATCH_TIMEOUT):
+                        self._settle(agent, NOT_WATCHED)
+                        self._changed(agent)
                     try:
                         self._call(agent)
                     except Exception:
-                        pass  # the window shows it anyway, and the logs must still be followed
+                        pass  # the window shows it anyway, and the rest must go on
                 try:
                     self._warn_of_usage()
                     self.on_busy(self._saved.settings()["awake"] and any(agent.state == WORKING for agent in self.agents.values()))
                 except Exception:
                     pass  # the same
-            time.sleep(0.15)
+            time.sleep(TICK)
 
     def _warn_of_usage(self) -> None:
         """Say once that little is left of a limit, but never over a dangerous command."""
@@ -740,37 +889,17 @@ class Hub:
             self._saved.save_warned(self._saved.warned() | {limit: [level, resets]})
             self.on_usage(limit, level, resets)
 
-    def _follow(self, agent: Agent) -> None:
-        if not agent.provider.watched and not agent.shell:
-            return  # nobody but another program could have written in its log
-        # Whatever goes wrong with one agent, the others must still be followed.
-        lost = False
-        try:
-            events = agent.reader.read_new()
-        except Exception:
-            events, lost = [], True
-        for event in events:
-            try:
-                self._handle(agent, event)
-            except Exception:
-                lost = True
-        silent = (agent.state == STARTING and agent.launched is not None
-                  and time.monotonic() - agent.launched > WATCH_TIMEOUT)
-        if (lost or silent) and agent.state not in (NOT_WATCHED, OPEN, EXITED):
-            agent.state = NOT_WATCHED
-            self._changed(agent)
-
     def _follow_terminal(self, agent: Agent, event: dict) -> bool:
         """Notice the agent that you open in a terminal. Returns whether the event is still to be handled."""
         name = event.get("event")
         if agent.state == EXITED:
             return False
         if name == BEGIN and (provider := named(event.get("provider"))):
-            self._release(agent)
+            self._refuse(agent)
             agent.provider, agent.notice = provider, None
             agent.inside = provider
             agent.session, agent.launched = "", time.monotonic()
-            agent.state = STARTING if provider.watched and event.get("watched") is True else NOT_WATCHED
+            self._settle(agent, STARTING if provider.watched and event.get("watched") is True else NOT_WATCHED)
             cwd = event.get("cwd")
             if isinstance(cwd, str) and os.path.isabs(cwd) and os.path.isdir(cwd):
                 agent.folder, agent.territory = Path(cwd), territory(Path(cwd))
@@ -778,9 +907,9 @@ class Hub:
                     agent.name = ""  # it does not get in its own way
                     agent.name = self._free(default_name(agent.folder))
         elif name == END and agent.provider.agent:
-            self._release(agent)
-            agent.provider, agent.state, agent.session, agent.finished = agent.shell, OPEN, "", False
-            agent.notice = None
+            self._refuse(agent)
+            agent.provider, agent.session, agent.finished, agent.notice = agent.shell, "", False, None
+            self._settle(agent, OPEN)
         elif agent.provider.watched:
             return name not in (BEGIN, END)
         elif agent.inside and agent.inside.watched and name in ("UserPromptSubmit", "PreToolUse"):
@@ -792,28 +921,29 @@ class Hub:
         self._changed(agent)
         return False
 
-    def _handle(self, agent: Agent, event: dict) -> None:
-        if agent.shell and not self._follow_terminal(agent, event):
-            return
-        self._follow_place(agent, event)
-        self._follow_conversation(agent, event)
-        if agent.state == EXITED:
+    def _handle(self, agent: Agent, event: dict, question: Question) -> None:
+        if agent.shell and not self._follow_terminal(agent, event) or agent.state == EXITED:
             return
         new, subagent, name = None, event.get("subagent", ""), event.get("event")
+        if name == "PreToolUse" and (reason := critical_reason(event)):
+            # Before anything else, so that nothing can get in its way.
+            new = {"id": question.id, "call": event.get("id", ""), "agent": agent.name, "subagent": subagent,
+                   "detail": event["detail"], "why": reason}
+            agent.dangers[question.id], agent.questions[question.id] = new, question
+        self._follow_place(agent, event)
+        self._follow_conversation(agent, event)
         if name in ("PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"):
             agent.asked.pop("", None)
         match name:
             case "PreToolUse":
                 agent.calls[event.get("id", "")] = {"subagent": subagent, "tool": event["tool"], "detail": event["detail"]}
-                if reason := critical_reason(event):
-                    new = {"id": event.get("id", ""), "agent": agent.name, "subagent": subagent,
-                           "detail": event["detail"], "why": reason}
-                    agent.dangers[new["id"]] = new
+                if len(agent.calls) > MOST_CALLS:
+                    del agent.calls[next(iter(agent.calls))]
                 self._mailbox.put_line(agent.id, {
                     "id": agent.id, "agent": agent.name, "ts": event["ts"], "tool": event["tool"],
                     "detail": event["detail"][:300], "findings": event["findings"]})
             case "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":
-                for calls in (agent.dangers, agent.calls, agent.asked):
+                for calls in (agent.calls, agent.asked):
                     calls.pop(event.get("id", ""), None)
             case "Usage":
                 if agent.provider.valid_session(event.get("session")) in ("", agent.session):
@@ -833,17 +963,12 @@ class Hub:
                 self._release(agent, lambda asker: not asker)
                 agent.notice = {"title": f"{agent.provider.name} stopped because of an error.",
                                 "text": agent.provider.failure(event.get("error", "")) or visible(event.get("detail", ""))}
-            case x if x == UNANSWERED:
-                # Its hook gave up, so an answer here would reach nobody. Claude Code asks instead.
-                if danger := agent.dangers.pop(event.get("id", ""), None):
-                    agent.asked[event["id"]] = agent.calls.get(event["id"]) or {
-                        "subagent": danger["subagent"], "tool": "", "detail": danger["detail"]}
             case "SubagentStop":
                 self._release(agent, lambda asker: asker == subagent)
             case "Interrupt" | "SessionStart" | "SessionEnd" | "Unwatched":
                 self._release(agent)
         # What was pending has its own place, so that its state does not outlive it.
-        before = WORKING if agent.state in (WAITING, ASKING) else agent.state
+        before = agent.beneath
         self._settle(agent, state_after(event, before))
         if agent.state != FAILED:
             agent.notice = None

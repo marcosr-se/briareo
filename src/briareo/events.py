@@ -1,19 +1,17 @@
 """What Briareo knows of any watched agent, whoever makes it.
 
-Each agent has a log, with one JSON line per event, that Briareo reads. The names of the
-events and of their fields are those of Claude Code: whoever connects another agent has to
-translate its events into these. Before a critical command, the agent also waits for you to
-press Reject or Allow in the window.
+They reach Briareo through ``channel.py``, and Briareo keeps them in the log of each agent. The
+names of the events and of their fields are those of Claude Code: whoever connects another
+agent has to translate its events into these. Before a critical command, the agent also waits
+for you to press Reject or Allow in the window.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import shlex
 import sys
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -39,6 +37,8 @@ UNANSWERED = "Unanswered"
 ANSWERED = "Answered"
 # What watched the agent is no longer in it.
 UNWATCHED = "Unwatched"
+# How much of the subscription is used.
+LIMITS = "Limits"
 
 MAX_DETAIL = 20_000
 
@@ -91,8 +91,8 @@ def state_after(event: dict, current: str) -> str:
 def conversation_after(event: dict, current: str, valid: Callable[[object], str]) -> str:
     """The session that could be resumed after an event, or an empty string if there is none.
 
-    It changes when you use /clear or /resume, and the last one counts. The log can be
-    written by others, so valid checks again that the session looks like one.
+    It changes when you use /clear or /resume, and the last one counts. What the agent runs can
+    also send events, so valid checks again that the session looks like one.
     """
     if not (session := valid(event.get("session"))):
         return current
@@ -105,59 +105,43 @@ def conversation_after(event: dict, current: str, valid: Callable[[object], str]
     return current
 
 
+# What an event can say, and how long each text can be. What the agent runs can also send
+# events, so anything else is not accepted.
+TEXTS = {"event": 40, "id": 300, "session": 100, "subagent": 300, "cwd": 4096, "tool": 500, "detail": MAX_DETAIL + 100,
+         "error": 300, "source": 40, "kind": 100, "provider": 40}
+MOST_ITEMS = 200
+
+
+def checked(event: object) -> dict:
+    """The event, if it is made as it should be. ValueError if not."""
+    if not isinstance(event, dict) or not isinstance(event.get("event"), str):
+        raise ValueError("not an event")
+    found = {}
+    for name, value in event.items():
+        if name in TEXTS:
+            right = isinstance(value, str) and len(value) <= TEXTS[name]
+        elif name == "findings":
+            right = isinstance(value, list) and len(value) <= MOST_ITEMS and all(
+                isinstance(one, dict) and {"level", "why"} <= set(one) and all(isinstance(text, str) and len(text) <= 1000 for text in one.values())
+                for one in value)
+        elif name == "running":
+            right = isinstance(value, list) and len(value) <= MOST_ITEMS and all(isinstance(one, str) for one in value)
+        elif name in ("tokens", "limits"):
+            right = isinstance(value, dict)
+        elif name == "cost":
+            right = type(value) in (int, float)
+        else:
+            right = name == "watched" and isinstance(value, bool)
+        if not right:
+            raise ValueError(f"wrong {name[:40]}")
+        found[name] = value
+    if found["event"] == "PreToolUse" and not {"tool", "detail", "findings"} <= set(found):
+        raise ValueError("incomplete")
+    return found
+
+
 def append(log: Path, event: dict) -> None:
-    fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as file:
+    """Keep an event in the log of its agent. It is only a record: Briareo does not read it."""
+    fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as file:
         file.write(json.dumps(event, ensure_ascii=False) + "\n")
-
-
-class LogReader:
-    """Reads only the new, complete lines of a log."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        self._offset = 0
-
-    def read_new(self) -> list[dict]:
-        try:
-            with self.path.open("rb") as file:
-                file.seek(self._offset)
-                data = file.read()
-        except FileNotFoundError:
-            return []
-        end = data.rfind(b"\n") + 1
-        self._offset += end
-        events = []
-        for line in data[:end].splitlines():
-            try:
-                events.append(json.loads(line))
-            except ValueError:
-                continue
-        return events
-
-
-def answer_path(log: Path, tool_use_id: str) -> Path:
-    safe = re.sub(r"[^A-Za-z0-9_-]", "_", tool_use_id) or "unknown"
-    return log.with_suffix(".answers") / safe
-
-
-def write_answer(log: Path, tool_use_id: str, allow: bool) -> None:
-    path = answer_path(log, tool_use_id)
-    path.parent.mkdir(mode=0o700, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text("allow" if allow else "deny")
-    temporary.replace(path)
-
-
-def wait_for_answer(log: Path, tool_use_id: str, timeout: float) -> str:
-    """Returns "allow" or "deny", or "ask" when nobody answered in time."""
-    path = answer_path(log, tool_use_id)
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline and os.getppid() != 1:
-        try:
-            answer = path.read_text()
-            path.unlink()
-            return answer if answer in ("allow", "deny") else "ask"
-        except FileNotFoundError:
-            time.sleep(0.1)
-    return "ask"

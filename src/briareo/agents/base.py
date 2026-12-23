@@ -11,7 +11,6 @@ import os
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 
 
 def find_program(name: str, env: dict[str, str]) -> str | None:
@@ -47,15 +46,18 @@ class Provider:
             return f"{self.name} was not found. Install it and open it again."
         return None if os.path.isfile(self.argv[0]) else f"{self.name} is no longer in {self.argv[0]}."
 
-    def launch(self, log: Path, session: str = "", copy: str = "") -> list[str]:
-        """The command that starts it, resumes a session or works in a new copy with that name."""
+    def launch(self, address: str, session: str = "", copy: str = "") -> list[str]:
+        """The command that starts it, resumes a session or works in a new copy with that name.
+
+        The address is where what Briareo leaves inside it has to call.
+        """
         return list(self.argv)
 
     def failure(self, error: str) -> str:
         """What to do about an error that ended its turn, or nothing if it is not known."""
         return ""
 
-    def environment(self, log: Path, env: dict[str, str]) -> dict[str, str]:
+    def environment(self, address: str, env: dict[str, str]) -> dict[str, str]:
         return env
 
     def typed(self, args: Sequence[str]) -> bool:
@@ -66,6 +68,6 @@ class Provider:
         """The session id, or an empty string if it does not look exactly like one."""
         return ""
 
-    def hook(self, log: Path) -> None:
+    def hook(self, address: str) -> None:
         """Runs inside the agent each time something happens in it."""
         raise NotImplementedError

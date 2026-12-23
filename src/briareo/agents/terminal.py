@@ -1,8 +1,7 @@
 """Your own terminal, and the agents that you open in it by typing their names.
 
 Briareo neither checks nor keeps what you do in it. But when you type the name of an agent
-that it knows, the shell says so in the log of that terminal, which is that agent until it
-ends. If it can be watched, it is launched with what Briareo needs for that.
+that it knows, the shell tells Briareo, and that terminal is that agent until it ends. If it can be watched, it is launched with what Briareo needs for that.
 """
 
 from __future__ import annotations
@@ -10,11 +9,11 @@ from __future__ import annotations
 import os
 import shlex
 import sys
-import time
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-from ..events import BEGIN, END, append, own_command
+from ..channel import Refused, say
+from ..events import BEGIN, END, own_command
 from .base import Provider
 
 FILES = Path(__file__).parent.parent / "shell"
@@ -23,13 +22,13 @@ FILES = Path(__file__).parent.parent / "shell"
 class Shell(Provider):
     agent = False
 
-    def launch(self, log: Path, session: str = "", copy: str = "") -> list[str]:
+    def launch(self, address: str, session: str = "", copy: str = "") -> list[str]:
         shell = self.argv[0]
         if os.path.basename(shell) == "bash":
             return [shell, "--init-file", str(FILES / "bashrc"), "-i"]
         return [shell, "-l"]
 
-    def environment(self, log: Path, env: dict[str, str]) -> dict[str, str]:
+    def environment(self, address: str, env: dict[str, str]) -> dict[str, str]:
         # If Briareo was opened from another terminal, this is not that one. Apple's would keep its
         # sessions, with your history, in the folder of these files.
         env = {name: value for name, value in env.items()
@@ -37,7 +36,7 @@ class Shell(Provider):
         shell = os.path.basename(self.argv[0])
         if shell not in ("zsh", "bash"):
             return env  # still a terminal, where agents are not noticed
-        env = env | {"BRIAREO_RUN": own_command(), "BRIAREO_LOG": str(log), "BRIAREO_AGENTS": " ".join(self.argv[1:])}
+        env = env | {"BRIAREO_RUN": own_command(), "BRIAREO_ADDRESS": address, "BRIAREO_AGENTS": " ".join(self.argv[1:])}
         if shell == "bash":
             return env | {"BRIAREO_SHELL": str(FILES)}
         return env | {"BRIAREO_ZDOTDIR": env.get("ZDOTDIR", ""), "ZDOTDIR": str(FILES)}
@@ -49,18 +48,25 @@ def terminal(env: dict[str, str], programs: Iterable[str]) -> Provider:
     return Shell("terminal", "Terminal", (shell if usable else "/bin/sh", *programs))
 
 
-def begin(provider: Provider, log: Path, args: Sequence[str] = ()) -> None:
+def begin(provider: Provider, address: str, args: Sequence[str] = ()) -> None:
     """An agent is about to open in a terminal. Prints how to run it so that it is watched, if it can be."""
     watched = provider.watched and provider.typed(args)
     env = dict(os.environ)
     problem = provider.problem(env) if watched else None
-    append(log, {"ts": time.time(), "event": BEGIN, "provider": provider.id, "cwd": os.getcwd(), "watched": watched and not problem})
+    try:
+        say(address, {"event": BEGIN, "provider": provider.id, "cwd": os.getcwd(), "watched": watched and not problem})
+    except Refused as error:
+        # It still opens with what Briareo needs, so if it cannot be watched it does not run anything.
+        print(error, file=sys.stderr)
     if problem:
         print(f"Briareo can't watch it. {problem}", file=sys.stderr)
     elif watched:
-        more = [f"{name}={value}" for name, value in provider.environment(log, env).items() if env.get(name) != value]
-        print(shlex.join([*(["env", *more] if more else []), *provider.launch(log)]))
+        more = [f"{name}={value}" for name, value in provider.environment(address, env).items() if env.get(name) != value]
+        print(shlex.join([*(["env", *more] if more else []), *provider.launch(address)]))
 
 
-def end(log: Path) -> None:
-    append(log, {"ts": time.time(), "event": END})
+def end(address: str) -> None:
+    try:
+        say(address, {"event": END})
+    except Refused as error:
+        print(error, file=sys.stderr)

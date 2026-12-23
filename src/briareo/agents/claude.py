@@ -1,8 +1,8 @@
 """Claude Code: how it is launched, watched and answered.
 
 Every agent starts with its own hooks (``claude --settings``), so your personal
-configuration is never touched. The hook appends each event to the log of its agent and,
-before a critical command, waits for your answer.
+configuration is never touched. The hook tells Briareo each event and, before a critical
+command, waits for your answer.
 """
 
 from __future__ import annotations
@@ -11,12 +11,10 @@ import json
 import re
 import subprocess
 import sys
-import time
-from pathlib import Path
 
-from ..events import UNANSWERED, append, critical_reason, own_command, summarize, wait_for_answer
+from ..channel import Line, Refused
+from ..events import MAX_DETAIL, UNANSWERED, critical_reason, own_command, summarize
 from ..rules import assess, redact
-from ..usage import usage_path
 from .base import Provider
 
 HOOK_EVENTS = (
@@ -32,7 +30,7 @@ VERSION_TIMEOUT = 10
 # is why it stops waiting earlier and hands the question over to Claude Code's prompt.
 HOOK_TIMEOUT = 600
 ANSWER_TIMEOUT = 540
-MAX_ERROR = 300
+MAX_ERROR = MAX_NAME = 300
 
 # What you can do about the errors that end a turn. The rest are shown as Claude Code tells them.
 FAILURES = {
@@ -55,10 +53,10 @@ def valid_session(value: object) -> str:
     return value if isinstance(value, str) and SESSION_ID.fullmatch(value) else ""
 
 
-def settings_for(log: Path, copy: bool = False) -> str:
+def settings_for(address: str, copy: bool = False) -> str:
     """Session settings that connect an agent to Briareo: its hooks and its usage figures."""
     def entry(name: str) -> list:
-        hook = {"type": "command", "command": own_command("--hook", "claude", log), "timeout": 10}
+        hook = {"type": "command", "command": own_command("--hook", "claude", address), "timeout": 10}
         if name == "PreToolUse":
             # If the check itself fails, the tool does not run.
             hook |= {"timeout": HOOK_TIMEOUT, "onFailure": "block"}
@@ -71,13 +69,13 @@ def settings_for(log: Path, copy: bool = False) -> str:
         # Stated here because these settings take precedence over the project's.
         "disableAllHooks": False,
         "hooks": {name: entry(name) for name in HOOK_EVENTS},
-        "statusLine": {"type": "command", "command": own_command("--status", usage_path(log.parent))},
+        "statusLine": {"type": "command", "command": own_command("--status", address)},
     })
 
 
 def build_event(payload: dict) -> dict:
     name = payload.get("hook_event_name", "")
-    event = {"ts": time.time(), "event": name}
+    event = {"event": name}
     if payload.get("tool_use_id"):
         event["id"] = payload["tool_use_id"]
     if session := valid_session(payload.get("session_id")):
@@ -88,7 +86,7 @@ def build_event(payload: dict) -> dict:
         # When it ends in an isolated copy, Claude Code may have already left it.
         event["cwd"] = payload["cwd"]
     if name == "PreToolUse":
-        tool, tool_input = payload.get("tool_name", ""), payload.get("tool_input") or {}
+        tool, tool_input = str(payload.get("tool_name", ""))[:MAX_NAME], payload.get("tool_input") or {}
         event |= {
             "tool": tool,
             "detail": summarize(tool_input),
@@ -96,18 +94,18 @@ def build_event(payload: dict) -> dict:
         }
     elif name == "PermissionRequest":
         # It comes without the id of the call, which has to be found by its contents.
-        event |= {"tool": payload.get("tool_name", ""), "detail": summarize(payload.get("tool_input") or {})}
+        event |= {"tool": str(payload.get("tool_name", ""))[:MAX_NAME], "detail": summarize(payload.get("tool_input") or {})}
     elif name == "Stop":
         # The turn is over, but these go on, and Claude takes another turn when they end.
         event["running"] = [task.get("id") for task in payload.get("background_tasks") or []
-                            if isinstance(task, dict) and (task.get("type"), task.get("status")) == ("subagent", "running")]
+                            if isinstance(task, dict) and (task.get("type"), task.get("status")) == ("subagent", "running") and isinstance(task.get("id"), str)]
     elif name == "StopFailure":
-        event |= {"error": str(payload.get("error") or ""),
+        event |= {"error": str(payload.get("error") or "")[:MAX_ERROR],
                   "detail": redact(str(payload.get("last_assistant_message") or payload.get("error_details") or ""))[:MAX_ERROR]}
     elif name == "SessionStart":
         event["source"] = payload.get("source", "")
     elif name == "Notification":
-        event |= {"kind": payload.get("notification_type", ""), "detail": payload.get("message", "")}
+        event |= {"kind": payload.get("notification_type", ""), "detail": str(payload.get("message", ""))[:MAX_DETAIL]}
     return event
 
 
@@ -141,7 +139,7 @@ def _print_decision(decision: str, reason: str) -> None:
     }}))
 
 
-def hook_main(log: Path, timeout: float = ANSWER_TIMEOUT) -> None:
+def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
     try:
         payload = json.load(sys.stdin)
     except (ValueError, RecursionError):
@@ -152,14 +150,24 @@ def hook_main(log: Path, timeout: float = ANSWER_TIMEOUT) -> None:
         sys.exit(2)
     try:
         event = build_event(payload)
-        append(log, event)
-        if reason := critical_reason(event):
-            decision = wait_for_answer(log, event.get("id", ""), timeout)
-            if decision == "ask":
-                append(log, {"ts": time.time(), "event": UNANSWERED, "id": event.get("id", "")})
-            if decision == "deny":
-                reason = f"The user rejected this command in Briareo. {reason}"
-            _print_decision(decision, reason)
+        with Line(address) as line:
+            asked = line.tell(event)
+            if not (reason := critical_reason(event)):
+                return
+            if not asked:
+                raise Refused("Briareo did not ask about it.")
+            decision = line.answer(timeout)
+            if not decision:
+                # Its own prompt takes over from here.
+                line.give_up({"event": UNANSWERED})
+        if decision == "deny":
+            reason = f"The user rejected this command in Briareo. {reason}"
+        _print_decision(decision or "ask", reason)
+    except Refused as error:
+        if payload.get("hook_event_name") != "PreToolUse":
+            print(error, file=sys.stderr)
+            sys.exit(1)
+        _print_decision("deny", f"Briareo could not check this, so it was not run. {error}")
     except Exception as error:
         # Never let a failure here turn into a silent approval.
         if payload.get("hook_event_name") != "PreToolUse":
@@ -180,15 +188,15 @@ class ClaudeCode(Provider):
     def problem(self, env: dict[str, str]) -> str | None:
         return claude_problem(env)
 
-    def launch(self, log: Path, session: str = "", copy: str = "") -> list[str]:
-        return ["claude", "--settings", settings_for(log, bool(copy)),
+    def launch(self, address: str, session: str = "", copy: str = "") -> list[str]:
+        return ["claude", "--settings", settings_for(address, bool(copy)),
                 *(["--worktree", copy] if copy else []), *(["--resume", session] if session else [])]
 
     def valid_session(self, value: object) -> str:
         return valid_session(value)
 
-    def hook(self, log: Path) -> None:
-        hook_main(log)
+    def hook(self, address: str) -> None:
+        hook_main(address)
 
 
 CLAUDE = ClaudeCode("claude", "Claude Code", ("claude",))

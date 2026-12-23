@@ -10,23 +10,28 @@ def main() -> None:
     if len(sys.argv) == 4 and sys.argv[1] == "--hook":
         from .agents import find
 
-        find(sys.argv[2]).hook(Path(sys.argv[3]))
+        find(sys.argv[2]).hook(sys.argv[3])
         return
     if len(sys.argv) >= 4 and sys.argv[1] == "--begin":
         from .agents import named
         from .agents.terminal import begin
 
-        begin(named(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:])
+        begin(named(sys.argv[2]), sys.argv[3], sys.argv[4:])
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--end":
         from .agents.terminal import end
 
-        end(Path(sys.argv[2]))
+        end(sys.argv[2])
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--status":
         from .usage import status_main
 
-        status_main(Path(sys.argv[2]))
+        status_main(sys.argv[2])
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--feed":
+        from .channel import feed
+
+        feed(sys.argv[2])
         return
 
     parser = argparse.ArgumentParser(prog="briareo", description="Run several coding agents at once.")

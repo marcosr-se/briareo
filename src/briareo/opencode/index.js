@@ -1,20 +1,33 @@
 // Runs inside OpenCode, which loads it because Briareo asks for it when it opens one.
-// It asks Briareo before each tool, and notes in the log of its agent what happens.
+// It asks Briareo before each tool, and tells it what happens.
 import { spawn } from "node:child_process"
-import { appendFileSync } from "node:fs"
 
 const DENIED = "Briareo could not check this, so it was not run."
 
 export default {
   id: "briareo",
   async setup(ctx) {
-    const { log, hook } = ctx.options
+    const { address, hook, feed } = ctx.options
     // OpenCode loads this again when its settings change, and what is going on goes on.
-    const kept = (globalThis[Symbol.for(`briareo ${log}`)] ??= { loaded: 0, turns: new Set(), children: new Map(), forms: new Map(), main: "" })
+    const kept = (globalThis[Symbol.for(`briareo ${address}`)] ??= { loaded: 0, turns: new Set(), children: new Map(), forms: new Map(), main: "", feed: null })
     const asking = new Map()  // the questions without an answer, by session
     const allowed = new Map()  // the commands that have been checked, by call
 
-    const note = (event, data = {}) => appendFileSync(log, JSON.stringify({ ts: Date.now() / 1000, event, ...data }) + "\n", { mode: 0o600 })
+    // All of them go through the same program, so that they arrive in order.
+    const feeder = () => {
+      if (kept.feed) return kept.feed
+      const child = spawn(feed[0], feed.slice(1), { stdio: ["pipe", "ignore", "ignore"], cwd: "/" })
+      const gone = () => { if (kept.feed === child) kept.feed = null }
+      child.on("error", gone)
+      child.on("exit", gone)
+      child.stdin.on("error", gone)
+      child.unref()  // OpenCode does not wait for it to end
+      return (kept.feed = child)
+    }
+    // If it fails the window knows less, but the tools are still checked, so it must not stop this.
+    const note = (event, data = {}) => {
+      try { feeder().stdin.write(JSON.stringify({ event, ...data }) + "\n") } catch { kept.feed = null }
+    }
     const who = (session) => (kept.children.has(session) ? { subagent: session } : { session, cwd: ctx.location.directory })
     const helpers = () => [...kept.children.keys()].filter((id) => kept.turns.has(id))
     const main = () => [...kept.turns].filter((id) => !kept.children.has(id))

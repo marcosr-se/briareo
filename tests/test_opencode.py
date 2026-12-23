@@ -1,6 +1,8 @@
 import io
 import json
+import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -9,22 +11,22 @@ import pytest
 
 from briareo.agents import find, named, opencode
 from briareo.agents.opencode import CONFIG, OPENCODE, PLUGIN, config_for, hook_main
-from briareo.events import LogReader, write_answer
+from briareo.events import checked
 
 SESSION, HELPER = "ses_d5fe0b97affeFowHv4Mzcvv1JC", "ses_d5fe0b97affeFowHv4Mzcvv1JD"
 
 
-def test_it_has_a_server_and_a_plugin_of_its_own(tmp_path):
-    log = tmp_path / "a.jsonl"
+def test_it_has_a_server_and_a_plugin_of_its_own():
     assert find("opencode") is named("opencode") is OPENCODE
-    assert OPENCODE.launch(log) == ["opencode", "--standalone"]
-    assert OPENCODE.launch(log, SESSION) == ["opencode", "--standalone", "--session", SESSION]
-    env = OPENCODE.environment(log, {"A": "b", CONFIG: '{"theme": "x", "plugins": ["mine"]}'})
+    assert OPENCODE.launch("address") == ["opencode", "--standalone"]
+    assert OPENCODE.launch("address", SESSION) == ["opencode", "--standalone", "--session", SESSION]
+    env = OPENCODE.environment("address", {"A": "b", CONFIG: '{"theme": "x", "plugins": ["mine"]}'})
     config = json.loads(env[CONFIG])
     assert env["A"] == "b" and config["theme"] == "x" and config["plugins"][0] == "mine"
     ours = config["plugins"][-1]
     assert ours["package"] == str(PLUGIN) and (PLUGIN / "package.json").is_file()
-    assert ours["options"]["log"] == str(log) and ours["options"]["hook"][-3:] == ["--hook", "opencode", str(log)]
+    assert ours["options"]["address"] == "address" and ours["options"]["hook"][-3:] == ["--hook", "opencode", "address"]
+    assert ours["options"]["feed"][-2:] == ["--feed", "address"]
 
 
 @pytest.mark.parametrize("yours", ["{", "[]", '{"plugins": 3}'])
@@ -61,38 +63,32 @@ def test_a_session_is_only_what_looks_like_one():
         assert OPENCODE.valid_session(wrong) == ""
 
 
-def ask(log, monkeypatch, capsys, payload, timeout=0.0):
-    monkeypatch.setattr("sys.stdin", io.StringIO(payload if isinstance(payload, str) else json.dumps(payload)))
-    hook_main(log, timeout)
-    return json.loads(capsys.readouterr().out or "null")
+def hook(payload):
+    """The hook of an OpenCode that is not in any Briareo."""
+    code = "from briareo.agents.opencode import hook_main; hook_main('1.1:/missing')"
+    return subprocess.run([sys.executable, "-c", code], input=payload if isinstance(payload, str) else json.dumps(payload),
+                          text=True, capture_output=True)
 
 
-def test_a_critical_command_waits_and_only_a_yes_lets_it_run(tmp_path, monkeypatch, capsys):
-    log = tmp_path / "a.jsonl"
-    call = {"kind": "tool", "id": "1", "tool": "shell", "session": SESSION, "input": {"command": "rm -rf ~"}}
-    assert ask(log, monkeypatch, capsys, call | {"input": {"command": "ls"}}) == {"decision": "allow", "reason": ""}
-    for allow, decision in ((True, "allow"), (False, "deny")):
-        write_answer(log, "1", allow)
-        assert ask(log, monkeypatch, capsys, call, 5)["decision"] == decision
-    # Nobody answers.
-    assert ask(log, monkeypatch, capsys, call)["decision"] == "deny"
-    events = LogReader(log).read_new()
-    assert [event["event"] for event in events] == ["PreToolUse"] * 3 + ["PermissionDenied", "PreToolUse", "PermissionDenied"]
-    assert events[1]["findings"][0]["level"] == "critical" and events[1]["session"] == SESSION
+@pytest.mark.parametrize("command", ["ls", "rm -rf ~"])
+def test_without_briareo_it_is_a_no(command):
+    said = json.loads(hook({"kind": "tool", "id": "1", "tool": "shell", "input": {"command": command}}).stdout)
+    assert said["decision"] == "deny" and "no longer runs inside Briareo" in said["reason"]
 
 
-@pytest.mark.parametrize("wrong", ["", "7", "{}", '{"kind": "tool"}', '{"kind": "tool", "tool": "shell", "input": {"command": "rm -rf ~"}}'])
-def test_what_cannot_be_read_is_never_a_yes(tmp_path, monkeypatch, capsys, wrong):
-    with pytest.raises(Exception):
-        ask(tmp_path / "a.jsonl", monkeypatch, capsys, wrong)
-    assert capsys.readouterr().out == ""
+@pytest.mark.parametrize("wrong", ["", "7", "{}", '{"kind": "tool"}'])
+def test_what_cannot_be_read_is_never_a_yes(wrong):
+    done = hook(wrong)
+    assert done.returncode and done.stdout == ""
 
 
-def test_an_error_is_noted_without_its_secrets(tmp_path, monkeypatch, capsys):
-    log = tmp_path / "a.jsonl"
-    ask(log, monkeypatch, capsys, {"kind": "failed", "session": SESSION, "type": "auth", "message": "bad API_KEY=abc123"})
-    [event] = LogReader(log).read_new()
-    assert (event["event"], event["error"]) == ("StopFailure", "auth") and "abc123" not in event["detail"]
+def test_an_error_is_told_without_its_secrets(monkeypatch):
+    told = []
+    monkeypatch.setattr(opencode, "say", lambda address, event: told.append(event))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"kind": "failed", "session": SESSION, "type": "auth", "message": "bad API_KEY=abc123"})))
+    hook_main("address")
+    assert (told[0]["event"], told[0]["error"]) == ("StopFailure", "auth") and "abc123" not in told[0]["detail"]
+    assert checked(told[0]) == told[0]
 
 
 # An OpenCode that does what the lines it reads say, with the real plugin in it.
@@ -129,13 +125,13 @@ process.exit()
 
 
 class Standin:
-    def __init__(self, folder, hook):
-        self.log = folder / "a.jsonl"
+    def __init__(self, folder, hook, feed=None):
+        self.told = folder / "told"
+        feed = feed or [sys.executable, "-c", "import sys\nfor line in sys.stdin: open(sys.argv[1], 'a').write(line)", str(self.told)]
         (folder / "standin.mjs").write_text(STANDIN % json.dumps(str(PLUGIN / "index.js")))
-        self.process = subprocess.Popen([shutil.which("node"), folder / "standin.mjs", json.dumps({"log": str(self.log), "hook": hook})],
+        self.process = subprocess.Popen([shutil.which("node"), folder / "standin.mjs", json.dumps({"address": str(folder), "hook": hook, "feed": feed})],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        self.reader = LogReader(self.log)
-        self.events = []
+        self.events, self.read = [], 0
 
     def tell(self, *what):
         self.process.stdin.write(json.dumps(what) + "\n")
@@ -155,7 +151,10 @@ class Standin:
         """The events up to one with this name."""
         pause = threading.Event()
         for _ in range(500):
-            self.events += self.reader.read_new()
+            lines = self.told.read_text().splitlines(True) if self.told.exists() else []
+            lines = [line for line in lines if line.endswith("\n")]
+            self.events += [checked(json.loads(line)) for line in lines[self.read:]]
+            self.read = len(lines)
             names = [event["event"] for event in self.events]
             if name in names:
                 found, self.events = self.events[:names.index(name) + 1], self.events[names.index(name) + 1:]
@@ -214,7 +213,7 @@ def test_a_command_already_allowed_is_not_asked_again(standin, tmp_path):
     assert it.said()[0] == "ran" and (tmp_path / "asked").read_text() == "x"
 
 
-def test_what_happens_reaches_the_log_in_words_that_briareo_knows(standin):
+def test_what_happens_is_told_in_words_that_briareo_knows(standin):
     it = standin()
     assert it.until("SessionStart")[0]["cwd"] == "/project"
     it.emit("session.execution.started")
@@ -266,3 +265,30 @@ def test_loading_it_again_does_not_forget_the_work(standin):
     assert [event["event"] for event in it.until("UserPromptSubmit")] == ["Unwatched", "SessionStart", "UserPromptSubmit"]
     it.tell("stop")
     it.until("Unwatched")
+
+
+def test_it_goes_on_if_who_tells_briareo_dies(standin, tmp_path):
+    it = standin()
+    it.until("SessionStart")
+    children = subprocess.run(["/usr/bin/pgrep", "-P", str(it.process.pid)], capture_output=True, text=True).stdout.split()
+    assert len(children) == 1
+    os.kill(int(children[0]), signal.SIGKILL)
+    for _ in range(100):  # it may take a moment to notice
+        it.emit("session.execution.started")
+        if "UserPromptSubmit" in it.told.read_text():
+            break
+        threading.Event().wait(0.05)
+    it.until("UserPromptSubmit")
+    it.tell("hook", "tool.execute.before", {"sessionID": SESSION, "id": "1", "tool": "shell", "input": {"command": "ls"}})
+    assert it.said()[0] == "ran"
+
+
+def test_it_goes_on_checking_without_who_tells_briareo(tmp_path):
+    if not shutil.which("node"):
+        pytest.skip("no node")
+    it = Standin(tmp_path, [sys.executable, "-c", "print('{\"decision\": \"deny\"}')"], ["/does/not/exist"])
+    it.emit("session.execution.started")
+    it.tell("hook", "tool.execute.before", {"sessionID": SESSION, "id": "1", "tool": "shell", "input": {"command": "ls"}})
+    assert it.said()[0] == "blocked"
+    it.process.kill()
+    it.process.wait()

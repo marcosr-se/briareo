@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -8,12 +9,13 @@ import time
 
 import pytest
 
-from briareo import agents as agents_module, hub as hub_module, mailbox
+from briareo import agents as agents_module, hub as hub_module, mailbox, processes
 from briareo.agents import claude as claude_module, named
 from briareo.agents.claude import build_event
 from briareo.agents.terminal import FILES
+from briareo.channel import Refused
 from briareo.events import (
-    ASKING, EXITED, FAILED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING, answer_path, append,
+    ASKING, EXITED, FAILED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING,
 )
 from briareo.hub import Hub
 from briareo.saved import Conversation, Saved
@@ -33,6 +35,28 @@ def hub(tmp_path):
     hub.alarms = alarms
     yield hub
     hub.close_all()
+
+
+class Asker:
+    """The hook that asks about an event, which takes your answer."""
+
+    def __init__(self, id):
+        self.id, self.asker, self.said = id, [], None
+
+    def answer(self, allow):
+        self.said = "allow" if allow else "deny"
+
+
+def tell(hub, agent, event):
+    """An event of an agent reaches Briareo. Who asks has the id of the call, to make it short."""
+    asker = Asker(event.get("id") or "no id")
+    hub.hear(agent.id, event, asker)
+    return asker
+
+
+def leaves(hub, agent, asker, last=None):
+    """The hook no longer waits."""
+    hub._ended(agent.id, asker, last)
 
 
 def printed(hub, page, agent, enough, timeout=8):
@@ -68,26 +92,28 @@ def test_two_agents_run_separately(hub, tmp_path):
 @pytest.mark.parametrize("allow, answer", [(True, "allow"), (False, "deny")])
 def test_your_decision_reaches_the_hook(hub, tmp_path, allow, answer):
     agent = hub.add(tmp_path)
-    append(agent.log, tool("rm -rf ~", "1"))
+    asker = tell(hub, agent, tool("rm -rf ~", "1"))
     until(lambda: agent.state == WAITING)
     assert hub.alarms[-1] == (1, True)
     # Another command in parallel does not hide the warning.
-    append(agent.log, tool("ls", "2"))
-    append(agent.log, tool("ls", "2", "PostToolUse"))
-    time.sleep(0.4)
+    tell(hub, agent, tool("ls", "2"))
+    tell(hub, agent, tool("ls", "2", "PostToolUse"))
     assert agent.state == WAITING and list(agent.dangers) == ["1"]
     hub.decide(agent.id, "1", allow)
-    assert answer_path(agent.log, "1").read_text() == answer
+    assert asker.said == answer
     assert agent.state == WORKING and hub.pending() == 0
 
 
-def test_interrupting_rejects_what_was_pending(hub, tmp_path):
+def test_a_danger_lasts_as_long_as_who_asks(hub, tmp_path):
     agent = hub.add(tmp_path)
-    append(agent.log, tool("rm -rf ~", "1"))
-    until(lambda: agent.dangers)
-    append(agent.log, build_event({"hook_event_name": "Interrupt"}))
-    until(lambda: not agent.dangers)
-    assert answer_path(agent.log, "1").read_text() == "deny"
+    asker = tell(hub, agent, tool("rm -rf ~", "1"))
+    tell(hub, agent, build_event({"hook_event_name": "Interrupt"}))
+    assert agent.state == WAITING
+    leaves(hub, agent, asker)
+    assert not agent.dangers and agent.state == IDLE and hub.alarms[-1] == (0, False)
+    asker = tell(hub, agent, tool("rm -rf ~", "2"))
+    hub.close(agent.id)
+    assert asker.said == "deny"
 
 
 def start_with(tmp_path, script):
@@ -147,7 +173,7 @@ def drain(hub, page):
 def test_a_new_page_starts_from_the_snapshot(hub, tmp_path):
     old = hub.snapshot()["page"]
     agent = hub.add(tmp_path)
-    append(agent.log, tool("rm -rf ~", "1"))
+    tell(hub, agent, tool("rm -rf ~", "1"))
     until(lambda: agent.dangers)
     left_behind = []
     waiting = threading.Thread(target=lambda: left_behind.extend(hub.poll(old, 5) or hub.poll(old, 5) or []))
@@ -158,7 +184,7 @@ def test_a_new_page_starts_from_the_snapshot(hub, tmp_path):
     snapshot = hub.snapshot()
     assert [a["id"] for a in snapshot["agents"]] == [agent.id]
     assert [d["id"] for d in snapshot["agents"][0]["dangers"]] == ["1"]
-    append(agent.log, tool("rm -rf /", "2"))
+    tell(hub, agent, tool("rm -rf /", "2"))
     until(lambda: len(agent.dangers) == 2)
     waiting.join(1)
     assert not waiting.is_alive() and left_behind == []
@@ -192,15 +218,14 @@ def test_a_page_that_asks_for_nothing_blocks_nobody(hub, tmp_path):
     hub.start(noisy.id, 80, 24)
     until((tmp_path / "finished").exists, 30)  # it did not have to wait for the page either
     for number in range(3000):
-        append(noisy.log, tool("ls", str(number)))
-    append(other.log, tool("rm -rf ~", "1"))
+        tell(hub, noisy, tool("ls", str(number)))
+    tell(hub, other, tool("rm -rf ~", "1"))
     until(lambda: hub.alarms and hub.alarms[-1][0] == 1)
     hub.decide(other.id, "1", False)
     messages = hub.poll(page, 0)
     assert len(messages) < 10
     # The warning is over, so it does not show up late as if it were pending.
     assert [m["agent"]["dangers"] for m in messages if m["kind"] == "agent"] == [[], []]
-    until(lambda: noisy.reader._offset == noisy.log.stat().st_size)
     closing = threading.Thread(target=hub.close_all, daemon=True)
     closing.start()
     closing.join(5)
@@ -253,9 +278,17 @@ def test_skipped_output_is_told_and_repainted_but_not_for_ever(hub, tmp_path, mo
 
 
 def test_usage_is_in_the_snapshot(hub):
+    agent = hub.add(hub.log_dir)
+    tell(hub, agent, {"event": "Limits", "limits": {"five_hour": {"used_percentage": 12, "resets_at": 1}}})
     usage = {"session": {"used": 12, "resets": 1}}
-    (hub.log_dir / "usage.json").write_text(json.dumps(usage))
-    until(lambda: hub.snapshot()["usage"] == usage)
+    assert hub.snapshot()["usage"] == usage
+    # And in that of the next run, but nobody can change it from outside in the meantime.
+    path = hub.log_dir / "usage.json"
+    assert json.loads(path.read_text()) == usage
+    again = Hub(hub.log_dir)
+    path.write_text("{}")
+    assert again.snapshot()["usage"] == usage
+    again.close_all()
 
 
 def test_a_reload_does_not_launch_again(hub, tmp_path):
@@ -310,7 +343,7 @@ def test_an_agent_is_starting_until_its_session_starts(hub, tmp_path):
     agent = hub.add(tmp_path)
     hub.start(agent.id, 80, 24)
     assert hub.snapshot()["agents"][0]["state"] == STARTING
-    append(agent.log, session("SessionStart"))
+    tell(hub, agent, session("SessionStart"))
     until(lambda: agent.state == IDLE)
 
 
@@ -324,7 +357,7 @@ def test_a_silent_agent_is_not_watched_until_it_speaks(hub, tmp_path, monkeypatc
     until(lambda: agent.state == NOT_WATCHED)
     assert not_launched.state == STARTING
     assert [m["agent"]["state"] for m in drain(hub, page) if m["kind"] == "agent"] == [NOT_WATCHED]
-    append(agent.log, session("SessionStart"))
+    tell(hub, agent, session("SessionStart"))
     until(lambda: agent.state == IDLE)
     time.sleep(0.4)
     assert agent.state == IDLE
@@ -336,21 +369,21 @@ def test_a_closed_agent_stays_exited(hub, tmp_path, monkeypatch):
     agent = hub.add(tmp_path)
     hub.start(agent.id, 80, 24)
     until(lambda: agent.state == EXITED)
-    append(agent.log, session("SessionStart"))
+    tell(hub, agent, session("SessionStart"))
     time.sleep(1)
     assert agent.state == EXITED
 
 
-@pytest.mark.parametrize("line", ["[]", '{"event": "PreToolUse"}', "[" * 100_000])
-def test_an_event_that_cannot_be_handled_does_not_blind_briareo(hub, tmp_path, line):
+@pytest.mark.parametrize("wrong", [[], {}, {"event": "PreToolUse"}, {"event": "Stop", "cwd": 7}, {"event": "Stop", "other": 1},
+                                   {"event": "Stop", "session": "x" * 101}, tool("rm -rf ~", "1") | {"findings": [{"level": "critical"}]}])
+def test_an_event_that_cannot_be_understood_does_not_blind_briareo(hub, tmp_path, wrong):
     agent, other = hub.add(tmp_path), hub.add(tmp_path)
-    append(agent.log, session("SessionStart"))
-    until(lambda: agent.state == IDLE)
-    with agent.log.open("a") as file:
-        file.write(line + "\n")
-    until(lambda: agent.state == NOT_WATCHED)
+    tell(hub, agent, session("SessionStart"))
+    with pytest.raises(Refused):
+        hub.hear(agent.id, wrong, Asker("0"))
+    assert (agent.state, agent.dangers) == (NOT_WATCHED, {})
     for one in (agent, other):
-        append(one.log, tool("rm -rf ~", "1"))
+        tell(hub, one, tool("rm -rf ~", "1"))
         until(lambda: one.state == WAITING)
 
 
@@ -371,7 +404,7 @@ def on_disk(hub):
 
 def talk(hub, folder, session):
     agent = hub.add(folder)
-    append(agent.log, says("UserPromptSubmit", session))
+    tell(hub, agent, says("UserPromptSubmit", session))
     # Until it is written, which is a moment after the agent changes.
     until(lambda: agent.session == session and (str(folder), session) in on_disk(hub))
     return agent
@@ -408,10 +441,10 @@ def test_the_list_is_kept_however_briareo_ends(hub, folders):
     first, second = talk(hub, folders[0], ONE), talk(hub, folders[1], OTHER)
     both = [(str(folders[0]), ONE), (str(folders[1]), OTHER)]
     assert on_disk(hub) == both  # already there, in case it is killed
-    append(first.log, says("SessionEnd", ONE))
+    tell(hub, first, says("SessionEnd", ONE))
     hub.close_all()
-    append(second.log, says("UserPromptSubmit", ONE))
-    time.sleep(0.4)
+    with pytest.raises(Refused):
+        tell(hub, second, says("UserPromptSubmit", ONE))
     assert on_disk(hub) == both
 
 
@@ -535,7 +568,7 @@ def test_an_agent_that_ended_on_its_own_is_offered(hub, folders):
 def test_a_session_with_nothing_written_is_not_kept(hub, folders):
     agent = talk(hub, folders[0], ONE)
     talk(hub, folders[1], OTHER)
-    append(agent.log, says("SessionStart", "a9b2a537-d0d4-4723-9f45-1e7b644b4310", source="clear"))
+    tell(hub, agent, says("SessionStart", "a9b2a537-d0d4-4723-9f45-1e7b644b4310", source="clear"))
     # The list is written a moment after the agent changes.
     until(lambda: on_disk(hub) == [(str(folders[1]), OTHER)])
     assert not agent.session
@@ -598,7 +631,7 @@ def test_an_offer_whose_folder_is_gone_says_so_and_waits(reopened, folders):
 def test_a_conversation_already_open_is_not_offered(reopened, folders):
     agent = reopened.add(folders[0])
     page = reopened.snapshot()["page"]
-    append(agent.log, says("SessionStart", ONE, source="resume"))
+    tell(reopened, agent, says("SessionStart", ONE, source="resume"))
     until(lambda: len(reopened.offers) == 1)
     assert [o["name"] for o in [m for m in drain(reopened, page) if m["kind"] == "offers"][-1]["offers"]] == ["b"]
     assert len(on_disk(reopened)) == 2
@@ -606,8 +639,8 @@ def test_a_conversation_already_open_is_not_offered(reopened, folders):
 
 def test_the_log_cannot_put_an_option_in_the_command(hub, folders):
     agent = talk(hub, folders[0], ONE)
-    append(agent.log, {"event": "UserPromptSubmit", "session": "--dangerously-skip-permissions"})
-    append(agent.log, says("Stop", ""))
+    tell(hub, agent, {"event": "UserPromptSubmit", "session": "--dangerously-skip-permissions"})
+    tell(hub, agent, says("Stop", ""))
     until(lambda: agent.state == IDLE)
     assert agent.session == ONE and on_disk(hub) == [(str(folders[0]), ONE)]
 
@@ -627,13 +660,12 @@ def test_quiet_reaches_the_page_and_the_next_run(reopened, folders):
 def test_quiet_does_not_touch_the_warnings(hub, tmp_path):
     hub.set_quiet(True)
     agent = hub.add(tmp_path)
-    append(agent.log, tool("rm -rf ~", "t1"))
+    asker = tell(hub, agent, tool("rm -rf ~", "t1"))
     until(lambda: agent.dangers)
     hub.set_quiet(False)
     hub.set_quiet(True)
     assert agent.state == WAITING and list(agent.dangers) == ["t1"]
-    assert hub.alarms == [(1, True)]  # changing it does not repeat the warning
-    assert not agent.log.with_suffix(".answers").exists()
+    assert hub.alarms == [(1, True)] and asker.said is None  # changing it does not repeat the warning
 
 
 def sub(event, subagent="s1"):
@@ -647,29 +679,45 @@ def stop(*running):
     return build_event({"hook_event_name": "Stop", "background_tasks": tasks})
 
 
-def test_a_turn_that_ends_does_not_answer_for_a_subagent(hub, tmp_path):
+@pytest.mark.parametrize("name", [
+    "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied",
+    "Notification", "Interrupt", "Stop", "StopFailure", "SubagentStop", "SessionEnd", "Answered", "Unanswered", "Unwatched"])
+def test_no_event_answers_a_danger_nor_takes_it_away(hub, tmp_path, name):
     agent = hub.add(tmp_path)
-    append(agent.log, sub(tool("rm -rf ~", "1")))
-    append(agent.log, tool("rm -rf /", "2"))
-    until(lambda: len(agent.dangers) == 2)
-    append(agent.log, stop("s1"))
-    until(lambda: list(agent.dangers) == ["1"])
-    append(agent.log, session("UserPromptSubmit"))  # another subagent has reported back
-    append(agent.log, sub(tool("ls", "3"), "s2"))
-    time.sleep(0.4)
-    assert agent.state == WAITING and list(agent.dangers) == ["1"]
-    assert not answer_path(agent.log, "1").exists() and answer_path(agent.log, "2").read_text() == "deny"
+    askers = [tell(hub, agent, sub(tool("rm -rf ~", "1"))), tell(hub, agent, tool("rm -rf /", "2"))]
+    before = [dict(danger) for danger in agent.dangers.values()]
+    # Whatever the agent runs can say this, about any call and as anybody.
+    for more in ({}, {"id": "1"}, {"id": "1", "subagent": "s1"}, {"id": "2"}):
+        event = {"event": name, "tool": "Bash", "detail": "ls", "findings": [], "kind": "permission_prompt"} | more
+        asker = tell(hub, agent, event)
+        leaves(hub, agent, asker, {"event": "Unanswered"}) if asker.id not in ("1", "2") else None
+    assert list(agent.dangers.values()) == before and agent.state == WAITING and hub.pending() == 2
+    assert [asker.said for asker in askers] == [None, None]
+    hub.decide(agent.id, "1", False)
+    assert [asker.said for asker in askers] == ["deny", None]
 
 
-@pytest.mark.parametrize("end", [
-    stop(), stop("s2"), sub(session("SubagentStop")), session("Interrupt"), session("SessionEnd")])
-def test_a_subagent_that_is_gone_leaves_no_warning(hub, tmp_path, end):
-    agent = hub.add(tmp_path)
-    append(agent.log, sub(tool("rm -rf ~", "1")))
-    until(lambda: agent.dangers)
-    append(agent.log, end)
-    until(lambda: not agent.dangers)
-    assert answer_path(agent.log, "1").read_text() == "deny" and agent.state != WAITING
+def test_a_false_question_is_only_one_more(hub, tmp_path):
+    agent, other = hub.add(tmp_path), hub.add(tmp_path)
+    true = tell(hub, agent, tool("rm -rf ~", "1"))
+    # The same call, but asked from somewhere else and with another text.
+    false = Asker("another connection")
+    hub.hear(agent.id, tool("rm -rf ~", "1") | {"detail": "ls"}, false)
+    assert [danger["detail"] for danger in agent.dangers.values()] == ["rm -rf ~", "ls"]
+    hub.decide(agent.id, false.id, True)
+    hub.decide(other.id, "1", True)
+    assert (true.said, false.said, list(agent.dangers)) == (None, "allow", ["1"])
+
+
+def test_there_is_a_limit_to_the_dangers_of_an_agent(hub, tmp_path):
+    agent, other = hub.add(tmp_path), hub.add(tmp_path)
+    for number in range(hub_module.MOST_DANGERS):
+        tell(hub, agent, tool("rm -rf ~", str(number)))
+    with pytest.raises(Refused, match="Too many"):
+        tell(hub, agent, tool("rm -rf ~", "one more"))
+    assert sum(new for _, new in hub.alarms) == hub_module.MOST_ALARMS  # nor does it call you for ever
+    tell(hub, other, tool("rm -rf ~", "1"))
+    assert hub.alarms[-1] == (hub_module.MOST_DANGERS + 1, True)
 
 
 def asks(command, name="Bash"):
@@ -698,8 +746,8 @@ def waits(hub, agent, state):
 
 def asking(hub, folder):
     agent = hub.add(folder)
-    append(agent.log, tool("make", "1"))
-    append(agent.log, asks("make"))
+    tell(hub, agent, tool("make", "1"))
+    tell(hub, agent, asks("make"))
     waits(hub, agent, ASKING)
     return agent
 
@@ -707,14 +755,13 @@ def asking(hub, folder):
 def test_a_permission_calls_once(hub, tmp_path, calls):
     agent = asking(hub, tmp_path)
     until(lambda: calls == [ASKING])
-    append(agent.log, REMINDER)
-    append(agent.log, tool("make", "2"))
-    append(agent.log, asks("make"))
+    tell(hub, agent, REMINDER)
+    tell(hub, agent, tool("make", "2"))
+    tell(hub, agent, asks("make"))
     hub.snapshot()  # the page is loaded again
     time.sleep(0.5)
     assert calls == [ASKING] and shown(hub, agent) == ASKING
     assert hub.alarms and all(alarm == (0, False) for alarm in hub.alarms)
-    assert not agent.log.with_suffix(".answers").exists()  # Briareo does not answer it
 
 
 @pytest.mark.parametrize("end, state", [
@@ -723,7 +770,7 @@ def test_a_permission_calls_once(hub, tmp_path, calls):
     (session("Interrupt"), IDLE), (session("Stop"), FINISHED)])
 def test_a_permission_is_over_however_it_ends(hub, tmp_path, end, state):
     agent = asking(hub, tmp_path)
-    append(agent.log, end)
+    tell(hub, agent, end)
     waits(hub, agent, state)
     assert agent.asked == {}
 
@@ -738,34 +785,34 @@ def test_a_permission_ends_with_the_agent(hub, tmp_path):
 
 def test_other_work_does_not_hide_a_permission(hub, tmp_path):
     agent = hub.add(tmp_path)
-    append(agent.log, sub(tool("make", "1")))
-    append(agent.log, sub(asks("make")))
-    append(agent.log, stop("s1"))
-    append(agent.log, sub(tool("ls", "2"), "s2"))
-    append(agent.log, sub(tool("ls", "2", "PostToolUse"), "s2"))
-    append(agent.log, session("UserPromptSubmit"))
-    append(agent.log, stop("s1"))
+    tell(hub, agent, sub(tool("make", "1")))
+    tell(hub, agent, sub(asks("make")))
+    tell(hub, agent, stop("s1"))
+    tell(hub, agent, sub(tool("ls", "2"), "s2"))
+    tell(hub, agent, sub(tool("ls", "2", "PostToolUse"), "s2"))
+    tell(hub, agent, session("UserPromptSubmit"))
+    tell(hub, agent, stop("s1"))
     time.sleep(0.5)
     assert agent.state == ASKING
-    append(agent.log, sub(session("SubagentStop")))
-    append(agent.log, stop())
+    tell(hub, agent, sub(session("SubagentStop")))
+    tell(hub, agent, stop())
     waits(hub, agent, FINISHED)
 
 
 def test_a_permission_changed_by_another_hook_is_found(hub, tmp_path):
     agent = hub.add(tmp_path)
-    append(agent.log, tool("make", "1"))
-    append(agent.log, asks("nice make"))
-    append(agent.log, tool("ls", "2"))
+    tell(hub, agent, tool("make", "1"))
+    tell(hub, agent, asks("nice make"))
+    tell(hub, agent, tool("ls", "2"))
     until(lambda: "2" in agent.calls)
     assert agent.state == ASKING and list(agent.asked) == ["1"]
 
 
 def test_only_the_reminder_of_a_permission_is_enough(hub, tmp_path, calls):
     agent = hub.add(tmp_path)
-    append(agent.log, REMINDER)
+    tell(hub, agent, REMINDER)
     until(lambda: calls == [ASKING])
-    append(agent.log, tool("ls", "2"))
+    tell(hub, agent, tool("ls", "2"))
     waits(hub, agent, WORKING)
 
 
@@ -776,8 +823,8 @@ def test_answering_in_the_terminal_ends_a_permission(hub, tmp_path, name, typed,
     hub.command = ["cat"]
     agent = hub.add(tmp_path)
     hub.start(agent.id, 80, 24)
-    append(agent.log, build_event({"hook_event_name": "PreToolUse", "tool_name": name, "tool_use_id": "1"}))
-    append(agent.log, build_event({"hook_event_name": "PermissionRequest", "tool_name": name}))
+    tell(hub, agent, build_event({"hook_event_name": "PreToolUse", "tool_name": name, "tool_use_id": "1"}))
+    tell(hub, agent, build_event({"hook_event_name": "PermissionRequest", "tool_name": name}))
     waits(hub, agent, ASKING)
     hub.write(agent.id, typed)
     assert agent.state == state
@@ -798,7 +845,7 @@ def test_what_you_do_in_the_window_does_not_wait_for_a_noisy_terminal(hub, tmp_p
 
 def test_finished_lasts_until_you_look_or_it_works_again(hub, tmp_path, calls):
     agent = hub.add(tmp_path)
-    append(agent.log, session("Stop"))
+    tell(hub, agent, session("Stop"))
     until(lambda: calls == [FINISHED])
     assert shown(hub, agent) == FINISHED
     hub.look([])
@@ -806,17 +853,17 @@ def test_finished_lasts_until_you_look_or_it_works_again(hub, tmp_path, calls):
     hub.look([agent.id])
     assert shown(hub, agent) == IDLE
     hub.look([])
-    append(agent.log, session("Stop"))
+    tell(hub, agent, session("Stop"))
     waits(hub, agent, FINISHED)
-    append(agent.log, session("UserPromptSubmit"))
+    tell(hub, agent, session("UserPromptSubmit"))
     waits(hub, agent, WORKING)
 
 
 @pytest.mark.parametrize("name", ["SessionStart", "Interrupt", "SessionEnd"])
 def test_only_a_turn_that_ends_is_finished(hub, tmp_path, calls, name):
     agent = hub.add(tmp_path)
-    append(agent.log, session("UserPromptSubmit"))
-    append(agent.log, session(name))
+    tell(hub, agent, session("UserPromptSubmit"))
+    tell(hub, agent, session(name))
     time.sleep(0.5)
     assert agent.describe()["state"] != FINISHED and calls == []
 
@@ -825,15 +872,15 @@ def test_the_agent_in_front_does_not_call(hub, tmp_path, calls):
     front, other = hub.add(tmp_path), hub.add(tmp_path)
     hub.look([front.id])
     for agent in (front, other):
-        append(agent.log, session("Stop"))
+        tell(hub, agent, session("Stop"))
     until(lambda: calls == [FINISHED])
-    append(front.log, tool("make", "1"))
-    append(front.log, asks("make"))
+    tell(hub, front, tool("make", "1"))
+    tell(hub, front, asks("make"))
     waits(hub, front, ASKING)
     time.sleep(0.4)
     assert calls == [FINISHED] and other.describe()["state"] == FINISHED
     hub.snapshot()  # nothing is known about the new page yet, so it calls
-    append(front.log, session("Stop"))
+    tell(hub, front, session("Stop"))
     until(lambda: calls == [FINISHED, FINISHED])
 
 
@@ -842,11 +889,11 @@ def test_a_burst_calls_once_until_you_look(hub, tmp_path, calls, monkeypatch):
 
     def burst():
         for number in range(3):
-            append(agent.log, tool("make", str(number)))
-            append(agent.log, asks("make"))
+            tell(hub, agent, tool("make", str(number)))
+            tell(hub, agent, asks("make"))
             waits(hub, agent, ASKING)
             time.sleep(0.3)
-            append(agent.log, tool("make", str(number), "PostToolUse"))
+            tell(hub, agent, tool("make", str(number), "PostToolUse"))
             waits(hub, agent, WORKING)
 
     burst()
@@ -857,30 +904,30 @@ def test_a_burst_calls_once_until_you_look(hub, tmp_path, calls, monkeypatch):
     assert calls == [ASKING, ASKING]
     # One that is still waiting when the pause ends does call.
     monkeypatch.setattr(hub_module, "CALL_PAUSE", 1)
-    append(agent.log, tool("make", "9"))
-    append(agent.log, asks("make"))
+    tell(hub, agent, tool("make", "9"))
+    tell(hub, agent, asks("make"))
     until(lambda: calls == [ASKING] * 3)
 
 
 def test_what_stops_waiting_by_itself_does_not_call(hub, tmp_path, calls, monkeypatch):
     monkeypatch.setattr(hub_module, "CALL_DELAY", 0.6)
     agent = asking(hub, tmp_path)
-    append(agent.log, tool("make", "1", "PostToolUse"))
+    tell(hub, agent, tool("make", "1", "PostToolUse"))
     time.sleep(1)
     assert calls == []
 
 
 def test_a_danger_goes_before_whatever_else_waits(hub, tmp_path, calls):
     agent, other = hub.add(tmp_path), hub.add(tmp_path)
-    append(agent.log, sub(tool("rm -rf ~", "1")))
+    tell(hub, agent, sub(tool("rm -rf ~", "1")))
     until(lambda: agent.dangers)
-    append(agent.log, sub(tool("make", "2"), "s2"))
-    append(agent.log, sub(asks("make"), "s2"))
-    append(other.log, session("Stop"))
+    tell(hub, agent, sub(tool("make", "2"), "s2"))
+    tell(hub, agent, sub(asks("make"), "s2"))
+    tell(hub, other, session("Stop"))
     waits(hub, other, FINISHED)
     time.sleep(0.5)
     assert agent.state == WAITING and calls == [] and hub.pending() == 1
-    append(agent.log, tool("rm -rf /", "3"))
+    tell(hub, agent, tool("rm -rf /", "3"))
     until(lambda: hub.alarms[-1] == (2, True))  # at once, whatever else is going on
     for id in ("1", "3"):
         hub.decide(agent.id, id, False)
@@ -895,7 +942,7 @@ def test_a_call_that_fails_does_not_blind_briareo(hub, tmp_path, calls):
     hub.on_waiting = fail
     agent = asking(hub, tmp_path)
     until(lambda: calls)
-    append(agent.log, tool("rm -rf ~", "2"))
+    tell(hub, agent, tool("rm -rf ~", "2"))
     until(lambda: agent.state == WAITING)
 
 
@@ -922,8 +969,8 @@ def in_copy(hub, project, session=ONE):
     """An agent at work in its isolated copy, and the copy."""
     agent = hub.add(project, copy=True)
     copy = make_copy(project, agent)
-    append(agent.log, says("SessionStart", session, source="startup", cwd=str(copy)))
-    append(agent.log, says("UserPromptSubmit", session, cwd=str(copy)))
+    tell(hub, agent, says("SessionStart", session, source="startup", cwd=str(copy)))
+    tell(hub, agent, says("UserPromptSubmit", session, cwd=str(copy)))
     until(lambda: (str(copy), session) in on_disk(hub))
     return agent, copy
 
@@ -945,7 +992,7 @@ def test_agents_in_the_same_folder_have_different_names(hub, folders):
     ("x\u202e\ny", "x y"), ("x" * 5000, "x" * 80), ("<img src=x>", "<img src=x>")])
 def test_you_can_change_a_name(hub, folders, typed, name):
     agent, _ = hub.add(folders[0]), hub.add(folders[1])
-    append(agent.log, tool("rm -rf ~", "1"))
+    tell(hub, agent, tool("rm -rf ~", "1"))
     until(lambda: agent.dangers)
     hub.rename(agent.id, typed)
     first = hub.snapshot()["agents"][0]
@@ -1028,10 +1075,10 @@ def test_another_agent_opens_without_being_watched(hub, folders, tmp_path):
     assert (seen["provider"], seen["watched"], seen["state"]) == ("Codex", False, NOT_WATCHED)
     hub.start(agent.id, 80, 24)
     until((folders[0] / "launches").exists)
-    # Whatever another program writes in its log, it does not look watched nor is it kept.
-    append(agent.log, says("SessionStart", ONE, source="resume"))
-    append(agent.log, tool("rm -rf ~", "1"))
-    time.sleep(0.4)
+    # Whatever another program says, it does not look watched nor is it kept.
+    for event in (says("SessionStart", ONE, source="resume"), tool("rm -rf ~", "1")):
+        with pytest.raises(Refused):
+            tell(hub, agent, event)
     assert agent.state == NOT_WATCHED and not agent.dangers and on_disk(hub) == [(str(folders[0]), "")]
     hub.close(agent.id)
 
@@ -1072,8 +1119,9 @@ def test_a_terminal_is_yours(hub, project, programs):
     hub.start(own.id, 80, 24)
     until((project / "shell").exists)
     hub.write(own.id, "secret\n")
-    append(own.log, tool("rm -rf ~", "1"))
-    time.sleep(0.4)
+    tell(hub, own, tool("ls", "1"))
+    with pytest.raises(Refused):  # nobody has said that there is an agent
+        tell(hub, own, tool("rm -rf ~", "1"))
     assert own.state == "open" and not own.dangers and hub.pending() == 0
     hub.close(next(iter(hub.agents)))
     open_with(hub, project)  # the terminal is not another agent
@@ -1187,26 +1235,41 @@ def test_the_window_says_where_the_copy_is(hub, project):
     agent, copy = in_copy(hub, project)
     seen = hub.snapshot()["agents"][0]
     assert seen["copy"] == "yes" and seen["folder"].endswith(f".claude/worktrees/{copy.name}") and seen["name"] == "a"
-    append(agent.log, says("Stop", ONE, cwd=str(copy / "sub")))
+    tell(hub, agent, says("Stop", ONE, cwd=str(copy / "sub")))
     until(lambda: agent.state == IDLE)
     assert agent.folder == copy
 
 
 def test_an_agent_that_leaves_its_copy_is_not_shown_in_it(hub, project):
     agent, copy = in_copy(hub, project)
-    append(agent.log, says("Stop", ONE, cwd=str(project)))
+    tell(hub, agent, says("Stop", ONE, cwd=str(project)))
     until(lambda: agent.folder == project)
     assert hub.snapshot()["agents"][0]["copy"] == "" and on_disk(hub) == [(str(project), ONE)]
     open_with(hub, project)
     assert len(hub.choices) == 1
 
 
-@pytest.mark.parametrize("cwd", ["relative", "/missing/folder", "a\x00b", "/a\x00b", 7, None, ["/"]])
-def test_a_wrong_folder_in_the_log_is_ignored(hub, project, cwd):
+@pytest.mark.parametrize("cwd", ["relative", "/missing/folder", "a\x00b", "/a\x00b", "/", "/tmp"])
+def test_a_wrong_folder_is_ignored(hub, project, cwd):
     agent, copy = in_copy(hub, project)
-    append(agent.log, {"event": "Stop", "cwd": cwd})
-    until(lambda: agent.state == IDLE)
-    assert agent.folder == copy
+    tell(hub, agent, {"event": "Stop", "cwd": cwd})
+    # In another place that is not its project, at least it is no longer in its copy.
+    assert agent.state == IDLE and agent.folder == (project if cwd in ("/", "/tmp") else copy)
+
+
+def test_an_event_cannot_take_an_agent_to_another_project(hub, project, folders):
+    git(folders[1], "init", "-b", "main")
+    git(folders[1], "commit", "--allow-empty", "-m", "one")
+    agent, foreign = hub.add(project), hub.add(folders[1])
+    copy = make_copy(folders[1], foreign)
+    false = project / ".claude" / "worktrees" / "false"  # it is not a worktree
+    false.mkdir(parents=True)
+    for place in (copy, false):
+        tell(hub, agent, says("SessionStart", ONE, source="startup", cwd=str(place)))
+        assert agent.folder == project
+    waiting = hub.add(project, copy=True)
+    tell(hub, waiting, says("SessionStart", ONE, source="startup", cwd=str(copy)))
+    assert waiting.copying and waiting.folder == project
 
 
 def test_closing_or_dismissing_keeps_the_copy(hub, project):
@@ -1269,7 +1332,7 @@ def test_opening_a_folder_asks_the_shell_once_and_holds_nobody(tmp_path, folders
         thread.start()
     until(lambda: asked)
     time.sleep(0.2)
-    append(agent.log, tool("rm -rf ~", "1"))
+    tell(hub, agent, tool("rm -rf ~", "1"))
     until(lambda: agent.dangers, 2)  # a warning gets through meanwhile
     hub.rename(agent.id, "api")
     go_on.set()
@@ -1296,7 +1359,7 @@ def test_every_line_of_activity_says_whose_it_is(hub, tmp_path, monkeypatch):
     monkeypatch.setattr(mailbox, "MOST_LINES", 2)
     agent, page = hub.add(tmp_path), hub.snapshot()["page"]
     for number in range(5):
-        append(agent.log, tool("ls", str(number)))
+        tell(hub, agent, tool("ls", str(number)))
     until(lambda: len(agent.calls) == 5)
     hub._after_a_gap(agent, 10**6)
     lines = [line for m in drain(hub, page) if m["kind"] == "activity" for line in m["lines"]]
@@ -1342,13 +1405,20 @@ def test_an_agent_typed_in_a_terminal_is_watched_until_it_ends(hub, own_terminal
     assert args[0] == "--settings" and "--hook" in args[1] and args[-2:] == ["--mine", "two words"]
     seen = hub.snapshot()["agents"][0]
     assert (seen["provider"], seen["watched"], seen["terminal"], seen["name"]) == ("Claude Code", True, False, "new one")
-    append(agent.log, tool("rm -rf ~", "1"))
-    until(lambda: agent.state == WAITING)
+    asker = tell(hub, agent, tool("rm -rf ~", "1"))
+    assert agent.state == WAITING
+    # Only the shell says that an agent begins or ends, and not what the agent runs.
+    other = processes.find(os.getpid())
+    for line in ([], [other], [other, other, agent.process.root]):
+        asker.asker = line
+        for name in ("TerminalAgentBegin", "TerminalAgentEnd"):
+            with pytest.raises(Refused):
+                hub.hear(agent.id, {"event": name, "provider": "codex"}, asker)
     hub.write(agent.id, "\n")
     until(lambda: agent.state == "open")
-    assert answer_path(agent.log, "1").read_text() == "deny" and not agent.dangers
+    assert asker.said == "deny" and not agent.dangers
     # It ends with its own code, and your terminal is as you have it.
-    hub.write(agent.id, 'claude </dev/null; echo "$? $READ [$ZDOTDIR$BRIAREO_LOG$BRIAREO_RUN]" > "$WITNESS/after"\n')
+    hub.write(agent.id, 'claude </dev/null; echo "$? $READ [$ZDOTDIR$BRIAREO_ADDRESS$BRIAREO_RUN]" > "$WITNESS/after"\n')
     until((tmp_path / "after").exists)
     until(lambda: (tmp_path / "after").read_text())
     assert (tmp_path / "after").read_text() == "7 yes []\n"
@@ -1392,40 +1462,39 @@ def fail(error, detail="", **more):
 
 def test_an_error_that_ends_the_turn_is_told(hub, tmp_path):
     agent = hub.add(tmp_path)
-    append(agent.log, build_event({"hook_event_name": "UserPromptSubmit"}))
-    append(agent.log, fail("authentication_failed", "API Error: 401"))
+    tell(hub, agent, build_event({"hook_event_name": "UserPromptSubmit"}))
+    tell(hub, agent, fail("authentication_failed", "API Error: 401"))
     until(lambda: agent.state == FAILED)
     assert "/login" in notice(hub)["text"] and "button" not in notice(hub)
-    append(agent.log, fail("something_new", "API Error: \u202ewhat it says"))
+    tell(hub, agent, fail("something_new", "API Error: \u202ewhat it says"))
     until(lambda: "what it says" in notice(hub)["text"])
     assert "\u202e" not in notice(hub)["text"]
-    append(agent.log, build_event({"hook_event_name": "UserPromptSubmit"}))
+    tell(hub, agent, build_event({"hook_event_name": "UserPromptSubmit"}))
     until(lambda: agent.state == WORKING)
     assert notice(hub) is None
 
 
 def test_an_error_of_a_subagent_does_not_stop_the_agent(hub, tmp_path):
     agent = hub.add(tmp_path)
-    append(agent.log, build_event({"hook_event_name": "UserPromptSubmit"}))
-    append(agent.log, fail("server_error", agent_id="sub"))
-    append(agent.log, tool("ls", "1"))
+    tell(hub, agent, build_event({"hook_event_name": "UserPromptSubmit"}))
+    tell(hub, agent, fail("server_error", agent_id="sub"))
+    tell(hub, agent, tool("ls", "1"))
     until(lambda: agent.calls)
     assert agent.state == WORKING and notice(hub) is None
 
 
 def test_a_danger_nobody_answered_leaves_the_card(hub, tmp_path):
     agent = hub.add(tmp_path)
-    append(agent.log, tool("rm -rf ~", "1"))
-    until(lambda: agent.dangers)
-    append(agent.log, {"ts": 0, "event": "Unanswered", "id": "1"})
-    until(lambda: not agent.dangers)
+    asker = tell(hub, agent, tool("rm -rf ~", "1"))
+    leaves(hub, agent, asker, {"event": "Unanswered"})
+    assert not agent.dangers
     assert agent.state == ASKING and hub.pending() == 0
     # Claude Code asks about the same command, and that is still one question.
-    append(agent.log, build_event({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+    tell(hub, agent, build_event({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
                                    "tool_input": {"command": "rm -rf ~"}}))
     time.sleep(0.4)
     assert list(agent.asked) == ["1"]
-    append(agent.log, tool("rm -rf ~", "1", "PostToolUse"))
+    tell(hub, agent, tool("rm -rf ~", "1", "PostToolUse"))
     until(lambda: agent.state == WORKING)
 
 
@@ -1559,9 +1628,8 @@ def test_usage_is_warned_about_once_even_in_another_run(hub, tmp_path):
     told = []
     hub.on_usage = lambda *what: told.append(what)
     resets = time.time() + 3600
-    path = hub.log_dir / "usage.json"
     hub.set("warn_usage", False)
-    path.write_text(json.dumps({"session": {"used": 85, "resets": resets}}))
+    tell(hub, hub.add(tmp_path), {"event": "Limits", "limits": {"five_hour": {"used_percentage": 85, "resets_at": resets}}})
     time.sleep(0.5)
     assert told == []
     hub.set("warn_usage", True)
@@ -1592,7 +1660,7 @@ def test_only_a_working_agent_keeps_the_mac_awake(hub, tmp_path):
 def test_opencode_is_watched_through_its_own_words(hub, tmp_path):
     session = "ses_d5fe0b97affeFowHv4Mzcvv1JC"
     agent = hub.add(tmp_path, provider=named("opencode"))
-    say = lambda name, **data: append(agent.log, {"ts": time.time(), "event": name} | data)
+    say = lambda name, **data: tell(hub, agent, {"event": name} | data)
     say("SessionStart", cwd=str(tmp_path))
     say("UserPromptSubmit", session=session)
     until(lambda: agent.state == WORKING and agent.session == session)
