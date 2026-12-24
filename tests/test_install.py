@@ -14,18 +14,21 @@ from pathlib import Path
 
 import pytest
 
-from briareo import install
+from signing import key, sign
+
+from briareo import install, signed
 from briareo.files import take, write_file
 from briareo.install import MARK, OPENED, PROGRAM, TOP, Problem
 
 MAC = sys.platform == "darwin"
+ABOUT = {"CFBundleShortVersionString": "1.2.0", "CFBundleIdentifier": install.IDENTIFIER}
 
 
 def zipped(**more):
     """More is what to add, by its path. A link is a text with "->" at the start."""
-    files = {f"{TOP}/{PROGRAM.as_posix()}": "new"}
+    files = {f"{TOP}/{PROGRAM.as_posix()}": "new"} | ({} if MAC else {f"{TOP}/briareo-hook.exe": "hook"})
     if MAC:
-        files |= {f"{TOP}/Contents/Info.plist": plistlib.dumps({"CFBundleShortVersionString": "1.2.0"}).decode(), f"{TOP}/Contents/Frameworks/lib": "lib",
+        files |= {f"{TOP}/Contents/Info.plist": plistlib.dumps(ABOUT).decode(), f"{TOP}/Contents/Frameworks/lib": "lib",
                   f"{TOP}/Contents/Resources/lib": "->../Frameworks/lib"}
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as made:
@@ -47,8 +50,8 @@ def test_the_app_comes_out_as_it_was(tmp_path):
 
 
 @pytest.mark.parametrize("more", [
-    {"other": "x"}, {f"{TOP}/../../out": "x"}, {"/out": "x"}, {f"{TOP}//out": "x"}, {f"{TOP}/a\\b": "x"}, {f"{TOP}/C:x": "x"}, {f"{TOP}/./x": "x"},
-    *([{f"{TOP}/link": "->/etc"}, {f"{TOP}/link": "->../out"}, {f"{TOP}/a/link": "->../../out"}, {f"{TOP}/link": "->.."}] if MAC else [])])
+    {"other": "x"}, {f"{TOP}/../../out": "x"}, {"/out": "x"}, {f"{TOP}//out": "x"}, {f"{TOP}/C:x": "x"}, {f"{TOP}/./x": "x"},
+    *([{f"{TOP}/a\\b": "x"}, {f"{TOP}/link": "->/etc"}, {f"{TOP}/link": "->../out"}, {f"{TOP}/a/link": "->../../out"}, {f"{TOP}/link": "->.."}] if MAC else [])])
 def test_nothing_comes_out_of_its_place(tmp_path, more):
     (tmp_path / "in").mkdir()
     with pytest.raises(Problem):
@@ -71,12 +74,20 @@ def test_a_huge_one_is_not_opened(tmp_path, monkeypatch):
     assert os.listdir(tmp_path) == []
 
 
+def a_briareo(app, says="old"):
+    (app / PROGRAM).parent.mkdir(parents=True)
+    (app / PROGRAM).write_text(says)
+    if MAC:
+        (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps(ABOUT))
+    else:
+        (app / "briareo-hook.exe").write_text("hook")
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     """A folder with the old app, as if Briareo ran from it, and the one of what it keeps."""
     app, state = tmp_path / "apps" / TOP, tmp_path / "state"
-    (app / PROGRAM).parent.mkdir(parents=True)
-    (app / PROGRAM).write_text("old")
+    a_briareo(app)
     state.mkdir()
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(app / PROGRAM))
@@ -118,12 +129,12 @@ def test_it_is_left_ready_with_a_copy_of_the_old_one(home, monkeypatch):
     (app.parent / f"{MARK}left").mkdir()
     (state / "previous").mkdir()
     (state / "previous" / "older").write_text("x")
-    install.prepare(zipped(), "1.2.0", state)
+    install.prepare(zipped(), b"signed", "1.2.0", state)
     ((program, what, plan),) = started
     assert Path(program) == state / "previous" / PROGRAM and Path(program).read_text() == "old" and what == "--replace"
-    assert not (state / "previous" / "older").exists() and (app / PROGRAM).read_text() == "old"
-    (staging,) = left(app)
-    assert json.loads(plan)["staging"] == str(app.parent / staging) and staging != f"{MARK}left"
+    assert not (state / "previous" / "older").exists() and (app / PROGRAM).read_text() == "old" and left(app) == []
+    assert json.loads(plan) == {"app": str(app), "state": str(state), "version": "1.2.0"}
+    assert (state / "update.zip").read_bytes() == zipped() and (state / "update.json").read_bytes() == b"signed"
 
 
 @pytest.mark.parametrize("data", [b"", b"not a zip", zipped()[:-30], zipped(**{"other": "x"})])
@@ -131,8 +142,8 @@ def test_if_it_cannot_be_nothing_changes(home, monkeypatch, data):
     app, state = home
     monkeypatch.setattr(install, "_start", lambda *args: pytest.fail("it went on"))
     with pytest.raises(Problem):
-        install.prepare(data, "1.2.0", state)
-    assert left(app) == [] and (app / PROGRAM).read_text() == "old"
+        install.prepare(data, b"signed", "1.2.0", state)
+    assert left(app) == [] and (app / PROGRAM).read_text() == "old" and not (state / "previous").exists()
 
 
 @pytest.mark.skipif(not MAC, reason="only macOS signs its apps")
@@ -169,15 +180,49 @@ class Pretend:
         pass
 
 
+def leave(state, data=None, version="1.2.0", **more):
+    data = zipped(**more) if data is None else data
+    (state / "update.zip").write_bytes(data)
+    (state / "update.json").write_bytes(sign(signed.write(version, {install.kind(): data})))
+
+
 @pytest.fixture
 def ready(home, monkeypatch):
     app, state = home
-    staging = app.parent / f"{MARK}x"
-    (staging / TOP / PROGRAM).parent.mkdir(parents=True)
-    (staging / TOP / PROGRAM).write_text("new")
+    leave(state)
+    monkeypatch.setattr(install, "VERSION", "1.0.0")
+    monkeypatch.setattr(signed, "KEY", key()[0])
+    if MAC:  # these are not signed as macOS wants
+        monkeypatch.setattr(install, "check", lambda app, version: None)
     for name, seconds in (("LEAVING", 1), ("MOVING", 0.5), ("OPENING", 0.5)):
         monkeypatch.setattr(install, name, seconds)
-    return app, state, json.dumps({"app": str(app), "staging": str(staging), "state": str(state), "version": "1.2.0"})
+    return app, state, json.dumps({"app": str(app), "state": str(state), "version": "1.2.0"})
+
+
+@pytest.mark.parametrize("wrong", ["another zip", "not signed", "no zip", "nothing", "older", "the same", "not a version", "another folder"])
+def test_whoever_asks_it_only_puts_what_is_signed_in_a_briareo(ready, tmp_path, wrong):
+    app, state, plan = ready
+    said = json.loads(plan)
+    if wrong == "another zip":
+        (state / "update.zip").write_bytes(zipped(**{f"{TOP}/x": "x"}))
+    if wrong == "not signed":
+        whole = (state / "update.json").read_bytes()
+        (state / "update.json").write_bytes(b"A" + whole[1:] if whole[:1] != b"A" else b"B" + whole[1:])
+    if wrong in ("no zip", "nothing"):
+        (state / "update.zip").unlink()
+    if wrong == "nothing":
+        (state / "update.json").unlink()
+    if wrong in ("older", "the same", "not a version"):
+        said["version"] = {"older": "0.9.0", "the same": "1.0.0", "not a version": "../1.2.0"}[wrong]
+        leave(state, version=said["version"])
+    if wrong == "another folder":
+        yours = tmp_path / "Documents"
+        yours.mkdir()
+        (yours / "mine").write_text("mine")
+        said["app"] = str(yours)
+    assert not install.replace(json.dumps(said), lambda *args: pytest.fail("it went on"))
+    assert (app / PROGRAM).read_text() == "old" and left(app) == []
+    assert wrong != "another folder" or (yours / "mine").read_text() == "mine"
 
 
 def test_the_new_one_takes_the_place_when_this_one_ends(ready):
@@ -196,7 +241,7 @@ def test_the_new_one_takes_the_place_when_this_one_ends(ready):
     start = time.monotonic()
     assert install.replace(plan, open_app)
     assert time.monotonic() - start >= 0.3 and opened == ["new"] and (app / PROGRAM).read_text() == "new"
-    assert left(app) == [] and install.went_back(state) == ""
+    assert left(app) == [] and install.went_back(state) == "" and not (state / "update.zip").exists()
 
 
 @pytest.mark.parametrize("says", ["", "1.1.0"])

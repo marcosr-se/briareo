@@ -26,7 +26,7 @@ import briareo
 from briareo import install, signed
 
 WINDOWS = sys.platform == "win32"
-folder = Path(tempfile.mkdtemp())
+folder = Path(tempfile.mkdtemp()).resolve()
 served, code = folder / "served", folder / "code"
 
 
@@ -72,7 +72,7 @@ def until(what, about: str, seconds: float = 150):
     end = time.monotonic() + seconds
     while not (found := what()):
         if time.monotonic() > end:
-            print({str(path.relative_to(folder)): "" for path in (folder / "apps").glob("*/*")}, os.listdir(state))
+            print([str(path.relative_to(folder)) for path in (folder / "apps").glob("*/*")], os.listdir(state), install.said_open(state), running())
             raise SystemExit(f"Timed out: {about}")
         time.sleep(0.5)
     return found
@@ -112,14 +112,14 @@ def running() -> bool:
     if WINDOWS:
         listed = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-Process Briareo -ErrorAction SilentlyContinue).Path"], capture_output=True, text=True).stdout
         return str(app).lower() in listed.lower()
-    return bool(install._running(app.resolve()))
+    return bool(install._running(app))
 
 
 def stop() -> None:
     if WINDOWS:
         subprocess.run(["taskkill", "/F", "/IM", "Briareo.exe"], capture_output=True)
     else:
-        for pid in install._running(app.resolve()):
+        for pid in install._running(app):
             os.kill(pid, 9)
     until(lambda: not running(), "ending it")
 

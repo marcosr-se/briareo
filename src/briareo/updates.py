@@ -81,7 +81,7 @@ class Updates:
         self._ended, self._stop = threading.Event(), threading.Event()
         self._lock = threading.Lock()
         self._now = {"version": "", "stage": "", "text": "", "percent": 0}
-        self._data = b""  # the download, once it is known to be good
+        self._data = self._whole = b""  # the download, once it is known to be good, and what was signed
 
     def start(self, soon: float = SOON, every: float = EVERY) -> None:
         def go() -> None:
@@ -152,6 +152,7 @@ class Updates:
         said = signed.read(whole, version, kind)
         if said is None:
             raise Problem("It is not signed by the author of Briareo, so it was not installed.")
+        self._whole = whole
         size, sha256 = said
         percent = 0
 
@@ -179,7 +180,7 @@ class Updates:
             version = self._now["version"]
             self._say("installing")
             try:
-                install.prepare(self._data, version, self._state)
+                install.prepare(self._data, self._whole, version, self._state)
                 return True
             except (Problem, OSError) as error:
                 self._data = b""

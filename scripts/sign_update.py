@@ -1,6 +1,6 @@
 """Sign the downloads of a version, so that Briareo can install it by itself. Only its author can.
 
-python scripts/sign_update.py 1.2.0 folder-with-the-zips key.pem < password
+uv run python scripts/sign_update.py 1.2.0 folder-with-the-zips key.pem < password
 
 It leaves update.json in that folder, which goes with the zips. The key is not in the repository.
 """

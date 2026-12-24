@@ -142,7 +142,7 @@ def test_what_is_signed_is_got_and_put_when_you_say(one, monkeypatch, tmp_path):
     assert [one["percent"] for one in said if one["stage"] == "loading"] == sorted({one["percent"] for one in said if one["stage"] == "loading"})
     it.look()  # the one of every day
     assert said[-1]["stage"] == "ready"
-    assert it.put() and put == [(APP, "1.2.0", tmp_path)] and said[-1]["stage"] == "installing"
+    assert it.put() and put == [(APP, SIGNED, "1.2.0", tmp_path)] and said[-1]["stage"] == "installing"
 
 
 @pytest.mark.parametrize(("change", "why"), [
