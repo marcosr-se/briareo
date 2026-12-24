@@ -66,7 +66,7 @@ You can also [build it yourself](#build-it-yourself).
 | **Not watched** | Briareo can't see or stop what this agent does |
 
 - **The card of a dangerous command** shows all of it, with the dangerous part marked and invisible characters written with their code. If it doesn't fit, **Allow** waits until you have scrolled to its end. If it is too long to be shown whole, you can only reject it. If you allow it, safe mode stays on, so it may still be stopped.
-- **Layout.** Drag the title of a panel onto another to swap them, or the space between them to change their size. **Reset layout** lets Briareo place them again, and **One** shows only the agent you are using. Click the name of an agent, above its terminal, to change it.
+- **Layout.** Drag the title of a panel onto another to swap them, or the space between them to change their size. With the keyboard, `Tab` reaches that space and the arrows move it. **Reset layout** lets Briareo place them again, and **One** shows only the agent you are using. Click the name of an agent, above its terminal, to change it.
 - **Activity.** With only one agent in sight, a panel lists each tool call of the watched agents. Risky commands that don't stop have there a short explanation of why they are risky. With several in sight, the last one is said in the title of its panel: click it to see the activity.
 - **−** takes an agent out of the way while it goes on working. Click it at the bottom left to bring it back, or **×** there to close it.
 - **Closed agents** stay at the bottom left, also the next time you open Briareo. Click one to go on with its conversation. Nothing is resumed until you ask.
