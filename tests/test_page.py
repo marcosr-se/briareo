@@ -798,7 +798,8 @@ KEY = "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {bubble
 
 @pytest.mark.parametrize("key, call", [
     ("shiftKey: true, key: 'T', code: 'KeyT'", ["terminal"]), ("shiftKey: true, key: 'N', code: 'KeyN'", ["choose_folder"]),
-    ("shiftKey: true, key: 'D', code: 'KeyD'", ["quiet", True]), ("key: '+', code: 'BracketRight'", ["set", "font", 14]),
+    ("shiftKey: true, key: 'D', code: 'KeyD'", ["quiet", True]), ("shiftKey: true, key: 'T', code: ''", ["terminal"]),
+    ("shiftKey: true, key: 'Е', code: 'KeyT'", ["terminal"]), ("key: '+', code: 'BracketRight'", ["set", "font", 14]),
     # These are for the terminals, or write a character.
     ("key: 't', code: 'KeyT'", None), ("key: 'd', code: 'KeyD'", None), ("key: 'j', code: 'KeyJ'", None),
     ("altKey: true, key: '@', code: 'Digit2'", None), ("altKey: true, shiftKey: true, key: 'T', code: 'KeyT'", None)])

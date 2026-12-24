@@ -84,12 +84,16 @@ function add(info) {
   if (!editing) term.focus();
 }
 
+// The letter of a key. In an alphabet with others, the one of its place in the keyboard, which the
+// keyboards on the screen and those of another computer may not say.
+const letter = (event) => (/^[a-z]$/i.test(event.key) ? event.key : /^Key(.)$/.exec(event.code)?.[1] ?? "").toLowerCase();
+
 // The shortcuts of Briareo on Windows. Ctrl alone belongs to the terminals, and with Alt it is
 // how some keyboards write @ or |. It gives which one it is, or nothing.
 function shortcut(event) {
   if (!WINDOWS) return event.metaKey ? { t: event.shiftKey ? "terminal" : "new", j: "danger", d: event.shiftKey ? "" : "quiet", ",": "settings" }[event.key.toLowerCase()] ?? "other" : "";
   if (!event.ctrlKey || event.altKey || event.metaKey) return "";
-  if (event.shiftKey) return { KeyT: "terminal", KeyN: "new", KeyJ: "danger", KeyD: "quiet" }[event.code] ?? (event.key === "+" || event.key === "=" ? "other" : "");
+  if (event.shiftKey) return { t: "terminal", n: "new", j: "danger", d: "quiet" }[letter(event)] ?? (event.key === "+" || event.key === "=" ? "other" : "");
   return event.key === "," ? "settings" : /^[-+=0-9]$/.test(event.key) ? "other" : "";
 }
 
@@ -97,8 +101,8 @@ function shortcut(event) {
 function keyOfWindows(term, event) {
   if (shortcut(event)) return false;
   if (!event.ctrlKey || event.altKey) return true;
-  if (event.code === "KeyV") return false;  // the page pastes it
-  if (event.code !== "KeyC" || !(event.shiftKey || term.hasSelection())) return true;
+  if (letter(event) === "v") return false;  // the page pastes it
+  if (letter(event) !== "c" || !(event.shiftKey || term.hasSelection())) return true;
   if (event.type === "keydown") {
     event.preventDefault();
     if (term.hasSelection()) { document.execCommand("copy"); term.clearSelection(); }

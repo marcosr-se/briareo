@@ -89,7 +89,7 @@ def steps(page, api):
     said["terminal"] = True
     # A danger, with the window put away.
     form = native._it.form
-    user.PostMessageW(ctypes.c_void_p(here(native._handle)), 0x10, None, None)  # what its button does
+    user.PostMessageW(ctypes.c_void_p(here(native._handle)), 0x112, ctypes.c_void_p(0xF060), None)  # what its button does
     until(lambda: not here(lambda: form.Visible))
     said["alive"] = js("connected")
     front = user.GetForegroundWindow()
