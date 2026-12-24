@@ -1,6 +1,8 @@
 import hashlib
 import subprocess
 import sys
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -275,3 +277,21 @@ def test_without_a_place_for_its_files_it_says_so_and_ends(monkeypatch):
     with pytest.raises(SystemExit):
         window.run([])
     assert len(said) == 1 and "Permission denied" in said[0]
+
+
+def test_it_says_so_if_the_page_cannot_come_back(noted_api, sent):
+    window._lost(noted_api[0])
+    end = time.monotonic() + 5
+    while not sent and time.monotonic() < end:
+        time.sleep(0.01)
+    assert "can't show its window" in str(sent)
+
+
+def test_new_versions_are_looked_for_when_you_ask_for_it(noted_api, monkeypatch):
+    looked = threading.Event()
+    monkeypatch.setattr(noted_api[0]._updates, "look", looked.set)
+    noted_api[0].set("updates", False)
+    noted_api[0].set("updates", "yes")
+    assert not looked.wait(0.1)
+    noted_api[0].set("updates", True)
+    assert looked.wait(5)

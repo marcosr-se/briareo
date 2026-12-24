@@ -28,6 +28,7 @@
     <div class="meter" id="usage-week" hidden><span>Week</span><b></b><progress max="100" aria-label="Weekly usage"></progress><small></small></div>
   </section>
   </div>
+  <p id="update" role="status" hidden><button id="update-see" title="Opens its page in your browser. Briareo doesn't install it."></button><button id="update-hide" aria-label="Hide it until Briareo opens again">×</button></p>
   <p id="quiet-note" hidden>No sound, {{bouncing|flashing}} or notifications. Warnings still show here and in the {{Dock icon|taskbar}}.</p>
   <div id="foot">
     <button id="terminal" title="New terminal ({{⇧⌘T|Ctrl+Shift+T}}), in your home folder"><span aria-hidden="true">+</span> New terminal</button>
@@ -63,6 +64,7 @@
         <li><span><b>Quiet</b><small>No sound, {{bouncing|flashing}} or notifications. Also with {{⌘D|Ctrl+Shift+D}}.</small></span><button id="set-quiet" class="switch" role="switch" aria-label="Quiet"><i></i></button></li>
         <li><span><b>Warn when little usage is left</b><small>Of Claude Code: once at 80% and once at 95% of the session and of the week.</small></span><button id="set-warn_usage" class="switch" role="switch" aria-label="Warn when little usage is left"><i></i></button></li>
         <li><span><b>Keep the {{Mac|PC}} awake while an agent works</b><small>Only when it is plugged in. Closing the lid still puts it to sleep.</small></span><button id="set-awake" class="switch" role="switch" aria-label="Keep the {{Mac|PC}} awake while an agent works"><i></i></button></li>
+        <li><span><b>Tell me about new versions</b><small>You have {{version}}. Once a day it asks GitHub which one is the last. It says nothing about you and installs nothing.</small></span><button id="set-updates" class="switch" role="switch" aria-label="Tell me about new versions"><i></i></button></li>
         <li id="history"><span><b>History</b><small id="history-note"></small></span><button id="history-ask">Delete history</button><span id="history-sure" hidden><button id="history-cancel">Cancel</button><button id="history-delete">Delete</button></span></li>
       </ul>
       <div class="actions"><button id="options-done" class="primary">Done</button></div>

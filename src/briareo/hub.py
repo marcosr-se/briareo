@@ -28,7 +28,7 @@ from .listener import Listener, Question
 from .logs import delete_all, make_private, size, tidy
 from .mailbox import Mailbox, Output
 from .names import clean, readable, unique, visible
-from .saved import MAX_CONVERSATIONS, Conversation, Saved, is_setting
+from .saved import MAX_CONVERSATIONS, MOST_PLACES, Conversation, Saved, is_layout, is_setting
 from .usage import merge, read_usage, save, spent, to_warn, usage_path
 
 if sys.platform == "win32":
@@ -133,6 +133,7 @@ class Offer:
     name: str
     provider: Provider = CLAUDE
     available: bool = True
+    place: int = -1  # in the window, if you moved the agents
 
     def look(self) -> Offer:
         """See whether the folder is there. A drive that does not answer can make this slow."""
@@ -167,6 +168,7 @@ class Agent:
         self.copying = copy
         self.name = default_name(folder)
         self.named = False  # whether you chose the name
+        self.place = -1  # where you put it in the window, or -1 if you did not
         self.mark = secrets.token_hex(16)  # what tells its processes from any other
         self.safe = False  # whether its commands can only write in the project. It lasts until it ends
         self.session = session  # the conversation it is in, once there is one to resume
@@ -209,7 +211,7 @@ class Agent:
         return {"id": self.id, "name": self.name, "provider": self.provider.name, "watched": self.provider.watched,
                 "terminal": not self.provider.agent, "usage": self.provider.usage, "unsaid": not self.provider.tells_questions, "spent": self.spent,
                 "folder": shown_path(self.folder), "state": state,
-                "copy": "new" if self.copying else "yes" if project_of(self.folder) else "",
+                "place": self.place, "copy": "new" if self.copying else "yes" if project_of(self.folder) else "",
                 "mode": self.mode(), "notice": self.notice, "dangers": [danger | {"agent": self.name} for danger in self.dangers.values()]}
 
     def mode(self) -> str:
@@ -248,12 +250,13 @@ class Hub:
         tidy(log_dir)
         self._usage = read_usage(usage_path(log_dir))
         self._saved = Saved(log_dir)
+        self.update = ""  # a newer Briareo, once it is known that there is one
         self.quiet = self._saved.quiet()  # whether warnings stay inside the window
         self.choices: dict[str, Choice] = {}
         self.offers: dict[str, Offer] = {}
         for found in self._saved.conversations():
             name = self._free(found.name or default_name(found.folder))
-            self.offers[uuid.uuid4().hex[:8]] = Offer(found.folder, found.session, name, find(found.provider)).look()
+            self.offers[uuid.uuid4().hex[:8]] = Offer(found.folder, found.session, name, find(found.provider), place=found.place).look()
         self._listener = Listener(log_dir / "channel", self._owner, self.hear, self._ended, self._cut)
         threading.Thread(target=self._tick, daemon=True).start()
 
@@ -277,7 +280,7 @@ class Hub:
                 self._mailbox.put_line(line["id"], line | {"old": True})
             return {"page": self._mailbox.page, "usage": self._usage, "offers": self._describe_offers(),
                     "choices": self._describe_choices(), "quiet": self.quiet, "settings": self._saved.settings(),
-                    "agents": [agent.describe() for agent in self.agents.values()]}
+                    "update": self.update, "layout": self._saved.layout(), "agents": [agent.describe() for agent in self.agents.values()]}
 
     def poll(self, page: int, timeout: float = 1.0) -> list[dict] | None:
         """The next messages, or None if another page has taken over since."""
@@ -322,8 +325,9 @@ class Hub:
                 agent.process.resize(*agent.size)
 
     def add(self, folder: Path, session: str = "", name: str = "", copy: bool = False,
-            provider: Provider = CLAUDE) -> Agent:
+            provider: Provider = CLAUDE, place: int = -1) -> Agent:
         agent = Agent(folder, self.log_dir, session, copy, provider)
+        agent.place = place
         agent.safe = self._is_safe(agent)
         with self._lock:
             agent.name = self._free(name or agent.name)
@@ -466,7 +470,7 @@ class Hub:
                 return  # taken or dismissed in the meantime
             if offer.available:
                 del self.offers[offer_id]
-                self.add(offer.folder, offer.session, offer.name, provider=offer.provider)
+                self.add(offer.folder, offer.session, offer.name, provider=offer.provider, place=offer.place)
             self.send("offers", offers=self._describe_offers())
 
     def forget(self, offer_id: str) -> None:
@@ -483,7 +487,7 @@ class Hub:
         place = (agent.folder, agent.provider.id, agent.session)
         for id in [id for id, offer in self.offers.items() if (offer.folder, offer.provider.id, offer.session) == place]:
             del self.offers[id]
-        self.offers[uuid.uuid4().hex[:8]] = Offer(agent.folder, agent.session, agent.name, agent.provider)
+        self.offers[uuid.uuid4().hex[:8]] = Offer(agent.folder, agent.session, agent.name, agent.provider, place=agent.place)
         for id in list(self.offers)[:-MAX_CONVERSATIONS]:
             del self.offers[id]
         self.send("offers", offers=self._describe_offers())
@@ -501,6 +505,9 @@ class Hub:
             self.quiet = quiet
             self._saved.save_quiet(quiet)
             self.send("quiet", quiet=quiet)
+
+    def settings(self) -> dict:
+        return self._saved.settings()
 
     def set(self, name: str, value: object) -> None:
         """Change a setting, now and for next time."""
@@ -532,9 +539,24 @@ class Hub:
         found = [*self.offers.values(), *(agent for agent in self.agents.values()
                                           if agent.session or not agent.shell and not agent.provider.watched)]
         # A command that you typed is not kept: whoever changed the file could choose what you open.
-        found = {(one.folder, one.provider.id, one.session): Conversation(one.folder, one.session, one.name, one.provider.id)
+        found = {(one.folder, one.provider.id, one.session): Conversation(one.folder, one.session, one.name, one.provider.id, one.place)
                  for one in found if find(one.provider.id)}
         self._saved.save(list(found.values()))
+
+    def arrange(self, layout: object, ids: object) -> None:
+        """You have moved the agents of the window. The ids are those in sight and in their order, if you chose it."""
+        if not is_layout(layout) or not isinstance(ids, list) or not all(isinstance(id, str) for id in ids):
+            return
+        with self._lock:
+            for id, agent in self.agents.items():
+                agent.place = ids.index(id) if id in ids[:MOST_PLACES] else -1
+            self._saved.save_layout(layout)
+            self._save()
+
+    def there_is_a_newer(self, version: str) -> None:
+        with self._lock:
+            self.update = version
+            self.send("update", version=version)
 
     def _follow_place(self, agent: Agent, event: dict) -> None:
         """Learn where an isolated copy is, and notice if the agent goes into one or leaves it.

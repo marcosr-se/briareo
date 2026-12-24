@@ -66,7 +66,8 @@ def spin(done, seconds=10):
 class Page:
     def __init__(self, *agents, size=(1240, 780), windows=0, **start):
         start = {"page": 1, "agents": agents, "usage": {}, "offers": [], "choices": [], "quiet": False,
-                 "settings": {"font": 13, "warn_usage": True, "awake": True}} | start
+                 "settings": {"font": 13, "warn_usage": True, "awake": True, "updates": True},
+                 "update": "", "layout": {"all": True, "yours": False, "big": 0.56, "rows": []}} | start
         self.start = start
         AppKit.NSApplication.sharedApplication().setActivationPolicy_(2)  # neither a window nor an icon
         self.view = WebKit.WKWebView.alloc().initWithFrame_(NSMakeRect(0, 0, *size))
@@ -309,6 +310,56 @@ def test_the_sizes_can_be_changed_but_nothing_disappears(page):
     assert len([call for call in it.calls("resize") if call[0] == "c"]) <= 6
 
 
+LAYOUT = {"all": True, "yours": False, "big": 0.56, "rows": []}
+
+
+def test_what_you_change_is_told_and_nothing_else_is(page):
+    it = page(info("a"), info("b"), info("c"))
+    it.js("void agents.get('a').button.click()")
+    it.receive("added", agent=info("d"))
+    it.receive("removed", id="d")
+    assert it.calls("arrange") == []
+    drag(it, ".pane.active > .head", (0.1, 0.5), at=2)
+    (layout, order) = it.calls("arrange")[-1]
+    assert layout == LAYOUT | {"yours": True} and order == it.js(ORDER)
+    drag(it, ".divider", (0.3, 0.5))
+    drag(it, ".divider.row", (0.8, 0.7))
+    (layout, order) = it.calls("arrange")[-1]
+    assert layout["big"] == pytest.approx(0.3, abs=0.01) and layout["rows"] == [[pytest.approx(0.7, abs=0.01), pytest.approx(0.3, abs=0.01)]]
+    it.click("#one")
+    assert it.calls("arrange")[-1][0]["all"] is False
+    it.click("#all")
+    it.click("#reset")
+    assert it.calls("arrange")[-1] == [LAYOUT, []]
+
+
+def test_the_window_opens_as_you_left_it(page):
+    it = page(layout={"all": True, "yours": True, "big": 0.3, "rows": [[0.7, 0.3]]})
+    for id, its in (("b", 1), ("new", -1), ("a", 0)):  # in the order in which you go back to them
+        it.receive("added", agent=info(id, place=its))
+    assert it.js(ORDER) == ["a", "b", "new"] and it.shown("#reset")
+    assert rect(it, "a")[2] == pytest.approx(0.3, abs=0.01) and rect(it, "b")[3] == pytest.approx(0.7, abs=0.01)
+    it.receive("removed", id="new")
+    assert rect(it, "b")[3] == 1
+    it.receive("added", agent=info("other", place=-1))  # the heights of two are still yours
+    assert rect(it, "b")[3] == pytest.approx(0.7, abs=0.01)
+    assert it.calls("arrange") == []
+
+
+def test_a_newer_version_is_told_until_you_hide_it(page):
+    it = page(info("a"), update="1.2.0")
+    assert it.shown("#update") and it.text("#update-see") == "Briareo 1.2.0 is out"
+    it.click("#update-see")
+    assert it.calls("last_version") == [[]]
+    it.click("#update-hide")
+    it.receive("update", version="1.2.0")
+    assert not it.shown("#update")
+    it.receive("update", version="1.3.0")
+    assert it.shown("#update") and it.text("#update-see") == "Briareo 1.3.0 is out"
+    it.receive("settings", settings=it.start["settings"] | {"updates": False})
+    assert not it.shown("#update")
+
+
 def test_a_drop_outside_or_on_itself_changes_nothing(page):
     it = page(info("a"), info("b"))
     drag(it, ".pane.active > .head", (0.1, 0.5), at=1)
@@ -463,15 +514,15 @@ def test_a_danger_goes_before_what_you_were_sending(page):
 
 
 def test_the_settings_are_shown_and_asked_for(page):
-    it = page(info("a"), info("b"), settings={"font": 15, "warn_usage": False, "awake": True})
+    it = page(info("a"), info("b"), settings={"font": 15, "warn_usage": False, "awake": True, "updates": True})
     assert it.js("agents.get('a').term.options.fontSize") == 15 and it.text("#font-size") == "15"
     it.click("#settings")
     assert it.shown("#options") and it.js("$('work').inert")
-    assert [it.js(f"$('set-{name}').getAttribute('aria-checked')") for name in ("quiet", "warn_usage", "awake")] == ["false", "false", "true"]
-    for button in ("#font-more", "#set-warn_usage", "#set-awake"):
+    assert [it.js(f"$('set-{name}').getAttribute('aria-checked')") for name in ("quiet", "warn_usage", "awake", "updates")] == ["false", "false", "true", "true"]
+    for button in ("#font-more", "#set-warn_usage", "#set-awake", "#set-updates"):
         it.click(button)
-    assert it.calls("set") == [["font", 16], ["warn_usage", True], ["awake", False]]
-    it.receive("settings", settings={"font": 24, "warn_usage": True, "awake": False})
+    assert it.calls("set") == [["font", 16], ["warn_usage", True], ["awake", False], ["updates", False]]
+    it.receive("settings", settings={"font": 24, "warn_usage": True, "awake": False, "updates": True})
     assert it.js("[...agents.values()].map(({ term }) => term.options.fontSize)") == [24, 24]
     assert it.js("$('font-more').disabled") and not it.js("$('font-less').disabled")
     it.click("#options-done")

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from briareo.saved import MAX_CONVERSATIONS, MAX_SIZE, Conversation, Saved
+from briareo.saved import LAYOUT, MAX_CONVERSATIONS, MAX_SIZE, Conversation, Saved
 
 ONE, OTHER = "4db4d884-e94b-42f7-a7cd-391796363d31", "df03ed71-85b8-4a5c-bcfe-e723281df2ab"
 GOOD = {"folder": "/a", "session": ONE}
@@ -141,7 +141,7 @@ def test_the_name_is_checked_when_it_is_read(tmp_path, name, kept):
 
 def test_settings_last_and_what_is_wrong_is_ignored(tmp_path):
     saved = Saved(tmp_path)
-    initial = {"font": 13, "warn_usage": True, "awake": True}
+    initial = {"font": 13, "warn_usage": True, "awake": True, "updates": True}
     assert saved.settings() == initial and saved.warned() == {}
     saved.save_setting("font", 18)
     saved.save_warned({"week": [80, 5000]})
@@ -175,3 +175,23 @@ def test_numbers_that_cannot_be_counted_with_are_ignored(tmp_path):
     (tmp_path / "state.json").write_text(f'{{"quiet": true, "warned": {{"week": [80, {endless}], "session": [80, Infinity], "good": [80, 5]}}}}')
     saved = Saved(tmp_path)
     assert saved.warned() == {"good": [80.0, 5.0]} and saved.quiet()
+
+
+def test_how_the_window_is_shared_lasts(tmp_path):
+    saved = Saved(tmp_path)
+    assert saved.layout() == LAYOUT
+    mine = {"all": False, "yours": True, "big": 0.4, "rows": [[0.3, 0.7], [0.2, 0.3, 0.5]]}
+    saved.save([Conversation(Path("/a"), ONE, place=2), Conversation(Path("/b"), OTHER)])
+    saved.save_layout(mine)
+    again = reopen(saved)
+    assert again.layout() == mine and [one.place for one in again.conversations()] == [2, -1]
+
+
+@pytest.mark.parametrize("wrong", [
+    None, [], {}, {"all": 1}, {"big": "x"}, {"big": 0}, {"big": float("inf")}, {"rows": {}}, {"rows": [[1]]}, {"rows": [[0.5, 0.6]]},
+    {"rows": [[0, 1]]}, {"rows": [[0.5, 0.5]] * 3}, {"rows": [["a", "b"]]}, {"rows": [[True, 0.5]]}, {"more": 1}])
+def test_what_is_wrong_in_it_is_ignored(tmp_path, wrong):
+    layout = LAYOUT | wrong if isinstance(wrong, dict) and wrong else wrong
+    (tmp_path / "state.json").write_text(json.dumps({"layout": layout, "agents": [GOOD | {"place": 9}]}))
+    saved = Saved(tmp_path)
+    assert saved.layout() == LAYOUT and saved.conversations()[0].place == -1

@@ -530,7 +530,7 @@ function renderChoices(choices) {
 }
 
 // The list is only made again for another folder, so as not to lose what you are typing.
-let settings = { font: 13, warn_usage: true, awake: true };  // until Briareo says what you chose
+let settings = { font: 13, warn_usage: true, awake: true, updates: true };  // until Briareo says what you chose
 let picked = null;  // the folder that the list is for
 function focusQuestion() {
   // Once the danger that was over it has gone, it gets them back.
@@ -630,11 +630,21 @@ function renderSettings(chosen) {
   $("font-size").textContent = settings.font;
   $("font-less").disabled = settings.font <= FONT[0];
   $("font-more").disabled = settings.font >= FONT[1];
-  for (const name of ["warn_usage", "awake"]) $(`set-${name}`).setAttribute("aria-checked", settings[name]);
+  renderUpdate();
+  for (const name of ["warn_usage", "awake", "updates"]) $(`set-${name}`).setAttribute("aria-checked", settings[name]);
   if (!resized) return;
   for (const { term } of agents.values()) term.options.fontSize = settings.font;
   place();
 }
+// A newer Briareo. Hiding it lasts until the next one or until Briareo opens again.
+const newer = { version: "", hidden: "" };
+function renderUpdate(version = newer.version) {
+  newer.version = version;
+  $("update-see").textContent = `Briareo ${version} is out`;
+  $("update").hidden = !version || newer.hidden === version || !settings.updates;
+}
+$("update-see").onclick = () => call("last_version");
+$("update-hide").onclick = () => { newer.hidden = newer.version; renderUpdate(); agents.get(active)?.term.focus(); };
 const FONT = [10, 24];
 const sizeText = (size) => { if (size >= FONT[0] && size <= FONT[1]) call("set", "font", size); };
 // It is asked again before deleting, because there is no way back.
@@ -668,6 +678,7 @@ const handlers = {
   choices: (message) => renderChoices(message.choices),
   offers: (message) => renderOffers(message.offers),
   usage: (message) => { usage = message.usage; renderUsage(); },
+  update: ({ version }) => renderUpdate(version),
   added: ({ agent }) => add(agent),
   agent: ({ agent }) => update(agent),
   removed: ({ id }) => remove(id),
@@ -685,6 +696,8 @@ async function listen() {
       for (const id of [...agents.keys()]) remove(id);
       $("log").replaceChildren();  // the last lines come again
       handlers.settings(snapshot);
+      renderUpdate(snapshot.update);
+      arrangeAs(snapshot.layout);
       for (const agent of snapshot.agents) add(agent);
       for (const id of before.away) if (agents.has(id)) putAway(id);
       if (agents.has(before.active)) show(before.active);
@@ -738,7 +751,7 @@ $("options-done").onclick = () => openSettings(false);
 $("options").onkeydown = (event) => { if (event.key === "Escape") openSettings(false); };
 $("font-less").onclick = () => sizeText(settings.font - 1);
 $("font-more").onclick = () => sizeText(settings.font + 1);
-for (const name of ["warn_usage", "awake"]) $(`set-${name}`).onclick = () => call("set", name, !settings[name]);
+for (const name of ["warn_usage", "awake", "updates"]) $(`set-${name}`).onclick = () => call("set", name, !settings[name]);
 $("dismiss").onclick = () => call("dismiss");
 $("reject").onclick = () => decide(false);
 $("allow").onclick = () => decide(true);

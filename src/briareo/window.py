@@ -8,17 +8,21 @@ import re
 import secrets
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
 import webview
 
+from . import VERSION
 from .agents import WATCHED
 from .awake import Awake
 from .events import ASKING, FAILED, FINISHED
 from .hub import SYSTEM, Hub, default_log_dir
 from .names import MAX_NAME
+from .updates import PAGE as LAST_VERSION
+from .updates import Updates
 
 if sys.platform == "win32":
     from .windows import window as native
@@ -40,7 +44,7 @@ def page(code: str, windows: int = 0) -> str:
         # {{what it says on a Mac|what it says on Windows}}
         return text if "/" in name else re.sub(r"\{\{([^{}|]*)\|([^{}|]*)\}\}", r"\2" if windows else r"\1", text)
 
-    html = read("index.html").replace("{{windows}}", str(windows))
+    html = read("index.html").replace("{{windows}}", str(windows)).replace("{{version}}", VERSION)
     html = html.replace("{{logo}}", read("logo.svg")).replace("{{alert}}", read("alert.svg"))
     html = html.replace("/*{{css}}*/", read("vendor/xterm.css") + read("style.css"))
     scripts = ";\n".join(read(name) for name in ("vendor/xterm.js", "vendor/addon-fit.js", "app.js", "panels.js", "send.js"))
@@ -132,6 +136,7 @@ class Api:
         self._dock = native.Taskbar() if sys.platform == "win32" else Dock()
         self._hub = Hub(default_log_dir(), on_alarm=self._alarm, on_waiting=self._waiting,
                         on_usage=self._usage, on_busy=Awake().update)
+        self._updates = Updates(lambda: self._hub.settings()["updates"], self._hub.there_is_a_newer)
         self._window: webview.Window | None = None
         self._last_folder = str(Path.home())
 
@@ -214,12 +219,10 @@ class Api:
 
     def website(self, provider_id: str) -> None:
         if one := next((one for one in WATCHED if one.id == provider_id), None):
-            if sys.platform == "win32":
-                os.startfile(one.website)
-                return
-            import AppKit
+            _browse(one.website)
 
-            AppKit.NSWorkspace.sharedWorkspace().openURL_(AppKit.NSURL.URLWithString_(one.website))
+    def last_version(self) -> None:
+        _browse(LAST_VERSION)
 
     def safe(self, choice_id: str, on: bool) -> None:
         self._hub.set_safe(choice_id, on)
@@ -246,6 +249,11 @@ class Api:
 
     def set(self, name: str, value: object) -> None:
         self._hub.set(name, value)
+        if name == "updates" and value is True:
+            threading.Thread(target=self._updates.look, daemon=True).start()
+
+    def arrange(self, layout: dict, agent_ids: list[str]) -> None:
+        self._hub.arrange(layout, agent_ids)
 
     def screen_reader(self) -> bool:
         """Whether something reads aloud what is on the screen."""
@@ -290,6 +298,15 @@ class Api:
 
     def close(self, agent_id: str) -> None:
         self._hub.close(agent_id)
+
+
+def _browse(address: str) -> None:
+    if sys.platform == "win32":
+        os.startfile(address)
+        return
+    import AppKit
+
+    AppKit.NSWorkspace.sharedWorkspace().openURL_(AppKit.NSURL.URLWithString_(address))
 
 
 def _tab_everywhere(view) -> None:
@@ -484,6 +501,8 @@ def run(folders: list[Path], after_start=None) -> None:
     _kept_page["lost"] = lambda: _lost(api)
     window.events.shown += lambda: (_dress(window), _outlive_the_window(window), api._dock.show(False))
     window.events.closed += api._hub.close_all
+    if getattr(sys, "frozen", False):  # whoever runs it from its code already has a way to know
+        api._updates.start()
     icon = {"icon": str(WEB / "briareo.ico")} if sys.platform == "win32" else {}
     webview.start(after_start, (window, api) if after_start else None, **icon)
     if sys.platform == "win32":

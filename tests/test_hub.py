@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 import pytest
 
@@ -1944,3 +1945,22 @@ def test_a_text_is_not_run_by_the_shell_of_a_terminal(hub, own_terminal, project
 @pytest.mark.parametrize("shell, noticed", [("/bin/zsh", True), ("/bin/bash", True), ("/bin/sh", False), ("/not/there", False)])
 def test_the_page_knows_whether_your_shell_notices_agents(shell, noticed):
     assert agents_module.notices_agents({"SHELL": shell}) is noticed
+
+
+def test_the_places_come_back_with_the_conversations(hub, tmp_path):
+    one, other = hub.add(tmp_path), hub.add(tmp_path)
+    one.session, other.session = str(uuid.uuid4()), str(uuid.uuid4())
+    mine = {"all": True, "yours": True, "big": 0.4, "rows": []}
+    for wrong in ((mine | {"big": 9}, [one.id]), (mine, "a"), (mine, [[one.id]]), (None, [one.id])):
+        hub.arrange(*wrong)
+        assert hub.snapshot()["layout"]["yours"] is False and one.place == -1
+    hub.arrange(mine, [other.id, one.id, "unknown"])
+    assert hub.snapshot()["layout"] == mine and [agent["place"] for agent in hub.snapshot()["agents"]] == [1, 0]
+    assert [found.place for found in hub._saved.conversations()] == [1, 0]
+    hub.close(other.id)
+    until(lambda: hub.offers)
+    (offer,) = hub.offers
+    hub.resume(offer)
+    assert [agent.place for agent in hub.agents.values()] == [1, 0]
+    hub.arrange(mine | {"yours": False}, [])
+    assert [agent.place for agent in hub.agents.values()] == [-1, -1]

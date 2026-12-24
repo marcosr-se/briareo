@@ -21,7 +21,11 @@ MAX_SIZE = 1_000_000
 MAX_CONVERSATIONS = 50
 MAX_STANDARD = 500
 # What you can choose, with what is right for each one. The first value is where it starts.
-SETTINGS = {"font": (13, *range(10, 25)), "warn_usage": (True, False), "awake": (True, False)}
+SETTINGS = {"font": (13, *range(10, 25)), "warn_usage": (True, False), "awake": (True, False), "updates": (True, False)}
+# How several agents share the window. "yours" is whether you have moved them, and "rows" the heights
+# of those on the right, for each number of them that you have changed.
+LAYOUT = {"all": True, "yours": False, "big": 0.56, "rows": []}
+MOST_PLACES = 4
 
 
 def is_setting(name: object, value: object) -> bool:
@@ -29,11 +33,25 @@ def is_setting(name: object, value: object) -> bool:
     return isinstance(name, str) and name in SETTINGS and any(value == one and type(value) is type(one) for one in SETTINGS[name])
 
 
+def is_layout(value: object) -> bool:
+    if not isinstance(value, dict) or value.keys() != LAYOUT.keys() or type(value["all"]) is not bool or type(value["yours"]) is not bool:
+        return False
+    rows = value["rows"]
+    return (is_number(value["big"]) and 0.2 <= value["big"] <= 0.8 and isinstance(rows, list) and len(rows) < MOST_PLACES - 1
+            and all(isinstance(those, list) and 2 <= len(those) < MOST_PLACES and all(is_number(one) and 0.01 <= one <= 1 for one in those)
+                    and abs(sum(those) - 1) < 0.01 for those in rows))
+
+
 class Conversation(NamedTuple):
     folder: Path  # where it goes on, which is the copy if it was in an isolated one
     session: str  # nothing if the agent is not watched: then only the agent can be opened again
     name: str = ""  # the name of its agent, or nothing if it is not known
     provider: str = CLAUDE.id  # who makes the agent. Until 0.3 it could only be this one
+    place: int = -1  # where you left it in the window, if you moved the agents
+
+
+def valid_place(place: object) -> int:
+    return place if type(place) is int and 0 <= place < MOST_PLACES else -1
 
 
 def _conversations(agents: object) -> list[Conversation]:
@@ -43,7 +61,8 @@ def _conversations(agents: object) -> list[Conversation]:
             folder, provider = entry.get("folder"), find(entry.get("provider", CLAUDE.id))
             session = provider.valid_session(entry.get("session")) if provider else ""
             if (session or provider and not provider.watched) and isinstance(folder, str) and os.path.isabs(folder):
-                found[folder, provider.id, session] = Conversation(Path(folder), session, clean(entry.get("name")), provider.id)
+                found[folder, provider.id, session] = Conversation(
+                    Path(folder), session, clean(entry.get("name")), provider.id, valid_place(entry.get("place")))
     return list(found.values())[-MAX_CONVERSATIONS:]
 
 
@@ -71,6 +90,8 @@ class Saved:
         # The projects whose agents are not safe. What is wrong in it leaves them safe.
         standard = found.get("standard")
         self._standard = [one for one in standard if isinstance(one, str) and os.path.isabs(one)][-MAX_STANDARD:] if isinstance(standard, list) else []
+        layout = found.get("layout")
+        self._layout = layout if is_layout(layout) else LAYOUT
         warned = found.get("warned")
         self._warned = {name: [float(number) for number in pair] for name, pair in warned.items()
                         if isinstance(pair, list) and len(pair) == 2 and all(is_number(number) for number in pair)
@@ -104,6 +125,13 @@ class Saved:
         self._standard = list(projects)[-MAX_STANDARD:]
         self._write()
 
+    def layout(self) -> dict:
+        return dict(self._layout)
+
+    def save_layout(self, layout: dict) -> None:
+        self._layout = layout
+        self._write()
+
     def _read(self) -> dict:
         try:
             data = json.loads(read_file(self.path, MAX_SIZE)) if self._lock is not None else {}
@@ -129,7 +157,7 @@ class Saved:
 
     def _write(self) -> None:
         agents = [one._asdict() | {"folder": str(one.folder)} for one in self._conversations]
-        data = {"agents": agents, "quiet": self._quiet, "settings": self._settings, "warned": self._warned, "standard": self._standard}
+        data = {"agents": agents, "quiet": self._quiet, "settings": self._settings, "warned": self._warned, "standard": self._standard, "layout": self._layout}
         if self._lock is None or data == self._written:
             return
         try:

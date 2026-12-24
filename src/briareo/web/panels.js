@@ -2,7 +2,19 @@
 // Briareo places them until you move one or change a size, and then it leaves them where they are.
 const MOST = 4;
 const BIG = 0.56;
-const panels = { ids: [], all: true, yours: false, big: BIG, rows: [] };
+const panels = { ids: [], all: true, yours: false, big: BIG, rows: [], heights: {} };  // the rows you chose, for each number of them
+
+// Briareo keeps how you left them. It is only told when you change something, because an agent that
+// opens or closes does not change what you chose.
+function arranged() {
+  const { all, yours, big, heights, ids } = panels;
+  const order = yours ? ids : [];
+  for (const [id, { info }] of agents) info.place = order.indexOf(id);
+  call("arrange", { all, yours, big, rows: Object.values(heights) }, order);
+}
+function arrangeAs({ all, yours, big, rows }) {
+  Object.assign(panels, { all, yours, big, rows: [], heights: Object.fromEntries(rows.map((those) => [those.length, those])) });
+}
 
 // The agents in sight, the big one first. A narrow window only has room for one.
 function inSight() {
@@ -19,7 +31,9 @@ function bring(id) {
   const { ids } = panels;
   const at = ids.indexOf(id);
   if (panels.yours) {
-    if (at < 0) ids.splice(Math.min(ids.length, MOST - 1), ids.length < MOST ? 0 : 1, id);
+    const place = agents.get(id)?.info.place ?? -1;
+    const next = place < 0 ? -1 : ids.findIndex((other) => { const its = agents.get(other)?.info.place ?? -1; return its < 0 || its > place; });
+    if (at < 0) ids.splice(ids.length < MOST ? (next < 0 ? ids.length : next) : MOST - 1, ids.length < MOST ? 0 : 1, id);
   } else if (at > 0) {
     [ids[0], ids[at]] = [ids[at], ids[0]];
   } else if (at < 0) {
@@ -41,7 +55,7 @@ function place(fit = true) {
   const ids = inSight();
   const several = ids.length > 1;
   const stacked = ids.length - 1;
-  if (panels.rows.length !== stacked) panels.rows = Array(Math.max(0, stacked)).fill(1 / stacked);
+  if (panels.rows.length !== stacked) panels.rows = [...panels.heights[stacked] ?? Array(Math.max(0, stacked)).fill(1 / stacked)];
   $("terminals").classList.toggle("several", several);
   $("activity").hidden = several;
   if (!several) for (const { warned } of agents.values()) warned.hidden = true;  // it is all there
@@ -80,13 +94,15 @@ function place(fit = true) {
 function seeAll(all) {
   panels.all = all;
   place();
+  arranged();
   agents.get(active)?.term.focus();
 }
 
 function resetPanels() {
-  Object.assign(panels, { yours: false, big: BIG, rows: [] });
+  Object.assign(panels, { yours: false, big: BIG, rows: [], heights: {} });
   if (active) bring(active);
   place();
+  arranged();
   agents.get(active)?.term.focus();
 }
 
@@ -113,6 +129,7 @@ function resizePanel(at, size) {
   const least = Math.min(0.15, both / 2);
   panels.rows[at - 1] = Math.min(both - least, Math.max(least, size));
   panels.rows[at] = both - panels.rows[at - 1];
+  panels.heights[panels.rows.length] = [...panels.rows];
 }
 
 // The terminals are only told at the end, so that the agents repaint once.
@@ -129,6 +146,7 @@ for (let at = 0; at < MOST - 1; at++) {
     if (!step) return;
     resizePanel(at, (at ? panels.rows[at - 1] : panels.big) + step);
     place();
+    arranged();
   };
   $("terminals").append(divider);
   follow(divider, null, ({ clientX, clientY }) => {
@@ -136,7 +154,7 @@ for (let at = 0; at < MOST - 1; at++) {
     if (at === 0) resizePanel(0, (clientX - left) / width);
     else resizePanel(at, (clientY - top) / height - panels.rows.slice(0, at - 1).reduce((sum, row) => sum + row, 0));
     place(false);
-  }, () => place());
+  }, () => { place(); arranged(); });
 }
 
 // The places. Dropping a panel on another one makes them change places.
@@ -148,6 +166,7 @@ function exchange(id, other) {
   [ids[here], ids[there]] = [other, id];
   panels.yours = true;
   place();
+  arranged();
 }
 
 function makeBig(id) { if (inSight().length > 1) exchange(id, inSight()[0]); }
