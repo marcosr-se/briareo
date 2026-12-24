@@ -15,7 +15,14 @@ concurrency:
 
 jobs:
   test:
-    name: Test and build
+    name: Test (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: agents, files: tests/test_hub.py tests/test_gaps_hub.py }
+          - { name: page, files: tests/test_page.py tests/test_mac_window.py }
+          - { name: rest, files: --ignore=tests/test_hub.py --ignore=tests/test_gaps_hub.py --ignore=tests/test_page.py --ignore=tests/test_mac_window.py }
     # GitHub has few Macs with an Apple chip, and a test that never starts says nothing.
     runs-on: macos-15-intel
     timeout-minutes: 15
@@ -30,7 +37,23 @@ jobs:
       - name: Install what uv.lock says
         run: uv sync --locked
       - name: Test
-        run: uv run --no-sync pytest -ra
+        run: uv run --no-sync pytest -ra ${{ matrix.files }}
+
+  app:
+    name: Build the app and update it
+    # GitHub has few Macs with an Apple chip, and a test that never starts says nothing.
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      # Each action is fixed to a commit, because a tag can be moved to another one.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Install what uv.lock says
+        run: uv sync --locked
       - name: Build the app
         run: uv run --no-sync pyinstaller --noconfirm Briareo.spec
       - name: The app has all its parts
