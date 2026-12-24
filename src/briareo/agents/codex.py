@@ -135,6 +135,10 @@ def _apart(payload: dict) -> bool:
     return bool(thread) and thread != payload.get("session_id") and not payload.get("agent_id") and payload.get("kind") == "sampling"
 
 
+def _request(payload: dict) -> str:
+    return f"{payload.get('request_id', '')}:{payload.get('attempt_number', '')}"[:MAX_NAME]
+
+
 def build_event(payload: dict) -> dict | None:
     name = payload["hook_event_name"]
     event = {"event": name}
@@ -164,12 +168,14 @@ def build_event(payload: dict) -> dict | None:
         case "SessionStart":
             event["source"] = str(payload.get("source") or "")
         case "PreModelRequest":
-            return event | {"event": APART} if _apart(payload) else None
+            return event | {"event": APART, "id": _request(payload)} if _apart(payload) else None
         case "PostModelRequest":
             if payload.get("kind") == "background_compaction":
                 return None
             if not (error := payload.get("error")):
-                return event | {"event": APART_ANSWERED if _apart(payload) and payload.get("status") == "completed" else RESUMED}
+                if _apart(payload) and payload.get("status") == "completed":
+                    return event | {"event": APART_ANSWERED, "id": _request(payload)}
+                return event | {"event": RESUMED}
             text = error if isinstance(error, str) else error.get("message") if isinstance(error, dict) else ""
             return event | {"event": "StopFailure", "error": "", "detail": redact(str(text or "The model did not answer."))[:MAX_ERROR]}
     return event

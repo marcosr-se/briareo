@@ -139,6 +139,18 @@ for (let at = 0; at < MOST - 1; at++) {
 }
 
 // The places. Dropping a panel on another one makes them change places.
+// Two agents change their places, and then these are yours.
+function exchange(id, other) {
+  const { ids } = panels;
+  if (id === other || !ids.includes(id) || !ids.includes(other)) return;
+  const [here, there] = [ids.indexOf(id), ids.indexOf(other)];
+  [ids[here], ids[there]] = [other, id];
+  panels.yours = true;
+  place();
+}
+
+function makeBig(id) { if (inSight().length > 1) exchange(id, inSight()[0]); }
+
 function draggable(agent) {
   const { head, box, info: { id } } = agent;
   let from = null, over = null;
@@ -161,13 +173,7 @@ function draggable(agent) {
     const target = type === "pointerup" ? over : null;
     mark(null);
     box.classList.remove("moving");
-    const { ids } = panels;
-    if (ids.includes(target) && ids.includes(id)) {
-      const [here, there] = [ids.indexOf(id), ids.indexOf(target)];
-      [ids[here], ids[there]] = [target, id];
-      panels.yours = true;
-      place();
-    }
+    exchange(id, target);
     agent.term.focus();
   });
 }

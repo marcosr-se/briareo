@@ -96,8 +96,9 @@ const letter = (event) => (/^[a-z]$/i.test(event.key) ? event.key : /^Key(.)$/.e
 // The shortcuts of Briareo on Windows. Ctrl alone belongs to the terminals, and with Alt it is
 // how some keyboards write @ or |. It gives which one it is, or nothing.
 function shortcut(event) {
-  if (!WINDOWS) return event.metaKey ? { t: event.shiftKey ? "terminal" : "new", j: "danger", d: event.shiftKey ? "" : "quiet", ",": "settings" }[event.key.toLowerCase()] ?? "other" : "";
+  if (!WINDOWS) return event.metaKey ? { t: event.shiftKey ? "terminal" : "new", j: "danger", d: event.shiftKey ? "" : "quiet", ",": "settings", enter: event.shiftKey ? "" : "big" }[event.key.toLowerCase()] ?? "other" : "";
   if (!event.ctrlKey || event.altKey || event.metaKey) return "";
+  if (event.shiftKey && event.key === "Enter") return "big";
   if (event.shiftKey) return { t: "terminal", n: "new", j: "danger", d: "quiet" }[letter(event)] ?? (event.key === "+" || event.key === "=" ? "other" : "");
   return event.key === "," ? "settings" : /^[-+=0-9]$/.test(event.key) ? "other" : "";
 }
@@ -750,6 +751,7 @@ document.addEventListener("keydown", (event) => {
   if (which === "terminal" || which === "new") { event.preventDefault(); if (which === "terminal") openTerminal(); else create(); }
   // Only to its text: from there, Tab goes to the answers, so no key approves anything by itself.
   if (which === "danger" && shown) { event.preventDefault(); $("danger-command").focus(); }
+  if (which === "big") { event.preventDefault(); if (!event.repeat) makeBig(active); }
   if (which === "quiet") { event.preventDefault(); if (!event.repeat) toggleQuiet(); }
   if (which === "settings") { event.preventDefault(); if (!shown) openSettings($("options").hidden); }
   const size = { "+": settings.font + 1, "=": settings.font + 1, "-": settings.font - 1, 0: 13 }[event.key];

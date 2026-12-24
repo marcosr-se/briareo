@@ -85,6 +85,7 @@ Closing the window doesn't stop the agents: they go on, and their warnings still
 | New agent | `⌘T` | `Ctrl+Shift+N` |
 | New terminal | `⇧⌘T` | `Ctrl+Shift+T` |
 | Go to an agent | `⌘1` to `⌘9` | `Ctrl+1` to `Ctrl+9` |
+| Give the agent you are in the big place | `⌘↩` | `Ctrl+Shift+Enter` |
 | Go to the dangerous command, then `Tab` to the answers | `⌘J` | `Ctrl+Shift+J` |
 | Quiet | `⌘D` | `Ctrl+Shift+D` |
 | Text size | `⌘+`, `⌘−`, `⌘0` | `Ctrl` and `+`, `−`, `0` |

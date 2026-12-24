@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +21,7 @@ from .card import rows
 from .channel import Refused
 from .copies import is_there, main_of, make_copy, project_of, root_of, territory, why_no_copy
 from .events import (
-    ANSWERED, APART_ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, READY, STARTING, UNANSWERED, WAITING, WORKING,
+    ANSWERED, APART, APART_ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, READY, STARTING, UNANSWERED, WAITING, WORKING,
     append, checked, conversation_after, critical_reason, default_log_dir, own_programs, state_after,
 )
 from .listener import Listener, Question
@@ -195,6 +196,7 @@ class Agent:
         self.reason = ""  # why it waits for you, apart from the dangers: ASKING, FINISHED or nothing
         self.due: float | None = None  # when to call you about it, if that is still to be done
         self.apart: float | None = None  # when to take what works apart as over
+        self.answered: deque[str] = deque(maxlen=20)  # what its model has already answered there
         self.called: dict[str, float] = {}  # when it last did for each reason, since you looked
 
     def describe(self) -> dict:
@@ -1078,6 +1080,10 @@ class Hub:
             new = {"id": question.id, "call": event.get("id", ""), "agent": agent.name, "subagent": subagent,
                    "detail": event["detail"], "why": reason, **self._shown(agent, event)}
             agent.dangers[question.id], agent.questions[question.id] = new, question
+        if name == APART and event.get("id") in agent.answered:
+            return  # nobody waits for the one that says it, so it can come late
+        if name == APART_ANSWERED:
+            agent.answered.append(event.get("id", ""))
         if not subagent:
             agent.apart = time.monotonic() + APART_DELAY if name == APART_ANSWERED else None
         self._follow_place(agent, event)

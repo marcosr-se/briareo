@@ -95,9 +95,10 @@ def test_events():
     assert build_event(payload("PostModelRequest", error="x", kind="background_compaction")) is None
     assert build_event(payload("SessionStart", source="compact")) is None
     # What a review asks its model has another thread, and a subagent says that it is one.
-    apart = {"thread_id": "another", "kind": "sampling", "status": "completed", "error": None}
-    assert build_event(payload("PreModelRequest", **apart))["event"] == "Apart"
-    assert build_event(payload("PostModelRequest", **apart))["event"] == "ApartAnswered"
+    apart = {"thread_id": "another", "kind": "sampling", "status": "completed", "error": None, "request_id": "r", "attempt_number": 2}
+    asked, answered = (build_event(payload(name, **apart)) for name in ("PreModelRequest", "PostModelRequest"))
+    assert (asked["event"], answered["event"]) == ("Apart", "ApartAnswered") and asked["id"] == answered["id"] == "r:2"
+    checked(asked)
     for own in ({"thread_id": SESSION}, {"agent_id": "sub"}, {"kind": "background_compaction"}):
         assert build_event(payload("PreModelRequest", **apart | own)) is None
         assert (build_event(payload("PostModelRequest", **apart | own)) or {}).get("event") in ("Resumed", None)
@@ -256,12 +257,13 @@ def test_a_review_ends_when_nothing_follows_its_last_answer(quiet, monkeypatch):
     hub, agent = quiet
     happens(hub, agent, "UserPromptSubmit")
     for follows in ("PreToolUse", "Apart"):  # however long the tool or the model takes
-        assert happens(hub, agent, "ApartAnswered") == WORKING
+        assert happens(hub, agent, "ApartAnswered", id=follows) == WORKING
         happens(hub, agent, follows, id="1")
         time.sleep(1)
         assert agent.state == WORKING
-    happens(hub, agent, "ApartAnswered")
+    happens(hub, agent, "ApartAnswered", id="2")
     happens(hub, agent, "SubagentStop", subagent="one")  # it has nothing to do with it
+    happens(hub, agent, "Apart", id="2")  # late
     time.sleep(1)
     assert agent.state == IDLE and agent.finished
     assert happens(hub, agent, "UserPromptSubmit") == WORKING

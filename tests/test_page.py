@@ -906,3 +906,22 @@ def test_the_terminals_can_be_read_aloud_when_something_does_it(page):
     it.until("agents.get('a').term.options.screenReaderMode")
     it.receive("added", agent=info("b"))
     assert it.js("agents.get('b').term.options.screenReaderMode") is True
+
+
+def test_an_agent_takes_the_big_place_with_the_keyboard(page):
+    it = page(info("a"), info("b"), info("c"))
+    it.js("panels.yours = true")
+    it.js("goTo('a')")
+    before = it.js(ORDER)
+    press = "void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }))"
+    it.js(press)
+    after = it.js(ORDER)
+    assert before[0] != "a" == after[0] and after[before.index("a")] == before[0] and it.shown("#reset")
+    it.js(press)
+    assert it.js(ORDER) == after
+    it = page(info("a"), info("b"), windows=26100)
+    it.js("goTo('a')")
+    it.js("panels.yours = true")
+    it.js("goTo('b')")
+    it.js(press.replace("metaKey: true", "ctrlKey: true, shiftKey: true"))
+    assert it.js(ORDER)[0] == "b" and it.shown("#reset")
