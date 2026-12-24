@@ -925,3 +925,12 @@ def test_an_agent_takes_the_big_place_with_the_keyboard(page):
     it.js("goTo('b')")
     it.js(press.replace("metaKey: true", "ctrlKey: true, shiftKey: true"))
     assert it.js(ORDER)[0] == "b" and it.shown("#reset")
+
+
+@pytest.mark.parametrize(("windows", "keys"), [(0, "metaKey: true"), (26100, "ctrlKey: true, shiftKey: true, code: 'KeyL'")])
+def test_the_keyboard_can_leave_the_terminal(page, windows, keys):
+    it = page(info("a"), info("b"), windows=windows)
+    it.js("goTo('a')")
+    assert it.js("document.activeElement.closest('.pane') === agents.get('a').box")
+    it.js(f"void document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'l', {keys}, bubbles: true }}))")
+    assert it.js("document.activeElement === agents.get('a').button")
