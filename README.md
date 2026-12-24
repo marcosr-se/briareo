@@ -12,7 +12,7 @@ It is for people who use coding agents in the terminal and want to have more tha
 - **It stops dangerous commands.** When an agent it watches wants to run something like `rm -rf ~` or `curl … | bash`, the agent waits and Briareo shows you the whole command until you press **Reject** or **Allow**.
 - **Do something else meanwhile.** You get a notification when an agent that it watches needs you or has finished.
 - **Any agent.** Briareo watches Claude Code, OpenCode and Codex. Any other opens too, always marked as **not watched**, because Briareo can't see or stop what it does.
-- **Private.** Briareo has no server and no account, and what it keeps stays on your computer. Each agent still talks to its own maker, as always.
+- **Private.** Briareo has no server and no account, and what it keeps stays on your computer. The only thing it asks the internet is whether there is a newer version, and you can turn that off. Each agent still talks to its own maker, as always.
 
 **It is a help, not a guarantee.** A command made to hide what it does can get past it. Read the [limits](#limits) before you trust it with something important.
 
@@ -66,9 +66,10 @@ You can also [build it yourself](#build-it-yourself).
 | **Not watched** | Briareo can't see or stop what this agent does |
 
 - **The card of a dangerous command** shows all of it, with the dangerous part marked and invisible characters written with their code. If it doesn't fit, **Allow** waits until you have scrolled to its end. If it is too long to be shown whole, you can only reject it. If you allow it, safe mode stays on, so it may still be stopped.
-- **Layout.** Drag the title of a panel onto another to swap them, or the space between them to change their size. With the keyboard, `⌘L` (`Ctrl+Shift+L` on Windows) and then `Tab` reach that space, and the arrows move it. **Reset layout** lets Briareo place them again, and **One** shows only the agent you are using. Click the name of an agent, above its terminal, to change it.
+- **Layout.** Drag the title of a panel onto another to swap them, or the space between them to change their size. With the keyboard, `⌘L` (`Ctrl+Shift+L` on Windows) and then `Tab` reach that space, and the arrows move it. **Reset layout** lets Briareo place them again, and **One** shows only the agent you are using. Briareo remembers how you left them, and an agent that you go back to returns to its place. Click the name of an agent, above its terminal, to change it.
 - **Activity.** With only one agent in sight, a panel lists each tool call of the watched agents. Risky commands that don't stop have there a short explanation of why they are risky. With several in sight, the last one is said in the title of its panel: click it to see the activity.
 - **−** takes an agent out of the way while it goes on working. Click it at the bottom left to bring it back, or **×** there to close it.
+- **Files.** Drop them on a terminal and it writes where they are, as if you had typed it. Nothing is sent until you press Enter.
 - **Closed agents** stay at the bottom left, also the next time you open Briareo. Click one to go on with its conversation. Nothing is resumed until you ask.
 - **Send to…** appears when you select text in a terminal, and takes it to another agent. You see all of it first. If Briareo doesn't watch that agent, or it is a Codex that isn't working, it leaves the text there and you press Enter. In programs that use the mouse, such as OpenCode, hold `⌥` to select (`Shift` on Windows).
 - **New terminal** opens your own shell. Briareo neither checks nor records what you do there. If you type the name of an agent, such as `claude`, that terminal becomes the agent until it ends, and it is watched if it can be.
@@ -158,7 +159,9 @@ Briareo keeps its files in `~/.local/state/briareo`, or `%LOCALAPPDATA%\Briareo`
 
 It never reads your credentials.
 
-**To update**, quit Briareo, move the old app to the Trash and install the new one in the same way. Don't copy it over the old one, or macOS may not open it. On Windows, quit it and put the new folder in place of the old one. What it keeps stays. Briareo doesn't look for new versions by itself: you can **Watch** this repository to know of them.
+**To update**, quit Briareo, move the old app to the Trash and install the new one in the same way. Don't copy it over the old one, or macOS may not open it. On Windows, quit it and put the new folder in place of the old one. What it keeps stays.
+
+**New versions.** When it opens and once a day, Briareo asks GitHub which version is the last, and tells you at the bottom left if yours is older. It never downloads or installs it. GitHub gets the address of your connection, as in any visit to a page, and that it is Briareo who asks. Turn it off in **Settings**: **Tell me about new versions**.
 
 **To uninstall**, move the app to the Trash and delete `~/.local/state/briareo` and `~/.cache/briareo`. On Windows, delete its folder and `%LOCALAPPDATA%\Briareo`. The isolated copies stay in your projects until you remove them, because your work may be in them.
 
