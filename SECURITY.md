@@ -15,7 +15,7 @@ This is a personal project of one person, so an answer can take some days. Only 
 - A command that the README says that stops the agent, and that runs without its card in a watched agent.
 - A command approved without you pressing **Allow**, or a card that shows something other than what runs.
 - Briareo saying that all is well about an agent that it no longer sees.
-- Something of a project that runs only because you open its folder with Claude Code or a terminal.
+- Something of a project that runs only because you open its folder with Claude Code, Codex or a terminal.
 - Another program, or another page, that uses the functions of the window.
 
 What the README already gives as a [limit](README.md#limits) is not a flaw, but if you have an idea to improve it, open an issue.

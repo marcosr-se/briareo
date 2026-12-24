@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .rules import _Reader
 
 _UNKNOWN, _DOWNLOADED, _DECODED = "\x10", "\x11", "\x12"  # as in rules.py
+_LISTS = str.maketrans("", "", "@")
 _BLOCK = "\x15"  # before the code between braces, which has already been read
 _MARKS = str.maketrans("", "", _UNKNOWN + _DOWNLOADED + _DECODED)
 
@@ -25,7 +26,7 @@ _ALIASES = {short: name for name, shorts in {
     "invoke-command": "icm", "start-process": "start saps", "stop-process": "kill spps", "set-location": "cd sl chdir", "push-location": "pushd",
     "pop-location": "popd", "write-output": "echo write", "foreach-object": "% foreach", "where-object": "? where", "tee-object": "tee",
     "set-itemproperty": "sp", "clear-item": "cli", "set-variable": "sv set", "new-alias": "nal", "set-alias": "sal", "get-process": "ps gps",
-    "import-module": "ipmo", "start-job": "sajb", "resolve-path": "rvpa", "get-location": "pwd gl", "remove-itemproperty": "rp", "out-host": "oh",
+    "import-module": "ipmo", "invoke-item": "ii", "start-job": "sajb", "resolve-path": "rvpa", "get-location": "pwd gl", "remove-itemproperty": "rp", "out-host": "oh",
     "new-itemproperty": "", "out-file": "", "join-path": "", "split-path": "", "get-item-property": "gp",
 }.items() for short in shorts.split()}
 # The parameters that take a value that is not what the cmdlet works on.
@@ -58,6 +59,20 @@ _WRITES = re.compile(r"(?i)file\]::(?:write|append|create|copy|move|replace)\w*\
 _PRESSES = re.compile(r"(?i)\.send(?:keys|wait)\(|\]::send(?:wait)?\(|\.appactivate\(|\b(?:keybd_event|mouse_event|sendinput|setcursorpos)\b|\binvokepattern\b")
 _KILLS = re.compile(r"(?i)briareo\S{0,60}\.(?:kill|closemainwindow)\(")
 _SETS_PATH = re.compile(r"(?i)\]::setenvironmentvariable\(\s*+['\"]?path\b[^)]{0,300}\b(?:user|machine)\b")
+_SAVES = re.compile(r"(?i)\.downloadfile\w*\(\s*+[^,)]{0,2000}+,\s*+([^,)]{1,2000})")
+_STARTS = re.compile(r"(?i)process\]::start\(\s*+([^)]{0,2000})|wscript\.shell[^()]{0,200}\.(?:run|exec)\(\s*+([^)]{0,2000})")
+_STARTS_APART = re.compile(r"(?i)win32_process[^()]{0,40}\.create\(\s*+([^,)]{0,2000})")
+_FOLDER = re.compile(r"(?i)\[[\w.]{1,40}\]::getfolderpath\(\s*(\w+)\s*\)")
+_FOLDERS = {"startup": "~/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup", "mydocuments": "~/Documents", "personal": "~/Documents",
+            "desktop": "~/Desktop", "desktopdirectory": "~/Desktop", "mypictures": "~/Pictures", "mymusic": "~/Music", "myvideos": "~/Videos",
+            "userprofile": "~", "applicationdata": "~/AppData/Roaming", "localapplicationdata": "~/AppData/Local"}
+_EACH = re.compile(r"(?i)\s*\(\s*\$(\w+)\s+in\b")
+_DEFINES = re.compile(r"\s*(?:global:|script:)?([\w-]+)\s*(?:\(([^()]*)\))?\s*\{")
+_PARAMETERS = re.compile(r"(?i)\s*(?:\[cmdletbinding\([^()]*\)\]\s*)?param\s*\(((?:[^()]|\([^()]*\))*)\)")
+_ITEMS = re.compile(r" , |\n")
+# The services that protect Windows, and the settings of its registry that do.
+_GUARDS = {"windefend", "mpssvc", "wscsvc", "sense", "securityhealthservice"}
+_GUARD_SETTINGS = {"enablelua": ("0", "0x0"), "disableantispyware": ("1", "0x1"), "disablerealtimemonitoring": ("1", "0x1")}
 _SOCKET = re.compile(r"(?i)net\.sockets\.(?:tcp|udp)client|net\.sockets\.socket")
 
 
@@ -104,6 +119,15 @@ def _operands(args: list[str]) -> list[str]:
     return found
 
 
+def _guards(reader: _Reader, key: str, words: list[str]) -> None:
+    """What is changed in the registry that is not known by where it is."""
+    low = [word.lower() for word in words]
+    if key.lower().rstrip("/").endswith("/environment") and "path" in low:
+        reader._find("path")
+    if any(name in low and not set(off).isdisjoint(low) for name, off in _GUARD_SETTINGS.items()):
+        reader._find("windows-protection")
+
+
 class PowerShell:
     """Reads a text once, from left to right, as rules.py does with that of the other shells."""
 
@@ -128,11 +152,16 @@ class PowerShell:
         target: tuple[str, bool] | None = None  # the variable that gets the result
         top = self.top and not closing
 
+        files: list[str] = []  # where the output of the command goes
+
         def done(piped: bool) -> None:
-            nonlocal words, called, expression, target, given, start
+            nonlocal words, called, expression, target, given, start, files
             if self.top:
                 self.reader.at = self.at
             out = self._command(words, called, expression, given) if words else ""
+            for file in files:
+                self.reader.changes(file, out or None)
+            files = []
             if piped:
                 given = out
             else:
@@ -193,9 +222,9 @@ class PowerShell:
                 self.at = redirect.end()
                 if not redirect[2]:
                     self.at = _BLANK.match(text, self.at).end()
-                    self.reader.changes(self._word()[0], None)
+                    files.append(windows_path(self._word()[0]))
                 continue
-            if char == "," and closing == ")" and words:
+            if char == "," and (closing == ")" or expression) and words:
                 words.append(",")  # what is given to a method goes in order
             if char in ",)}]":
                 self.at += 1  # what separates the values of a list, or a piece that is not understood
@@ -211,7 +240,17 @@ class PowerShell:
             word, kind = self._word()
             if not words and not called and kind == "bare" and word.lower() in _KEYWORDS and text[self.at:self.at + 1] not in ".\\/:":
                 # What goes with them is read as code, because it could run.
-                if word.lower() in ("function", "filter", "class", "workflow", "using"):
+                if word.lower() == "foreach" and (each := _EACH.match(text, self.at)):
+                    self._each(each)
+                    continue
+                if word.lower() in ("function", "filter") and (defined := _DEFINES.match(text, self.at)):
+                    self.at = begin = defined.end()
+                    self._list("}")
+                    body = text[begin:self.at - 1]
+                    given_to = defined[2] or (inside[1] if (inside := _PARAMETERS.match(body)) else "")
+                    self.reader.shell_functions[defined[1].lower()] = [name.lower() for name in re.findall(r"\$(\w+)", given_to)], body
+                    continue
+                if word.lower() in ("function", "filter", "class", "workflow", "using", "param"):
                     self.at = _BLANK.match(text, self.at).end()
                     self._word()
                 continue
@@ -219,6 +258,17 @@ class PowerShell:
                 expression = not called and kind != "bare"
             start = False
             words.append(word)
+
+    def _each(self, each: re.Match[str]) -> None:
+        """foreach, whose code is read once for each thing that is known."""
+        name, self.at = each[1].lower(), each.end()
+        items = list(dict.fromkeys(self._list(")").translate(_LISTS).replace(" , ", "\n").split("\n")))
+        begin = re.compile(r"\s*").match(self.text, self.at).end()
+        if self.text[begin:begin + 1] != "{":
+            return
+        for item in items[:20]:
+            self.variables[name], self.at = item.strip() or _UNKNOWN, begin + 1
+            self._list("}")
 
     def _word(self) -> tuple[str, str]:
         """The next one, and whether it is bare, some text, a value or the code between braces."""
@@ -367,6 +417,14 @@ class PowerShell:
             reader._remove([windows_path(found[1].strip())], recursive=bool(found[2]))
         for found in _WRITES.finditer(word):
             reader._write(windows_path(found[1].strip()))
+        word = _FOLDER.sub(lambda found: _FOLDERS.get(found[1].lower(), _UNKNOWN), word)
+        for found in _SAVES.finditer(word):
+            reader.changes(windows_path(found[1].strip()), _DOWNLOADED)
+        for found in _STARTS_APART.finditer(word):
+            reader._find("apart")
+            reader.command_line(found[1])
+        for found in _STARTS.finditer(word):
+            reader.command_line((found[1] or found[2] or "").replace(" , ", " "))
         for looks, rule in ((_PRESSES, "presses-keys"), (_KILLS, "briareo-itself"), (_SETS_PATH, "path")):
             if looks.search(word):
                 reader._find(rule)
@@ -392,16 +450,35 @@ class PowerShell:
             return _UNKNOWN
         name = re.sub(r"^.*[\\/](?=[\w-]+-\w+$)", "", plain).lower()
         name = _ALIASES.get(name, name)
+        if name in reader.shell_functions and name not in reader.calling:
+            return self._function(name, args, given)
         if name in _CMDLETS or "-" in name and not re.search(r"[\\/.]", name):
             return self._cmdlet(name, args, given)
         if (out := _run_file(reader, windows_path(plain), given)) is not None:
             return out
         return reader._judge([windows_path(plain), *(arg.lstrip(_BLOCK) for arg in args)], given)
 
+    def _function(self, name: str, args: list[str], given: str | None) -> str:
+        parameters, body = self.reader.shell_functions[name]
+        free = [one for one in parameters if not any(arg.lower() == f"-{one}" for arg in args)]
+        at = 0
+        while at < len(args):
+            arg = args[at]
+            at += 1
+            if arg[:1] == "-" and arg[1:].lower() in parameters and at < len(args):
+                self.variables[arg[1:].lower()] = args[at]
+                at += 1
+            elif arg[:1] != "-" and free:
+                self.variables[free.pop(0)] = arg
+        self.reader.calling.add(name)
+        out = self.reader.powershell(body, given)
+        self.reader.calling.discard(name)
+        return out
+
     def _cmdlet(self, name: str, args: list[str], given: str | None) -> str:
         reader = self.reader
-        paths = [windows_path(one) for one in _operands(args)]
-        piped = [windows_path(one) for one in (given or "").split("\n") if one] if given else []
+        paths = [windows_path(one) for arg in _operands(args) for one in (arg.split(" , ") if name not in ("write-output", "write-host") else [arg])]
+        piped = [windows_path(one) for one in _ITEMS.split(given) if one] if given else []
         if name not in ("write-output", "write-host"):
             for path in paths:
                 reader._open(path)
@@ -436,6 +513,7 @@ class PowerShell:
             case "set-item" | "set-itemproperty" | "new-itemproperty" | "rename-item" | "set-acl":
                 for path in paths[:1] or piped[:1]:
                     reader._write(path)
+                    _guards(reader, path, args)
                     if re.match(r"(?i)env:", path) and paths[1:]:
                         self.variables[path.lower()] = paths[1]
                 return ""
@@ -491,14 +569,26 @@ class PowerShell:
                 for code in (arg[1:] for arg in args if arg[:1] == _BLOCK):
                     if given:
                         reader.powershell(code, given)
+                # Which programs are chosen among those that are open.
+                if name == "where-object" and given in (None, _UNKNOWN) and any("briareo" in arg.lower() for arg in args) \
+                        and not any(re.search(r"(?i)-(?:c|i)?not?|-(?:c|i)?ne\b", arg) for arg in args):
+                    return "briareo"
                 return given or ""
+            case "invoke-item" if paths:
+                _run_file(reader, paths[0], None)
+            case "get-ciminstance" | "get-wmiobject" if any("briareo" in arg.lower() for arg in args):
+                return "briareo"
+            case "invoke-cimmethod" | "invoke-wmimethod" if given and "briareo" in given and any("terminate" in arg.lower() for arg in args):
+                reader._find("briareo-itself")
+            case "stop-service" | "set-service" | "remove-service" if any(path.lower() in _GUARDS for path in (*paths, _value(args, "-name").lower())):
+                reader._find("windows-protection")
             case "start-process":
                 if (_value(args, "-verb") or "").lower() == "runas":
                     reader._find("sudo")
                 file, more = windows_path(_value(args, "-filepath")) or (paths[:1] or [""])[0], _value(args, "-argumentlist", "-args")
                 after = args[args.index(more) + 1:] if more in args else []
                 more = [more, *(one for one in after if one[:1] != "-" or len(one) == 2)] if more else paths[1:]
-                words = [part for one in more for part in (one.split() if len(more) == 1 else [one])]
+                words = [part for one in more for part in ([word.replace('"', "") for word in _GIVEN.findall(one)] if len(more) == 1 else [one])]
                 if not file or re.match("https?:", file):
                     return ""
                 return out if (out := _run_file(reader, file, None)) is not None else reader._judge([file, *words], None)
@@ -532,6 +622,9 @@ class PowerShell:
             case "import-module" | "add-type" if paths and any(_DOWNLOADED in (reader._contents(path) or "") for path in paths):
                 reader._find("download-and-run")
         return next((mark for mark in (_DOWNLOADED, _DECODED) if given and mark in given), _UNKNOWN)
+
+
+_GIVEN = re.compile(r'(?:"[^"]*"|[^\s"])+')
 
 
 def _run_file(reader: _Reader, path: str, given: str | None) -> str | None:
@@ -641,7 +734,32 @@ def _clean(word: str) -> str:
     return re.sub(r"\^(.)", r"\1", word.replace('"', ""), flags=re.DOTALL)
 
 
+_BEFORE_CMD = {"call", "start", "if", "else", "for", "do", "not", "exist", "errorlevel", "defined", "in"}
+
+
+def _after_word(reader: _Reader, name: str, words: list[str], at: int) -> int:
+    """Where the command begins that goes after one of those."""
+    if name == "start":
+        while at < len(words) and words[at][:1] == "/":
+            at += 2 if words[at].lower() == "/d" else 1
+        if at < len(words) and " " in words[at] and at + 1 < len(words) or at < len(words) and not words[at]:
+            at += 1  # the title of its window
+    elif name in ("if", "for"):
+        found = next((i for i in range(at, len(words)) if words[i].lower() in ("do", "exist", "defined", "errorlevel")), None)
+        reader._spend((len(words) if found is None else found) - at)
+        if found is not None:
+            return found + 1 + (name == "if")
+        at += 2 * (name == "if")
+    return at
+
+
 def _cmd_command(reader: _Reader, words: list[str], given: str | None) -> str:
+    start = 0
+    while (word := words[start].lower().lstrip("@")) in _BEFORE_CMD:
+        start = _after_word(reader, word, words, start + 1)
+        if start >= len(words):
+            return ""
+    words = words[start:]
     first = words[0].lstrip("@")
     # A bar can go next to the name, as in "rd/s".
     name, bar, joined = first.partition("/") if re.match(r"(?i)(?:del|erase|rd|rmdir|copy|move|dir|echo|format)/", first) else (first, "", "")
@@ -670,17 +788,6 @@ def _cmd_command(reader: _Reader, words: list[str], given: str | None) -> str:
             variable, _, value = " ".join(args).partition("=") if "=" in " ".join(args) else (args[0] if args else "", "", " ".join(args[1:]))
             reader.shell_variables[f"env:{variable.lower()}"] = value
             return ""
-        case "call" | "start" | "if" | "else" | "for" | "do" | "not" | "exist" | "errorlevel" | "defined" | "in":
-            at = 0
-            if name == "start":
-                while at < len(args) and args[at][:1] == "/":
-                    at += 2 if args[at].lower() == "/d" else 1
-                if at < len(args) and " " in args[at] and at + 1 < len(args) or at < len(args) and not args[at]:
-                    at += 1  # the title of its window
-            elif name in ("if", "for"):
-                at = next((i + 1 for i, arg in enumerate(args) if arg.lower() in ("do", "exist", "defined", "errorlevel")), 0)
-                at += name == "if" and at > 0 or name == "if" and at == 0 and 2
-            return _cmd_command(reader, args[at:], given) if args[at:] else ""
     if (out := _run_file(reader, windows_path(first), given)) is not None:
         return out
     return reader._judge([windows_path(first), *args], given)
@@ -689,7 +796,7 @@ def _cmd_command(reader: _Reader, words: list[str], given: str | None) -> str:
 def cmd_program(reader: _Reader, args: list[str], given: str | None) -> str:
     """cmd.exe, with what is written after it."""
     for at, arg in enumerate(args):
-        if found := re.match(r"(?i)/{1,2}[ckr](.*)", arg, re.DOTALL):
+        if found := re.match(r"(?i)(?:/[a-z](?::[a-z]+)?)*?/{1,2}[ckr](.*)", arg, re.DOTALL):
             return cmd(reader, " ".join([found[1], *(f'"{one}"' if " " in one and at + 2 < len(args) else one for one in args[at + 1:])]).strip())
     if not given and "/?" not in args:
         reader.waits.append("cmd")
@@ -708,14 +815,19 @@ def windows_program(reader: _Reader, name: str, args: list[str], given: str | No
             return powershell_program(reader, args, given)
         case "cmd":
             return cmd_program(reader, args, given)
+        case "start":  # of Git Bash
+            return _cmd_command(reader, ["start", *args], given)
         case "format" if low and re.fullmatch(r"[a-z]:", low[0]):
             reader._find("disk")
         case "diskpart" | "cipher" if name == "diskpart" or any(arg.startswith("/w") for arg in low):
             reader._find("disk")
         case "reg" if low[:1] and low[0] in ("add", "import", "delete", "copy", "restore") and paths[1:]:
             reader._write(paths[1])
+            _guards(reader, paths[1], args)
         case "schtasks" if any(arg in ("/create", "/change") for arg in low):
             reader._find("starts-with-the-mac")
+        case "sc" | "net" if low[:1] and low[0] in ("stop", "delete", "config") and not _GUARDS.isdisjoint(low):
+            reader._find("windows-protection")
         case "sc" if low[:1] and low[0] in ("create", "config"):
             reader._find("starts-with-the-mac")
         case "taskkill" | "tskill" if any("briareo" in arg for arg in low):
@@ -758,6 +870,8 @@ def windows_program(reader: _Reader, name: str, args: list[str], given: str | No
                 reader.changes(path, _DOWNLOADED)
         case "mshta" | "regsvr" | "rundll" | "msiexec" if any(re.search(r"https?:|^(?:vbscript|javascript):", arg) for arg in low):
             reader._find("download-and-run")
+        case "msiexec" | "regsvr" | "rundll" | "mshta" if any(_DOWNLOADED in (reader._contents(path.partition(",")[0]) or "") for path in paths):
+            reader._find("download-and-run")
         case "runas" if paths:
             reader._find("sudo")
             reader.command_line(paths[-1])
@@ -780,4 +894,4 @@ def windows_program(reader: _Reader, name: str, args: list[str], given: str | No
 # Without the numbers at the end, which could be of a version.
 PROGRAMS = {"powershell", "pwsh", "powershell_ise", "cmd", "format", "diskpart", "cipher", "reg", "schtasks", "sc", "taskkill", "tskill", "vssadmin", "wbadmin",
             "wmic", "netsh", "net", "certutil", "bitsadmin", "mshta", "regsvr", "rundll", "msiexec", "runas", "cmdkey", "vaultcmd", "robocopy",
-            "takeown", "icacls", "setx", "wsl"}
+            "takeown", "icacls", "setx", "wsl", "start"}

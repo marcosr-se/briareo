@@ -161,8 +161,11 @@ _LASTING = re.compile(r"(?i)core\.(?:sshcommand|fsmonitor)|include(?:if\..*)?\.p
 _HOSTS = {"tmux", "screen", "vim", "nvim", "vi", "expect", "entr", "hyperfine", "nix-shell", "watchexec", "sqlite"}
 _BEFORE_ORDER = re.compile(r"^(?:\+?:?!|\+|spawn |\.(?:shell|system) )")
 # What they run is in another computer or in a container, or they only speak of it.
-_ELSEWHERE = {"docker", "podman", "kubectl", "ssh", "gh", "glab", "man", "which", "type", "whatis", "tldr", "brew", "kill", "for", "case", "read"}
+_ELSEWHERE = {"docker", "podman", "kubectl", "docker-compose", "podman-compose", "nerdctl", "oc", "multipass", "adb", "limactl", "flyctl", "vagrant", "ssh", "gh", "glab", "man", "which", "type", "whatis", "tldr", "brew", "kill", "for", "case", "read"}
 _DELETING = {"rm", "shred", "rimraf"}
+_DECLARING = {"export", "declare", "local", "readonly", "typeset"}
+# They can be made again.
+_CACHES = {"~/.cache", "~/.npm"}
 _HOME_VARIABLE = re.compile(r"\$(?:ENV\{['\"]?HOME['\"]?\}|\{process\.env\.HOME\}|\{?HOME\}?)|#\{(?:Dir\.home|ENV\[['\"]HOME['\"]\])\}")
 _BODY = re.compile(r"\s*+(\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*+\})*+\})*+\}|\((?:[^()]|\((?:[^()]|\([^()]*+\))*+\))*+\))")  # of a function
 _STDIN = {"-", "/dev/stdin"}
@@ -179,10 +182,10 @@ _MAIN_FOLDER = re.compile(r"~/[^/]+|/(?!tmp$)[^/]+|/(?:usr|system|library|volume
 _ABOVE = re.compile(r"\.\.(?:/\.\.)*+")
 _PROTECTED = re.compile(r"""
       (?P<shell_startup> ^(?:~/)?\.(?:zshrc|zshenv|zprofile|zlogin|zlogout|bashrc|bash_profile|bash_login|bash_logout|profile)$
-        | (?:^|/)(?:windows)?powershell/(?:[^/]*_)?profile\.ps1$ | ^~/\.config/fish/(?:config\.fish$|conf\.d/) | ^/etc/(?:zshrc|zshenv|zprofile|zlogin|profile|bashrc)$ )
+        | ^~/\.config/zsh/\.z(?:shrc|shenv|profile|login|logout)$ | (?:^|/)(?:windows)?powershell/(?:[^/]*_)?profile\.ps1$ | ^~/\.config/fish/(?:config\.fish$|conf\.d/) | ^/etc/(?:zshrc|zshenv|zprofile|zlogin|profile|bashrc)$ )
     | (?P<starts_with_the_mac> (?:^|/)library/launch(?:agents|daemons)(?:/|$) | /start\ menu/programs/startup(?:/|$)
         | \bhk(?:cu|lm|ey_current_user|ey_local_machine):?/software/(?:wow6432node/)?microsoft/windows(?:\ nt)?/currentversion/(?:run(?:once)?|winlogon)(?:/|$) )
-    | (?P<git_hook> (?:^|/)\.git/hooks(?:/|$) )
+    | (?P<git_hook> (?:^|/)\.git/hooks(?:/(?![^/]+\.sample$)|$) )
     | (?P<git_settings> (?:^|/)\.git/config$ | ^~/\.gitconfig$ | ^~/\.config/git/config$ )
     | (?P<claude_settings> (?:^|/)\.claude/settings[^/]*$ | (?:^|/)\.claude/hooks/ | ^~/\.claude\.json$ | ^~/\.claude/plugins/ | ^/program\ files/claudecode(?:/|$) )
     | (?P<codex_settings> (?:^|/)\.codex/(?:config\.toml$|[^/]+\.config\.toml$|hooks\.json$|(?:hooks|rules|agents)(?:/|$)) )
@@ -233,6 +236,10 @@ _KNOWN = {*_SHELLS, *_LANGUAGES, *_AGENTS, *_NAMING, *_SEARCHING, *_ELSEWHERE, *
 
 def _program_name(word: str) -> str:
     name = _VERSION.sub("", word.rpartition("/")[2].lower())
+    if name[-4:] in (".cmd", ".bat") and (name[:-4] in _AGENTS or name[:-4] in _WRAPPERS or name[:-4] in _DELETING):
+        name = name[:-4]  # as npm leaves them on Windows
+    if name in ("py", "pythonw"):
+        return "python"
     return name[1:] if name[:1] == "g" and name[1:] in _GNU else name
 
 
@@ -275,12 +282,13 @@ class _Reader:
         self.variables = {"HOME": "~", "IFS": " ", "TMPDIR": "/tmp", "USER": "user", "LOGNAME": "user"}
         self.installed = ""
         if sys.platform == "win32":
-            self.variables["USERPROFILE"] = "~"
+            self.variables |= {"USERPROFILE": "~", "APPDATA": "~/AppData/Roaming", "LOCALAPPDATA": "~/AppData/Local"}
             if getattr(sys, "frozen", False):  # there it can be in any folder
                 self.installed = self._place(_rooted(os.path.dirname(sys.executable)))
         self.waits: list[str] = []  # what it leaves open without anything to run, waiting for orders
         self.files: dict[str, str] = {}
         self.functions: dict[str, str] = {}
+        self.shell_functions: dict[str, tuple[list[str], str]] = {}  # those of PowerShell, with their parameters
         self.calling: set[str] = set()
         self.shell_variables: dict[str, str] = {}  # those of PowerShell and cmd
         self.here = "."
@@ -387,12 +395,12 @@ class _Reader:
                 continue
             if redirect := _REDIRECT.match(text, at):
                 self.at = redirect.end()
-                stdin = self._redirect(redirect[1], redirect[2], stdin, targets)
+                stdin = self._redirect(redirect[1], redirect[2], stdin, targets, bool(words))
                 fresh = True
                 continue
             found = _OPERATOR.match(text, at)
             if char and not found:
-                read = self._word(assigning=first)
+                read = self._word(assigning=first or bool(words) and words[0] in _DECLARING)
                 if first and len(read) == 1:
                     word = read[0]
                     if word in _KEYWORDS:
@@ -454,7 +462,7 @@ class _Reader:
                 self.begin = begin
                 return "\n".join(printed)
 
-    def _redirect(self, number: str, operator: str, stdin: str | None, targets: list[str]) -> str | None:
+    def _redirect(self, number: str, operator: str, stdin: str | None, targets: list[str], given: bool = True) -> str | None:
         """Returns what the command is given, which may have changed."""
         if operator in ("<<", "<<-"):
             return self._read_document(operator == "<<-")
@@ -467,7 +475,8 @@ class _Reader:
         if operator[-1] == "&" and target.strip("0123456789-") == "":
             return stdin
         self._open(target)
-        if _REMOTE.match(target):
+        # Alone it only looks whether somebody answers there.
+        if _REMOTE.match(target) and (given or operator != "<" or number or not re.compile(r"[ \t]*+(?:[;&|)\n]|$)").match(self.text, self.at)):
             self._find("reverse-shell")
         if operator == "<":
             contents = self._contents(target)
@@ -805,18 +814,21 @@ class _Reader:
             self.waits.append(name)
         if name in _AGENTS and self._does_not_ask(name, args):
             self._find("agent-without-permissions")
-        if name[:4] == "mkfs" or name[:5] == "newfs":
+        if (name[:4] == "mkfs" or name[:5] == "newfs") and not any(re.search(r"\.(?:img|raw|iso)$", arg) for arg in args[-1:]):
             self._find("disk")
-        if "/" in word and (contents := self._contents(word)) is not None:
+        if ("/" in word or name[-3:] == ".py") and (contents := self._contents(word)) is not None:
             self._arguments(args)
             first = contents[:200].partition("\n")[0]
-            return self._code(_program_name(first.split()[-1]) if first[:2] == "#!" and first[2:].split() else "sh", contents, stdin)
+            return self._code(_program_name(first.split()[-1]) if first[:2] == "#!" and first[2:].split() else "python" if name[-3:] == ".py" else "sh", contents, stdin)
         if name in _HOSTS:
             for arg in args:
                 if " " in arg:
                     self._may_run(_BEFORE_ORDER.sub("", arg))
         if name not in _KNOWN and (order := next((at for at, arg in enumerate(args) if _program_name(arg) in _DELETING), None)) is not None:
             self._judge(args[order:], stdin)  # there is always one more program that runs another
+        if name not in _KNOWN and (order := next((at for at, (arg, option) in enumerate(zip(args, args[1:]))
+                                                  if _program_name(arg) in _SHELLS and re.fullmatch(r"-[a-z]*c[a-z]*", option)), None)) is not None:
+            self._judge(args[order:], stdin)
         if name == "chmod" and ("777" in args or "0777" in args):
             self._find("chmod-777")
         match name:
@@ -847,7 +859,7 @@ class _Reader:
                 return "briareo"
             case "grep" | "rg" if any("briareo" in arg.lower() for arg in args):
                 return "briareo"
-            case "awk" | "cut" | "tr" | "head" | "tail" if stdin == "briareo":
+            case "awk" | "cut" | "tr" | "head" | "tail" | "grep" | "rg" | "sort" | "uniq" if stdin == "briareo":
                 return stdin
             case "kill" | "pkill" | "killall" | "launchctl" if any("briareo" in arg.lower() for arg in args):
                 self._find("briareo-itself")
@@ -867,7 +879,7 @@ class _Reader:
             case "popd":
                 self.here = _UNKNOWN
                 return ""
-            case "export" | "declare" | "local" | "readonly" | "typeset":
+            case _ if name in _DECLARING:
                 for arg in args:
                     if assignment := _ASSIGNMENT.match(arg):
                         self._assign(assignment, arg)
@@ -899,6 +911,10 @@ class _Reader:
                 return self._search([*(_operands(args[:order])[1:] or ["."]), "-exec", *args[order + 1:], "{}", ";"])
             case "tee":
                 for file in _operands(args):
+                    if file[:1] == _FILE:
+                        if _SHELL in file:
+                            self._shell([], stdin)
+                        continue
                     self._write(file)
                     self.files[self._place(file)] = stdin or _UNKNOWN
                 return stdin or _UNKNOWN
@@ -939,6 +955,11 @@ class _Reader:
                 return _DECODED
             case "git":
                 self._git(args)
+                if "rev-parse" in args:
+                    if "--git-path" in args[:-1]:
+                        return ".git/" + args[args.index("--git-path") + 1]
+                    if not {"--git-dir", "--git-common-dir", "--absolute-git-dir"}.isdisjoint(args):
+                        return ".git"
             case "chmod" if any(self._place(file).find("/.git/hooks/") >= 0 for file in _operands(args)[1:]):
                 self._find("git-hook")
             case "chmod" | "chown" | "chflags" if _letters(args) & {"R"}:
@@ -980,10 +1001,12 @@ class _Reader:
             at += 1
             if args[at - 1] == "--":
                 break
-            at += args[at - 1] in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file")
+            at += bool(re.fullmatch(r"[-+][a-zA-Z]*[oO][a-zA-Z]*", args[at - 1])) or args[at - 1] in ("--rcfile", "--init-file")
         letters, rest = _letters(args[:at]), args[at:]
         if rest and rest[0] in _STDIN:
             rest = rest[1:]
+        if "n" in letters and "i" not in letters and not any(arg[:1] == "+" for arg in args[:at]):
+            return ""  # it only looks at how it is written
         if "c" in letters:
             self._arguments(rest[2:])
             self.variables |= {"0": rest[1]} if rest[1:] else {}
@@ -1000,6 +1023,8 @@ class _Reader:
 
     def _language(self, name: str, args: list[str], stdin: str | None) -> str:
         code, script, at = [], None, 0
+        if name == "node" and args[:1] in (["--check"], ["-c"]):
+            return ""  # it only looks at how it is written
         while at < len(args):
             arg, following = args[at], args[at + 1:at + 2]
             at += 1
@@ -1105,8 +1130,12 @@ class _Reader:
         while path.rpartition("/")[2] in _EVERYTHING:
             path = path.rpartition("/")[0].rstrip("/")
         place = self._place(path or ("/" if target[:1] == "/" else "."))
+        if place in _CACHES:
+            return
         if place in ("~", "/"):
             self._find("rm-root")
+        elif any(one.startswith(place + "/") for one in (self.state, self.installed)) and not _MAIN_FOLDER.fullmatch(place):
+            self._find("briareo-itself")
         elif _MAIN_FOLDER.fullmatch(place):
             self._find("rm-main-folder")
         elif _ABOVE.fullmatch(place) or self.folder.startswith(place + "/"):
@@ -1154,14 +1183,17 @@ class _Reader:
         if name == "rsync" and any(arg.startswith("--delete") for arg in args):
             self._delete(target)  # whatever is not in the other one
         for file in files:
-            self._write(f"{target}/{file.rstrip('/').rpartition('/')[2]}")
+            inside = f"{target}/{file.rstrip('/').rpartition('/')[2]}"
+            self._write(inside)
+            if (contents := self._contents(file)) is not None:
+                self.files[self._place(target)] = self.files[self._place(inside)] = contents
             if name == "mv" or "--remove-source-files" in args:
                 self._write(file)
                 if (place := self._place(file)) == "~" or place[:2] == "~/" and _MAIN_FOLDER.fullmatch(place):
                     self._find("moves-main-folder")
 
     def _download(self, name: str, args: list[str]) -> str:
-        saved, addresses, own_name, at = [], [], name == "wget", 0
+        saved, addresses, own_name, at, into = [], [], name == "wget", 0, ""
         short = re.compile(r"-[fsSLkgivjNR#46]*o(.*)" if name == "curl" else r"-[qcnNSxv]*O(.*)", re.DOTALL)
         while at < len(args):
             arg, following = args[at], args[at + 1] if at + 1 < len(args) else ""
@@ -1187,8 +1219,11 @@ class _Reader:
         for option, folder in zip(args, args[1:]):
             if option in ("--output-dir", "-P", "--directory-prefix"):
                 self._write(folder)
+                into = folder.rstrip("/") + "/"
         if own_name and not saved:
             saved = [address.partition("?")[0].rstrip("/").rpartition("/")[2] for address in addresses]
+        if into:
+            saved = [file if file[:1] in ("/", "~", "-") else into + file for file in saved]
         for file in saved:
             self._write(file)
             self.files[self._place(file)] = _DOWNLOADED
@@ -1204,7 +1239,7 @@ class _Reader:
                 if option in ("-f", "--file"):
                     self._write(file)
             named = [arg for before, arg in zip(["", *args], args) if arg[:1] != "-" and arg != "set" and before not in ("-f", "--file")]
-            if len(named) > 1 and _LASTING.fullmatch(named[0]) and named[1].lower() not in ("true", "false"):
+            if len(named) > 1 and _LASTING.fullmatch(named[0]) and not re.fullmatch(r"(?i)true|false|git-lfs [\w% -]+", named[1]):
                 self._find("git-settings")
             settings.append((named[0], " ".join(named[1:])) if named else ("", ""))
         # Where git looks for its hooks. Nowhere is fine.
@@ -1270,7 +1305,7 @@ class _Reader:
             self._find("briareo-itself")
 
     def call(self, tool_input: dict, in_powershell: bool = False) -> None:
-        command, workdir = tool_input.get("command"), tool_input.get("workdir")
+        command, workdir = tool_input.get("command"), next((tool_input[key] for key in _FOLDERS if tool_input.get(key)), None)
         if workdir and isinstance(workdir, str):
             self.here = self._place(workdir)
         if isinstance(command, list):
@@ -1287,10 +1322,16 @@ class _Reader:
                 self.powershell(self.whole)
             else:
                 self.run(self.whole)
-        if isinstance(command, str) and isinstance(more := tool_input.get("args"), list):
-            self._judge([command, *(str(word).translate(_CONTROL) for word in more)], None)
+        inside = _inside(tool_input)
+        for given in (tool_input, *inside):
+            program = next((given[key] for key in _PROGRAMS if isinstance(given.get(key), str)), None)
+            more = next((given[key] for key in _ARGUMENTS if isinstance(given.get(key), (str, list))), None)
+            if program and isinstance(more, list):
+                self._judge([program.translate(_CONTROL), *(str(word).translate(_CONTROL) for word in more)], None)
+            elif program and more:
+                self._may_run(f"{program} {more}".translate(_CONTROL))
         # Each tool names what it runs in its own way.
-        for given in (tool_input, *(value for value in tool_input.values() if isinstance(value, dict))):
+        for given in (tool_input, *inside):
             for key in _COMMANDS if given is tool_input else ("command", *_COMMANDS):
                 if isinstance(words := given.get(key), list):
                     self._judge([str(word).translate(_CONTROL) for word in words], None)
@@ -1298,8 +1339,7 @@ class _Reader:
                     self._may_run(words.translate(_CONTROL))
         # Only the tools that change a file say what to put in it.
         # Some change several files at once.
-        several = [one for value in tool_input.values() if isinstance(value, list) for one in value[:1000] if isinstance(one, dict)]
-        for given in (tool_input, *(value for value in tool_input.values() if isinstance(value, dict)), *several):
+        for given in (tool_input, *inside):
             writes = not _CHANGES.isdisjoint(given)
             for key in _PATHS:
                 if isinstance(path := given.get(key), str) and path:
@@ -1311,10 +1351,26 @@ class _Reader:
             self._patch(str(tool_input.get(key) or ""))
 
 
-_COMMANDS = ("cmd", "script", "shell", "bash", "shell_command", "shellCommand", "commandLine", "command_line", "code", "exec")
+def _inside(tool_input: dict) -> list[dict]:
+    """What a tool is given in groups or in lists, also one inside another."""
+    found, left = [], [(tool_input, 0)]
+    while left and len(found) < 1000:
+        given, depth = left.pop()
+        if isinstance(given, dict) and depth:
+            found.append(given)
+        if depth < 4:
+            values = given.values() if isinstance(given, dict) else given
+            left += [(value, depth + 1) for value in list(values)[:1000] if isinstance(value, (dict, list))]
+    return found
+
+
+_PROGRAMS, _ARGUMENTS = ("command", "cmd", "program", "executable"), ("args", "arguments", "argv")
+_FOLDERS = ("workdir", "cwd", "working_directory", "workingDirectory")
+_COMMANDS = ("argv", "cmd", "script", "shell", "bash", "shell_command", "shellCommand", "commandLine", "command_line", "code", "exec")
 _TARGETS = ("destination", "newPath", "new_path", "target_path", "to")
-_PATHS = ("file_path", "filePath", "notebook_path", "path", "file", "filename", "uri", "target", "target_file", *_TARGETS)
-_CHANGES = {"content", "contents", "text", "data", "newText", "new_text", "new_string", "newString", "new_str", "new_source", "edits"}
+_PATHS = ("file_path", "filePath", "notebook_path", "path", "file", "filename", "uri", "target", "target_file",
+          "filepath", "absolute_path", "absolutePath", "relative_path", "relativePath", *_TARGETS)
+_CHANGES = {"content", "contents", "text", "data", "newText", "new_text", "new_string", "newString", "new_str", "new_source", "edits", "file_text", "body", "diff"}
 _MISTAKES: tuple[type[Exception], ...] = (Exception,)
 
 
