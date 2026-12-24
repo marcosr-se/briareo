@@ -243,6 +243,15 @@ def _program_name(word: str) -> str:
     return name[1:] if name[:1] == "g" and name[1:] in _GNU else name
 
 
+def _agent_setting(name: str, args: list[str]) -> str:
+    """The rule for changing the settings of an agent with its own command: what it will run later, or what it may do."""
+    rule = next((rule for start, rule in (("claude", "claude-settings"), ("codex", "codex-settings"), ("opencode", "opencode-settings")) if name.startswith(start)), "")
+    words = _operands(args)[:3]
+    changes = words[:1] in (["mcp"], ["plugin"], ["plugins"]) and words[1:2] and re.match(r"add|install|i$|enable", words[1]) \
+        or words[:2] in (["config", "set"], ["config", "add"], ["plugin", "marketplace"], ["features", "enable"], ["features", "disable"])
+    return rule if changes else ""
+
+
 def _operands(args: list[str]) -> list[str]:
     end = args.index("--") if "--" in args else len(args)
     return [arg for arg in args[:end] if arg[:1] != "-"] + args[end + 1:]
@@ -395,7 +404,7 @@ class _Reader:
                 continue
             if redirect := _REDIRECT.match(text, at):
                 self.at = redirect.end()
-                stdin = self._redirect(redirect[1], redirect[2], stdin, targets, bool(words))
+                stdin = self._redirect(redirect[1], redirect[2], stdin, targets, words not in ([], ["echo"], [":"]))
                 fresh = True
                 continue
             found = _OPERATOR.match(text, at)
@@ -476,7 +485,7 @@ class _Reader:
             return stdin
         self._open(target)
         # Alone it only looks whether somebody answers there.
-        if _REMOTE.match(target) and (given or operator != "<" or number or not re.compile(r"[ \t]*+(?:[;&|)\n]|$)").match(self.text, self.at)):
+        if _REMOTE.match(target) and (given or operator not in ("<", ">") or number or not re.compile(r"[ \t]*+(?:[;&|)\n]|$)").match(self.text, self.at)):
             self._find("reverse-shell")
         if operator == "<":
             contents = self._contents(target)
@@ -812,6 +821,8 @@ class _Reader:
             return self._language(name, args, stdin)
         if name in _CONSOLES and stdin is None and not _operands(args) and _ONLY_SAYS.isdisjoint(args):
             self.waits.append(name)
+        if name in _AGENTS and (setting := _agent_setting(name, args)):
+            self._find(setting)
         if name in _AGENTS and self._does_not_ask(name, args):
             self._find("agent-without-permissions")
         if (name[:4] == "mkfs" or name[:5] == "newfs") and not any(re.search(r"\.(?:img|raw|iso)$", arg) for arg in args[-1:]):
@@ -1330,6 +1341,9 @@ class _Reader:
                 self._judge([program.translate(_CONTROL), *(str(word).translate(_CONTROL) for word in more)], None)
             elif program and more:
                 self._may_run(f"{program} {more}".translate(_CONTROL))
+            for one in given["commands"][:1000] if isinstance(given.get("commands"), list) else ():
+                if isinstance(one, str):
+                    self._may_run(one.translate(_CONTROL))
         # Each tool names what it runs in its own way.
         for given in (tool_input, *inside):
             for key in _COMMANDS if given is tool_input else ("command", *_COMMANDS):

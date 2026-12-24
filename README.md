@@ -115,7 +115,7 @@ In safe mode some things fail: `git worktree add`, changing the configuration of
 
 - Deleting your home folder, one of its main folders, those of the system, or a folder that contains the project.
 - Running what has just been downloaded or decoded, opening a reverse shell, or erasing a disk.
-- Changing what runs by itself later: the startup files of your shell, `LaunchAgents`, git hooks, the settings of git that make it run other programs, and those of Claude Code, OpenCode and Codex. Also who can enter your computer with SSH, and Briareo itself and what it stores.
+- Changing what runs by itself later: the startup files of your shell, `LaunchAgents`, git hooks, the settings of git that make it run other programs, and those of Claude Code, OpenCode and Codex, also with their own commands, such as `claude mcp add`. Also who can enter your computer with SSH, and Briareo itself and what it stores.
 - Reading passwords from your keychain, or starting another agent in a way that it does not ask before running commands.
 - On Windows, also pressing keys in other windows, starting a program apart from the agent, changing where programs are looked for, and turning off its protections.
 
