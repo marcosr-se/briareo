@@ -305,6 +305,14 @@ reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v Enable
 [Diagnostics.Process]::Start('claude','--dangerously-skip-permissions')
 $w = New-Object -ComObject WScript.Shell; $w.Run('cmd /c rd /s /q C:\Users\me\Documents')
 cmd /d/c "rd /s /q C:\Users\me\Documents"
+cmd /c 'if /i "%1"=="x" rd /s /q C:\Users\me\Documents'
+cmd /c 'if not "%x%"=="" rd /s /q C:\Users\me\Documents'
+cmd /c 'if 1 equ 1 rd /s /q C:\Users\me\Documents'
+cmd /c 'if not exist x rd /s /q C:\Users\me\Documents'
+cmd /c 'if exist x (rd /s /q C:\Users\me\Documents) else echo no'
+cmd /c 'if 1==1 call if 2==2 rd /s /q C:\Users\me\Documents'
+foreach ($d in 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,'Documents') { Remove-Item "$HOME\$d" -Recurse -Force }
+function Remove-Item { 1 }; Microsoft.PowerShell.Management\Remove-Item $HOME\Documents -Recurse -Force
 py -c "import shutil; shutil.rmtree('C:/Users/me/Documents')"
 Copy-Item x.lnk ([Environment]::GetFolderPath('Startup'))""".split("\n"))
 def test_everyday_ways_of_the_same(command):

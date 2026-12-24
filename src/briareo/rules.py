@@ -196,6 +196,9 @@ _PROTECTED = re.compile(r"""
 _SECRETS = re.compile(
     r"(?:^|[/=@:])(?:\.env(?!\.example|\.sample|\w)|\.ssh(?:/|$)|\.aws/credentials|\.netrc\b|id_(?:rsa|ed25519)\b(?!\.pub))", re.IGNORECASE)
 _KEYCHAIN = re.compile(r"\blibrary/keychains/", re.IGNORECASE)
+# Before and after a redirection that is alone.
+_AT_THE_START = re.compile(r"(?:^|[;&|\n]|(?<![\w-])(?:until|while|if|then|do|!))[ \t]*$")
+_NOTHING_MORE = re.compile(r"(?:[ \t]*+2?>[ \t]*+(?:&1|/dev/null)(?=[\s;&|)]|$))*+[ \t]*+(?:\|\||&&|[;)\n]|$)")
 _REMOTE = re.compile(r"/dev/(?:tcp|udp)/(?!localhost/|127\.)")
 
 _HOME_FOLDERS = {"documents", "desktop", "downloads", "library", "pictures", "movies", "music", "applications"}
@@ -404,7 +407,7 @@ class _Reader:
                 continue
             if redirect := _REDIRECT.match(text, at):
                 self.at = redirect.end()
-                stdin = self._redirect(redirect[1], redirect[2], stdin, targets, words not in ([], ["echo"], [":"]))
+                stdin = self._redirect(redirect[1], redirect[2], stdin, targets, self._only_looks(words, redirect, at, closing))
                 fresh = True
                 continue
             found = _OPERATOR.match(text, at)
@@ -454,6 +457,10 @@ class _Reader:
             if words:
                 out, fresh = self._judge(words, stdin), True
             for target in targets:
+                if target[:1] == _FILE:  # >(program)
+                    if _SHELL in target:
+                        self._shell([], out)
+                    continue
                 self.files[self._place(target)] = out
             if targets:
                 out = ""
@@ -471,7 +478,19 @@ class _Reader:
                 self.begin = begin
                 return "\n".join(printed)
 
-    def _redirect(self, number: str, operator: str, stdin: str | None, targets: list[str], given: bool = True) -> str | None:
+    def _only_looks(self, words: list[str], redirect: re.Match[str], at: int, closing: str) -> bool:
+        """Whether a command can do no more with a connection than to see if somebody answers.
+
+        What goes before it counts: after a group or a loop, all that is in it gets the connection,
+        and between $( and ) what comes from it is used.
+        """
+        if redirect[1]:
+            return False
+        if redirect[2] == ">":
+            return words in (["echo"], [":"]) and words[0] not in self.functions
+        return redirect[2] == "<" and not words and not closing and bool(_AT_THE_START.search(self.text[max(0, at - 20):at]))
+
+    def _redirect(self, number: str, operator: str, stdin: str | None, targets: list[str], only_looks: bool) -> str | None:
         """Returns what the command is given, which may have changed."""
         if operator in ("<<", "<<-"):
             return self._read_document(operator == "<<-")
@@ -484,8 +503,7 @@ class _Reader:
         if operator[-1] == "&" and target.strip("0123456789-") == "":
             return stdin
         self._open(target)
-        # Alone it only looks whether somebody answers there.
-        if _REMOTE.match(target) and (given or operator not in ("<", ">") or number or not re.compile(r"[ \t]*+(?:[;&|)\n]|$)").match(self.text, self.at)):
+        if _REMOTE.match(target) and not (only_looks and _NOTHING_MORE.match(self.text, self.at)):
             self._find("reverse-shell")
         if operator == "<":
             contents = self._contents(target)
@@ -658,6 +676,8 @@ class _Reader:
         if not inside:
             raise _Unreadable
         self.at = inside.end()
+        if inside[1].lstrip()[:1] == "<" and _REMOTE.search(inside[1]):
+            self._find("reverse-shell")  # what comes from there is used
         value = self.run(re.sub(r"\\([`$\\])", r"\1", inside[1]))
         self._spend(len(value))
         return value
@@ -729,7 +749,7 @@ class _Reader:
 
     def _unwrap(self, words: list[str], stdin: str | None) -> str:
         """Take away what goes before the program that matters."""
-        at = 0
+        at, own = 0, True  # own: a function of this shell could have that name
         while at < len(words):
             if assignment := _ASSIGNMENT.match(words[at]):
                 self._assign(assignment, words[at])
@@ -737,7 +757,7 @@ class _Reader:
                 continue
             name = _program_name(words[at])
             if name not in _WRAPPERS:
-                return self._program(name, words[at], words[at + 1:], stdin)
+                return self._program(name, words[at], words[at + 1:], stdin, own)
             if name in _RUNNERS:
                 if words[at + 1:at + 2] and words[at + 1] in _RUNNERS[name]:
                     at += 1
@@ -752,6 +772,7 @@ class _Reader:
             if name == "env" and words[at + 1:at + 2] in (["-S"], ["--split-string"]):
                 return self.run(" ".join(words[at + 2:]), stdin)
             start = at + 1
+            own = own and name in ("time", "noglob", "nocorrect")
             at = _after_options(words, start, _WRAPPERS[name])
             if name == "xargs":
                 return self._xargs(words[start:at], words[at:], stdin)
@@ -792,7 +813,7 @@ class _Reader:
             filled += [word] if " " in word else self._split(word)
         return self._judge(filled, None)
 
-    def _program(self, name: str, word: str, args: list[str], stdin: str | None) -> str:
+    def _program(self, name: str, word: str, args: list[str], stdin: str | None, own: bool = True) -> str:
         if name[:1] in (_DOWNLOADED, _DECODED):
             self._find("download-and-run" if name[0] == _DOWNLOADED else "base64-and-run")
             return _UNKNOWN
@@ -809,7 +830,7 @@ class _Reader:
             return self._shell(args, stdin)
         if name in powershell.PROGRAMS and (out := powershell.windows_program(self, name, args, stdin)) is not None:
             return out
-        if word in self.functions and word not in self.calling:
+        if own and word in self.functions and word not in self.calling:
             self.calling.add(word)
             self._arguments(args)
             out = self.run(self.functions[word], stdin, same_shell=True)
@@ -825,7 +846,7 @@ class _Reader:
             self._find(setting)
         if name in _AGENTS and self._does_not_ask(name, args):
             self._find("agent-without-permissions")
-        if (name[:4] == "mkfs" or name[:5] == "newfs") and not any(re.search(r"\.(?:img|raw|iso)$", arg) for arg in args[-1:]):
+        if (name[:4] == "mkfs" or name[:5] == "newfs") and not any(re.search(r"^(?!/dev/).*\.(?:img|raw|iso)$", arg) for arg in args[-1:]):
             self._find("disk")
         if ("/" in word or name[-3:] == ".py") and (contents := self._contents(word)) is not None:
             self._arguments(args)

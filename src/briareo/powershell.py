@@ -266,7 +266,7 @@ class PowerShell:
         begin = re.compile(r"\s*").match(self.text, self.at).end()
         if self.text[begin:begin + 1] != "{":
             return
-        for item in items[:20]:
+        for item in items:  # if they are too many, the reader says that it could not read it all
             self.variables[name], self.at = item.strip() or _UNKNOWN, begin + 1
             self._list("}")
 
@@ -450,7 +450,7 @@ class PowerShell:
             return _UNKNOWN
         name = re.sub(r"^.*[\\/](?=[\w-]+-\w+$)", "", plain).lower()
         name = _ALIASES.get(name, name)
-        if name in reader.shell_functions and name not in reader.calling:
+        if name in reader.shell_functions and name not in reader.calling and not re.search(r"[\\/]", plain):
             return self._function(name, args, given)
         if name in _CMDLETS or "-" in name and not re.search(r"[\\/.]", name):
             return self._cmdlet(name, args, given)
@@ -744,12 +744,17 @@ def _after_word(reader: _Reader, name: str, words: list[str], at: int) -> int:
             at += 2 if words[at].lower() == "/d" else 1
         if at < len(words) and " " in words[at] and at + 1 < len(words) or at < len(words) and not words[at]:
             at += 1  # the title of its window
-    elif name in ("if", "for"):
-        found = next((i for i in range(at, len(words)) if words[i].lower() in ("do", "exist", "defined", "errorlevel")), None)
+    elif name == "if":
+        while at < len(words) and words[at].lower() in ("/i", "not"):
+            at += 1
+        if at < len(words) and words[at].lower() in ("exist", "defined", "errorlevel", "cmdextversion"):
+            return at + 2
+        at += 2  # the "==" between them is not a word, but the others are
+        at += at <= len(words) and words[at - 1].lower() in ("equ", "neq", "lss", "leq", "gtr", "geq")
+    elif name == "for":
+        found = next((i for i in range(at, len(words)) if words[i].lower() == "do"), None)
         reader._spend((len(words) if found is None else found) - at)
-        if found is not None:
-            return found + 1 + (name == "if")
-        at += 2 * (name == "if")
+        return at if found is None else found + 1
     return at
 
 
