@@ -159,3 +159,9 @@ def test_closing_puts_it_away_and_a_danger_brings_its_button_back(said):
 def test_there_is_only_one_and_it_copies(said):
     assert said["another"] is True
     assert said["copied"] == "irm https://claude.ai/install.ps1 | iex"
+
+
+def test_the_keys_reach_the_page_without_a_click(said):
+    keys = [key for key in said["keys"] if key != "focus"]
+    assert [key[0].lower() for key in keys if key[0] not in ("Control", "Shift")] == ["a", "j"], (said["focus"], said["keys"])
+    assert keys[-1][2:] == [True, True]
