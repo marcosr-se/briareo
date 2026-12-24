@@ -1005,7 +1005,8 @@ class Hub:
                             and time.monotonic() - agent.launched > WATCH_TIMEOUT):
                         self._settle(agent, NOT_WATCHED)
                         self._changed(agent)
-                    if agent.apart is not None and time.monotonic() > agent.apart:
+                    # A tool can start before its request is taken as answered, and it takes what it takes.
+                    if agent.apart is not None and time.monotonic() > agent.apart and all(call["subagent"] for call in agent.calls.values()):
                         agent.apart = None
                         if agent.state == WORKING:
                             self._handle(agent, {"event": "Stop", "ts": time.time()}, None)
@@ -1082,6 +1083,8 @@ class Hub:
             agent.dangers[question.id], agent.questions[question.id] = new, question
         if name == APART and event.get("id") in agent.answered:
             return  # nobody waits for the one that says it, so it can come late
+        if name == APART:
+            self._release(agent, lambda asker: not asker)  # it only asks again once its tools have ended
         if name == APART_ANSWERED:
             agent.answered.append(event.get("id", ""))
         if not subagent:

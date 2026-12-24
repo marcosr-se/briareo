@@ -79,6 +79,7 @@ class Model(BaseHTTPRequestHandler):
         self.answer(self.stream(block, asked.get("model", "claude")), "text/event-stream")
 
     def as_codex_wants(self, asked):
+        time.sleep(1)  # no model answers before its hooks have been heard
         offered.update(tool.get("name") for tool in asked.get("tools", []))
         heard.update((one["call_id"], json.dumps(one.get("output"))) for one in asked.get("input", []) if one.get("type") == "function_call_output")
         item = {"type": "message", "role": "assistant", "id": "m", "content": [{"type": "output_text", "text": "Done."}]}

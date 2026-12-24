@@ -261,6 +261,12 @@ def test_a_review_ends_when_nothing_follows_its_last_answer(quiet, monkeypatch):
         happens(hub, agent, follows, id="1")
         time.sleep(1)
         assert agent.state == WORKING
+    happens(hub, agent, "Apart", id="1")
+    happens(hub, agent, "PreToolUse", id="long")
+    happens(hub, agent, "ApartAnswered", id="1")  # the tool had already started
+    time.sleep(1)
+    assert agent.state == WORKING
+    happens(hub, agent, "Apart", id="2")
     happens(hub, agent, "ApartAnswered", id="2")
     happens(hub, agent, "SubagentStop", subagent="one")  # it has nothing to do with it
     happens(hub, agent, "Apart", id="2")  # late
