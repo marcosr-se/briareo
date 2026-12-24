@@ -32,6 +32,8 @@ def steps(page, api):
 
     js = page.evaluate_js
     until(lambda: page.events.loaded.is_set() and js("connected"))
+    view = BrowserView.instances[page.uid].webview
+    until(lambda: view.configuration().preferences().tabFocusesLinks())
     js("openTerminal()")
     until(lambda: js("agents.size") == 1)
     text = "(() => { const b = [...agents.values()][0].term.buffer.active; let t = ''; for (let i = 0; i < b.length; i++) t += b.getLine(i).translateToString(true) + '\\n'; return t; })()"
