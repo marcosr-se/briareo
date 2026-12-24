@@ -48,7 +48,7 @@ window.pywebview = { api: { call: async (code, name, args) => {
 
 def info(id, **more):
     return {"id": id, "name": id, "provider": "Claude Code", "watched": True, "terminal": False, "folder": f"~/{id}",
-            "state": "idle", "copy": "", "mode": "", "notice": None, "dangers": [], "usage": "plan", "unsaid": False, "spent": None} | more
+            "state": "idle", "copy": "", "mode": "", "project": "", "notice": None, "dangers": [], "usage": "plan", "unsaid": False, "spent": None} | more
 
 
 def a_danger(agent, command, **more):
@@ -1065,10 +1065,34 @@ def test_an_old_warning_goes_once_you_have_seen_the_activity(page):
     it = page(info("a"), info("b"))
     line = {"id": "b", "agent": "b", "ts": 0, "tool": "Bash", "detail": "x", "findings": [{"rule": "x", "level": "warning", "why": "Why."}]}
     it.receive("activity", lines=[line | {"old": True}])  # that of a page that is gone
-    assert it.js("agents.get('b').warned.hidden") is True and it.js("$('log').children.length") == 1
+    assert it.js("agents.get('b').warned.hidden") is True and it.js("agents.get('b').lines.children.length") == 1
     it.receive("activity", lines=[line])
     assert it.js("agents.get('b').warned.hidden") is False
     it.js("seeAll(false)")
     it.receive("activity", lines=[line])
     it.js("seeAll(true)")
     assert it.js("agents.get('b').warned.hidden") is True
+
+
+def test_each_agent_has_its_own_activity(page):
+    it = page(info("a"), info("b"))
+    it.js("seeAll(false)")
+    line = {"agent": "x", "ts": 0, "tool": "Bash", "findings": []}
+    risky = {"findings": [{"rule": "x", "level": "warning", "why": "Rewrites the remote."}]}
+    it.receive("activity", lines=[line | {"id": "a", "detail": "git push --force"} | risky, line | {"id": "b", "detail": "npm test"}, line | {"id": "gone", "detail": "x"}])
+    seen = "$('log').innerText"
+    assert "npm test" in it.js(seen) and "git push" not in it.js(seen)
+    # What you are not looking at is marked in the list until you look at it.
+    risky = "[...document.querySelectorAll('nav .risky')].map((one) => one.querySelector('b').textContent)"
+    assert it.js(risky) == ["a"] and "Rewrites the remote." in it.js("agents.get('a').button.title")
+    it.js("show('a')")
+    assert "git push" in it.js(seen) and "npm test" not in it.js(seen) and it.js(risky) == [] and it.js("agents.get('a').button.title") == ""
+    it.receive("removed", id="a")
+    assert "npm test" in it.js(seen) and "git push" not in it.js("$('log').textContent")
+
+
+def test_the_folder_is_said_when_the_name_does_not(page):
+    it = page(info("a", name="Fix the login", project="web"), info("b"))
+    assert it.js("agents.get('a').button.lastElementChild.textContent") == "Claude Code · idle · web"
+    assert it.js("agents.get('a').head.children[2].textContent") == "Claude Code · web"
+    assert it.js("agents.get('b').button.lastElementChild.textContent") == "Claude Code · idle"

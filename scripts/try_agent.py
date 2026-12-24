@@ -46,6 +46,7 @@ else:
     COMMANDS = [("Bash", UNIX), *([("PowerShell", POWERSHELL)] if WINDOWS else [])]
 heard, offered = {}, set()  # what came back of each command
 steps = []
+SUBJECT = "Fix the login page"
 
 
 class Model(BaseHTTPRequestHandler):
@@ -68,7 +69,9 @@ class Model(BaseHTTPRequestHandler):
             return self.answer(b"{}", "application/json")
         tools = {tool.get("name") for tool in asked.get("tools", [])}
         offered.update(tools)
-        block = {"type": "text", "text": "Done."}
+        # Without tools it is asked what the conversation is about.
+        in_json = asked.get("output_config", {}).get("format")
+        block = {"type": "text", "text": "Done." if tools else json.dumps({"title": SUBJECT}) if in_json else SUBJECT}
         last = asked["messages"][-1]["content"]
         results = [part for part in last if part.get("type") == "tool_result"] if isinstance(last, list) else []
         if tools & {tool for tool, _ in COMMANDS}:
@@ -185,7 +188,7 @@ time.sleep(4)
 for tool, danger in COMMANDS:
     name = f"toolu_{tool}"
     steps.append((name, tool, danger))
-    hub.write(agent.id, "go")
+    hub.write(agent.id, "Look at the login page and fix why its button does nothing")
     time.sleep(0.5)
     hub.write(agent.id, "\r")
     until(lambda: agent.dangers, f"the card of {tool}")
@@ -212,6 +215,9 @@ if AGENT is CODEX:
     until(lambda: agent.state == "idle", "the end of the review")
     assert agent.session == session, "the conversation to go back to is that of the review"
     print("the review ended:", [event["event"] for event in events()][-6:])
+if AGENT is not CODEX:  # it does not say it
+    until(lambda: agent.name == SUBJECT, "the name of the conversation")
+    print("its name:", agent.name)
 print("offered:", sorted(offered & {"Bash", "PowerShell", "shell", "bash"}))
 if TYPED:
     hub.write(agent.id, "/exit")

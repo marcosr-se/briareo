@@ -38,11 +38,14 @@ function add(info) {
 
   const box = document.createElement("div");
   box.className = "pane";
-  // With several in sight there is no activity panel, so the last risky command is said here.
+  // The activity on screen is that of one agent, so the last risky command of the others is said here and in the list.
   const warned = document.createElement("button");
   warned.className = "warned";
   warned.hidden = true;
-  warned.onclick = () => { warned.hidden = true; show(info.id); seeAll(false); };
+  warned.onclick = () => { show(info.id); seeAll(false); };
+  const lines = document.createElement("div");  // its activity
+  lines.hidden = true;
+  $("log").append(lines);
   const head = document.createElement("div");
   head.className = "head";
   const away = document.createElement("button");
@@ -70,7 +73,7 @@ function add(info) {
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
 
-  const agent = { info, button, side, row, box, screen, head, unwatched, notice, warned, term, fit, calls: Promise.resolve() };
+  const agent = { info, button, side, row, box, screen, head, unwatched, notice, warned, lines, term, fit, calls: Promise.resolve() };
   agents.set(info.id, agent);
   minimize(agent, false);
   draggable(agent);
@@ -153,9 +156,9 @@ async function listenForReader() {
 window.addEventListener("focus", () => { if (connected) listenForReader(); });
 
 function label({ info, button, side, minimized, term }) {
-  const { name, provider, state, copy, terminal } = info;
-  button.lastElementChild.textContent = terminal && state === "open" ? provider : minimized ? state : [provider, state, ...(copy ? ["copy"] : [])].join(" · ");
-  button.title = minimized ? `${provider}: click to bring it back` : state === "ready" ? `${provider} says nothing until your first message` : "";
+  const { id, name, provider, state, copy, terminal, project } = info;
+  button.lastElementChild.textContent = terminal && state === "open" ? provider : minimized ? state : [provider, state, ...(copy ? ["copy"] : []), ...(project ? [project] : [])].join(" · ");
+  button.title = agents.get(id)?.warned.hidden === false ? agents.get(id).warned.title : minimized ? `${provider}: click to bring it back` : state === "ready" ? `${provider} says nothing until your first message` : "";
   side.title = minimized ? `Close ${terminal ? "terminal" : "agent"}` : "Minimize: it keeps working";
   term.textarea?.setAttribute("aria-label", `Terminal of ${name}`);
   side.setAttribute("aria-label", `${minimized ? "Close" : "Minimize"} ${name}`);
@@ -207,10 +210,7 @@ function update(info) {
   if (!agent) return;
   agent.info = info;
   const [, name] = agent.button.children;
-  if (name.textContent !== info.name) {
-    name.textContent = name.title = info.name;
-    for (const row of $("log").children) if (row.dataset.agent === info.id) nameRow(row, info.name);
-  }
+  if (name.textContent !== info.name) name.textContent = name.title = info.name;
   label(agent);
   const current = { "dangerous command": "waiting", "waiting for you": "asking", "not watched": "unwatched", open: "terminal", ready: "idle", "stopped by an error": "failed" }[info.state] ?? info.state;
   for (const kind of ["starting", "working", "waiting", "asking", "idle", "finished", "unwatched", "terminal", "failed", "exited"]) {
@@ -221,10 +221,10 @@ function update(info) {
 }
 
 // What the panel of an agent says over its terminal, whether it has your keys or not.
-function drawPanel({ info: { name, provider, watched, state, notice: said, copy, mode }, head, unwatched, notice }) {
+function drawPanel({ info: { name, project, provider, watched, state, notice: said, copy, mode }, head, unwatched, notice }) {
   const [, title, who] = head.children;
   title.textContent = title.title = name;
-  who.textContent = [provider, ...(mode ? [mode] : []), ...(copy ? ["copy"] : [])].join(" · ");
+  who.textContent = [provider, ...(project ? [project] : []), ...(mode ? [mode] : []), ...(copy ? ["copy"] : [])].join(" · ");
   unwatched.hidden = state !== "not watched";
   unwatched.children[0].textContent = "Not watched.";
   unwatched.children[1].textContent = watched
@@ -245,6 +245,7 @@ function remove(id) {
   agent.term.dispose();
   agent.box.remove();
   agent.row.remove();
+  agent.lines.remove();
   agents.delete(id);
   takeAway(id);
   if (editing === id) editing = null;
@@ -383,40 +384,54 @@ $("name").onkeydown = (event) => {
   agents.get(active)?.term.focus();
 };
 
-function nameRow(row, name) {
-  row.children[1].textContent = row.children[1].title = name;
-}
-
+// Each agent has its own activity, and the one on screen is that of the agent in front.
 function log({ lines }) {
   const box = $("log");
   const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
   for (const line of lines) {
-    try { box.append(logRow(line)); warn(line); } catch (error) { console.error("activity", error); }
+    const agent = agents.get(line.id);
+    if (!agent) continue;  // it is closed
+    try { agent.lines.append(logRow(line)); warn(agent, line); } catch (error) { console.error("activity", error); }
+    while (agent.lines.children.length > 500) agent.lines.firstChild.remove();
   }
-  while (box.children.length > 1000) box.firstChild.remove();
   if (atEnd) box.scrollTop = box.scrollHeight;
 }
 
-// What has stopped the agent is not here: it had a card of its own.
-function warn({ id, detail, findings, old }) {
-  const agent = agents.get(id);
-  if (!agent || old || !$("activity").hidden || !findings.length || findings.some(({ level }) => level === "critical")) return;
-  const why = findings.map((finding) => finding.why).join(" ");
-  Object.assign(agent.warned, { hidden: false, textContent: why, title: `${why}\n${detail}\nClick to see its activity` });
+function showActivity(several) {
+  $("activity").hidden = several;
+  for (const [id, agent] of agents) {
+    const inFront = id === active;
+    if (inFront && !several) say(agent, "");  // it is all there
+    if (agent.lines.hidden !== inFront) continue;
+    agent.lines.hidden = !inFront;
+    if (inFront) $("log").scrollTop = $("log").scrollHeight;
+  }
 }
 
-function logRow({ id, agent, ts, tool, detail, findings }) {
+// A risky command that you may not have seen, or nothing.
+function say(agent, why, detail) {
+  if (!why && agent.warned.hidden) return;
+  Object.assign(agent.warned, { hidden: !why, textContent: why, title: why && `${why}\n${detail}\nClick to see its activity` });
+  agent.button.classList.toggle("risky", Boolean(why));
+  label(agent);
+}
+
+// What has stopped the agent is not here: it had a card of its own.
+function warn(agent, { detail, findings, old }) {
+  const seen = agent.info.id === active && !$("activity").hidden;
+  if (old || seen || !findings.length || findings.some(({ level }) => level === "critical")) return;
+  say(agent, findings.map((finding) => finding.why).join(" "), detail);
+}
+
+function logRow({ ts, tool, detail, findings }) {
   const row = document.createElement("div");
   row.className = "row";
   const time = document.createElement("time");
   time.textContent = new Date(ts * 1000).toLocaleTimeString("en-GB");
-  row.dataset.agent = id;
-  const name = document.createElement("span");
   const what = document.createElement("span");
   what.textContent = tool === "Bash" || !tool ? detail : `${tool} ${detail}`;
   what.title = detail;
-  row.append(time, name, what);
-  nameRow(row, agents.get(id)?.info.name ?? agent);
+  row.append(time, what);
   for (const finding of findings) {
     const why = document.createElement("div");
     why.className = "why";
@@ -723,7 +738,6 @@ async function listen() {
       const before = { active, away: [...agents].filter(([, { minimized }]) => minimized).map(([id]) => id) };
       page = snapshot.page;
       for (const id of [...agents.keys()]) remove(id);
-      $("log").replaceChildren();  // the last lines come again
       handlers.settings(snapshot);
       renderUpdate(snapshot.update);
       arrangeAs(snapshot.layout);

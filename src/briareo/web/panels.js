@@ -57,8 +57,7 @@ function place(fit = true) {
   const stacked = ids.length - 1;
   if (panels.rows.length !== stacked) panels.rows = [...panels.heights[stacked] ?? Array(Math.max(0, stacked)).fill(1 / stacked)];
   $("terminals").classList.toggle("several", several);
-  $("activity").hidden = several;
-  if (!several) for (const { warned } of agents.values()) warned.hidden = true;  // it is all there
+  showActivity(several);
   const percent = (part) => `${part * 100}%`;
   for (const [id, { box }] of agents) {
     const at = ids.indexOf(id);

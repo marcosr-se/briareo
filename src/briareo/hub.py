@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -26,9 +27,11 @@ from .events import (
 )
 from .listener import Listener, Question
 from .logs import delete_all, make_private, size, tidy
-from .mailbox import Mailbox, Output
+from .mailbox import MOST_LINES, Mailbox, Output
 from .names import clean, readable, unique, visible
+from .rules import redact
 from .saved import MAX_CONVERSATIONS, MOST_PLACES, Conversation, Saved, is_layout, is_setting
+from .titles import Titles
 from .usage import merge, read_usage, save, spent, to_warn, usage_path
 
 if sys.platform == "win32":
@@ -134,6 +137,7 @@ class Offer:
     provider: Provider = CLAUDE
     available: bool = True
     place: int = -1  # in the window, if you moved the agents
+    named: bool = False  # whether you chose the name
 
     def look(self) -> Offer:
         """See whether the folder is there. A drive that does not answer can make this slow."""
@@ -168,6 +172,8 @@ class Agent:
         self.copying = copy
         self.name = default_name(folder)
         self.named = False  # whether you chose the name
+        self.titles = Titles()
+        self.subject = ""  # what its conversation is about, if it says so
         self.place = -1  # where you put it in the window, or -1 if you did not
         self.mark = secrets.token_hex(16)  # what tells its processes from any other
         self.safe = False  # whether its commands can only write in the project. It lasts until it ends
@@ -208,7 +214,8 @@ class Agent:
 
     def describe(self) -> dict:
         state = FINISHED if self.finished and self.state == IDLE else self.state
-        return {"id": self.id, "name": self.name, "provider": self.provider.name, "watched": self.provider.watched,
+        project = default_name(self.folder)
+        return {"id": self.id, "name": self.name, "project": "" if self.name.startswith(project) else project, "provider": self.provider.name, "watched": self.provider.watched,
                 "terminal": not self.provider.agent, "usage": self.provider.usage, "unsaid": not self.provider.tells_questions, "spent": self.spent,
                 "folder": shown_path(self.folder), "state": state,
                 "place": self.place, "copy": "new" if self.copying else "yes" if project_of(self.folder) else "",
@@ -240,7 +247,7 @@ class Hub:
         self.viewed: frozenset[str] = frozenset()  # the agents you have in sight, as far as the page has said
         self.agents: dict[str, Agent] = {}
         self._mailbox = Mailbox(page=0)
-        self._recent: deque[dict] = deque(maxlen=200)  # the last lines of the activity
+        self._recent: dict[str, deque[dict]] = {}  # the last lines of the activity of each agent
         self._lock = threading.RLock()
         self._env: dict[str, str] | None = None
         self._looking = False  # for an agent that you may have just installed
@@ -256,7 +263,9 @@ class Hub:
         self.offers: dict[str, Offer] = {}
         for found in self._saved.conversations():
             name = self._free(found.name or default_name(found.folder))
-            self.offers[uuid.uuid4().hex[:8]] = Offer(found.folder, found.session, name, find(found.provider), place=found.place).look()
+            # Until 1.1 it was not said, but those that you had not named had the name of the folder.
+            yours = found.named if found.named is not None else not re.fullmatch(re.escape(default_name(found.folder)) + r"( \d+)?", name)
+            self.offers[uuid.uuid4().hex[:8]] = Offer(found.folder, found.session, name, find(found.provider), place=found.place, named=yours).look()
         self._listener = Listener(log_dir / "channel", self._owner, self.hear, self._ended, self._cut)
         threading.Thread(target=self._tick, daemon=True).start()
 
@@ -276,7 +285,7 @@ class Hub:
             for agent in self.agents.values():
                 old, agent.output = agent.output, Output(agent.output.modes())
                 old.close()
-            for line in self._recent:  # the new page has not seen them
+            for line in (line for lines in self._recent.values() for line in lines):  # the new page has not seen them
                 self._mailbox.put_line(line["id"], line | {"old": True})
             return {"page": self._mailbox.page, "usage": self._usage, "offers": self._describe_offers(),
                     "choices": self._describe_choices(), "quiet": self.quiet, "settings": self._saved.settings(),
@@ -315,7 +324,7 @@ class Hub:
             self._redraw(agent)
 
     def _note_activity(self, line: dict) -> None:
-        self._recent.append(line)
+        self._recent.setdefault(line["id"], deque(maxlen=MOST_LINES)).append(line)
         self._mailbox.put_line(line["id"], line)
 
     def _redraw(self, agent: Agent) -> None:
@@ -325,9 +334,9 @@ class Hub:
                 agent.process.resize(*agent.size)
 
     def add(self, folder: Path, session: str = "", name: str = "", copy: bool = False,
-            provider: Provider = CLAUDE, place: int = -1) -> Agent:
+            provider: Provider = CLAUDE, place: int = -1, named: bool = False) -> Agent:
         agent = Agent(folder, self.log_dir, session, copy, provider)
-        agent.place = place
+        agent.place, agent.named = place, named
         agent.safe = self._is_safe(agent)
         with self._lock:
             agent.name = self._free(name or agent.name)
@@ -446,16 +455,29 @@ class Hub:
             self.send("choices", choices=self._describe_choices())
 
     def rename(self, agent_id: str, name: object) -> None:
-        """Change the name of an agent. Without anything to show, it goes back to that of its folder."""
+        """Change the name of an agent. Without anything to show, it goes back to the one it would have by itself."""
         with self._lock:
             agent = self.agents.get(agent_id)
             if agent is None:
                 return
             agent.named = bool(clean(name))
             agent.name = ""  # it does not get in its own way
-            agent.name = self._free(clean(name) or default_name(agent.folder))
+            agent.name = self._free(clean(name) or agent.subject or default_name(agent.folder))
             self._save()
             self.send("agent", agent=agent.describe())
+
+    def _printed(self, agent: Agent, data: bytes) -> None:
+        agent.output.put(data)
+        title = agent.titles.put(data)
+        if title is None or not agent.provider.agent or (subject := clean(redact(agent.provider.subject(title)))) == agent.subject:
+            return
+        with self._lock:
+            agent.subject = subject
+            if agent.id in self.agents and not agent.named:
+                agent.name = ""  # it does not get in its own way
+                agent.name = self._free(subject or default_name(agent.folder))
+                self._save()
+                self.send("agent", agent=agent.describe())
 
     def resume(self, offer_id: str) -> None:
         """Take a conversation up again, in a new agent that is like any other."""
@@ -470,7 +492,7 @@ class Hub:
                 return  # taken or dismissed in the meantime
             if offer.available:
                 del self.offers[offer_id]
-                self.add(offer.folder, offer.session, offer.name, provider=offer.provider, place=offer.place)
+                self.add(offer.folder, offer.session, offer.name, provider=offer.provider, place=offer.place, named=offer.named)
             self.send("offers", offers=self._describe_offers())
 
     def forget(self, offer_id: str) -> None:
@@ -487,7 +509,7 @@ class Hub:
         place = (agent.folder, agent.provider.id, agent.session)
         for id in [id for id, offer in self.offers.items() if (offer.folder, offer.provider.id, offer.session) == place]:
             del self.offers[id]
-        self.offers[uuid.uuid4().hex[:8]] = Offer(agent.folder, agent.session, agent.name, agent.provider, place=agent.place)
+        self.offers[uuid.uuid4().hex[:8]] = Offer(agent.folder, agent.session, agent.name, agent.provider, place=agent.place, named=agent.named)
         for id in list(self.offers)[:-MAX_CONVERSATIONS]:
             del self.offers[id]
         self.send("offers", offers=self._describe_offers())
@@ -539,7 +561,7 @@ class Hub:
         found = [*self.offers.values(), *(agent for agent in self.agents.values()
                                           if agent.session or not agent.shell and not agent.provider.watched)]
         # A command that you typed is not kept: whoever changed the file could choose what you open.
-        found = {(one.folder, one.provider.id, one.session): Conversation(one.folder, one.session, one.name, one.provider.id, one.place)
+        found = {(one.folder, one.provider.id, one.session): Conversation(one.folder, one.session, one.name, one.provider.id, one.place, one.named)
                  for one in found if find(one.provider.id)}
         self._saved.save(list(found.values()))
 
@@ -644,7 +666,7 @@ class Hub:
             agent.launched = time.monotonic()
             agent.process = PtyProcess(
                 [*program, *argv[1:]], str(agent.folder), agent.provider.environment(self._listener.address, env), *agent.size,
-                on_output=lambda data: agent.output.put(data),
+                on_output=lambda data: self._printed(agent, data),
                 on_exit=lambda code: self._exited(agent, code),
                 # What you leave running from your own terminal is your business.
                 mark=agent.mark if agent.provider.agent else "",
@@ -793,6 +815,7 @@ class Hub:
         """Stop an agent. It is kept in the list of what is closed, unless something else takes its place."""
         with self._lock:
             agent = self.agents.pop(agent_id, None)
+            self._recent.pop(agent_id, None)
             if agent is None:
                 return
             if keep:
@@ -920,8 +943,7 @@ class Hub:
             self.close(agent_id, keep=False)
             # Without its copy if that is what failed. One that never got to run keeps asking for it.
             copy = old.copying and old.process is None
-            new = self.add(old.folder, "" if old.shell else old.session, old.name, copy, old.shell or old.provider)
-            new.named = old.named
+            self.add(old.folder, "" if old.shell else old.session, old.name, copy, old.shell or old.provider, named=old.named)
             self._save()
 
     def _exited(self, agent: Agent, code: int, notice: dict[str, str] | None = None) -> None:
@@ -1078,7 +1100,7 @@ class Hub:
             agent.inside = provider
             agent.session, agent.launched = "", time.monotonic()
             self._settle(agent, first_state(provider) if provider.watched and event.get("watched") is True else NOT_WATCHED)
-            agent.writing, agent.over = "", False
+            agent.writing, agent.over, agent.subject = "", False, ""
             if event.get("told") is True and agent.state == READY:
                 self._settle(agent, STARTING)
             cwd = event.get("cwd")
@@ -1091,6 +1113,10 @@ class Hub:
         elif name == END and agent.provider.agent:
             self._refuse(agent)
             agent.provider, agent.session, agent.finished, agent.notice = agent.shell, "", False, None
+            if agent.subject and not agent.named:
+                agent.name = ""
+                agent.name = self._free(default_name(agent.folder))
+            agent.subject = ""
             self._settle(agent, OPEN)
         elif agent.provider.watched:
             return name not in (BEGIN, END)

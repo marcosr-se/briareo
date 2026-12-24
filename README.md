@@ -67,7 +67,8 @@ You can also [build it yourself](#build-it-yourself).
 
 - **The card of a dangerous command** shows all of it, with the dangerous part marked and invisible characters written with their code. If it doesn't fit, **Allow** waits until you have scrolled to its end. If it is too long to be shown whole, you can only reject it. If you allow it, safe mode stays on, so it may still be stopped.
 - **Layout.** Drag the title of a panel onto another to swap them, or the space between them to change their size. With the keyboard, `⌘L` (`Ctrl+Shift+L` on Windows) and then `Tab` reach that space, and the arrows move it. **Reset layout** lets Briareo place them again, and **One** shows only the agent you are using. Briareo remembers how you left them, and an agent that you go back to returns to its place. Click the name of an agent, above its terminal, to change it.
-- **Activity.** With only one agent in sight, a panel lists each tool call of the watched agents. Risky commands that don't stop have there a short explanation of why they are risky. With several in sight, the last one is said in the title of its panel: click it to see the activity.
+- **Names.** Claude Code and OpenCode give a title to each conversation, and the agent is called like that, with its folder next to it. The others have the name of their folder. Click the name at the top to choose another one, and it stays.
+- **Activity.** With only one agent in sight, a panel lists each tool call of the agent in front, if it is watched. Risky commands that don't stop have there a short explanation of why they are risky. Those of an agent that you are not looking at are marked with ⚠ in the list. With several in sight, the last one is said in the title of its panel: click it to see the activity.
 - **−** takes an agent out of the way while it goes on working. Click it at the bottom left to bring it back, or **×** there to close it.
 - **Files.** Drop them on a terminal and it writes where they are, as if you had typed it. Nothing is sent until you press Enter.
 - **Closed agents** stay at the bottom left, also the next time you open Briareo. Click one to go on with its conversation. Nothing is resumed until you ask.
@@ -122,7 +123,7 @@ In safe mode some things fail: `git worktree add`, changing the configuration of
 - Reading passwords from your keychain, or starting another agent in a way that it does not ask before running commands.
 - On Windows, also pressing keys in other windows, starting a program apart from the agent, changing where programs are looked for, and turning off its protections.
 
-Other risky commands only get a warning, and so does a command that Briareo couldn't fully read. That warning is a line in the activity panel or, with several agents in sight, a text in the title of its panel. It doesn't stop the agent.
+Other risky commands only get a warning, and so does a command that Briareo couldn't fully read. That warning is a line in the activity panel and, if you are not looking at that agent, a mark in the list or a text in the title of its panel. It doesn't stop the agent.
 
 **The rules can miss things.** They read a command much as a shell would, without running anything, and catch the usual ways of writing each thing. But:
 
@@ -154,7 +155,7 @@ Other risky commands only get a warning, and so does a command that Briareo coul
 Briareo keeps its files in `~/.local/state/briareo`, or `%LOCALAPPDATA%\Briareo` on Windows, and only your user can read them:
 
 - **A log of each agent**: its actions, the commands it ran and its folder. Logs go after 30 days without changes, and the oldest ones before that if all of them take more than 50 MB. **Delete history**, in the settings, removes them all.
-- **The list of closed agents**: folder, session id and name of the last 50 conversations, and nothing of what was said.
+- **The list of closed agents**: folder, session id and name of the last 50 conversations. The name can be the title that the agent gave to it, and nothing else of what was said is kept.
 - Your settings and the latest usage figures.
 - The version before the one that you have, once you have updated.
 

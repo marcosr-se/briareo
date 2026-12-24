@@ -136,6 +136,9 @@ class OpenCode(Provider):
     def typed(self, args: Sequence[str]) -> bool:
         return not any(arg.partition("=")[0] in ELSEWHERE for arg in args)
 
+    def subject(self, title: str) -> str:
+        return title.removeprefix("OC | ") if title.startswith("OC | ") else ""
+
     def valid_session(self, value: object) -> str:
         return value if isinstance(value, str) and SESSION_ID.fullmatch(value) else ""
 

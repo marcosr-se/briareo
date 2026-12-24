@@ -195,3 +195,14 @@ def test_what_is_wrong_in_it_is_ignored(tmp_path, wrong):
     (tmp_path / "state.json").write_text(json.dumps({"layout": layout, "agents": [GOOD | {"place": 9}]}))
     saved = Saved(tmp_path)
     assert saved.layout() == LAYOUT and saved.conversations()[0].place == -1
+
+
+def test_who_chose_the_name_lasts(tmp_path):
+    saved = Saved(tmp_path)
+    saved.save([Conversation(Path("/a"), ONE, "mine", named=True), Conversation(Path("/b"), OTHER, "b", named=False)])
+    assert [one.named for one in reopen(saved).conversations()] == [True, False]
+
+
+def test_what_is_not_known_of_a_name_is_not_made_up(tmp_path):
+    (tmp_path / "state.json").write_text(json.dumps({"agents": [GOOD, GOOD | {"folder": "/z", "named": 1}]}))
+    assert [one.named for one in Saved(tmp_path).conversations()] == [None, None]

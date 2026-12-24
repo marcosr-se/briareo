@@ -48,6 +48,7 @@ class Conversation(NamedTuple):
     name: str = ""  # the name of its agent, or nothing if it is not known
     provider: str = CLAUDE.id  # who makes the agent. Until 0.3 it could only be this one
     place: int = -1  # where you left it in the window, if you moved the agents
+    named: bool | None = None  # whether you chose its name, or None if it is not known
 
 
 def valid_place(place: object) -> int:
@@ -62,7 +63,8 @@ def _conversations(agents: object) -> list[Conversation]:
             session = provider.valid_session(entry.get("session")) if provider else ""
             if (session or provider and not provider.watched) and isinstance(folder, str) and os.path.isabs(folder):
                 found[folder, provider.id, session] = Conversation(
-                    Path(folder), session, clean(entry.get("name")), provider.id, valid_place(entry.get("place")))
+                    Path(folder), session, clean(entry.get("name")), provider.id, valid_place(entry.get("place")),
+                    named if isinstance(named := entry.get("named"), bool) else None)
     return list(found.values())[-MAX_CONVERSATIONS:]
 
 

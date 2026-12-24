@@ -76,6 +76,7 @@ nav .side:hover { background: var(--line); color: var(--text); }
 /* Two lines, so that the number at the end of a long name can be seen. */
 nav b { font-weight: 500; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 nav small { grid-column: 2; font-size: 12.5px; color: var(--muted); }
+nav .risky small::before { content: "\26A0\FE0E  "; color: var(--amber); }
 nav .asking small { color: var(--text); }
 nav .finished small { color: var(--green); }
 nav .waiting small, nav .unwatched small { color: var(--amber); }
@@ -275,10 +276,10 @@ body.danger #choice, body.danger #picker, body.danger #send, body.danger #option
 #activity h3 { font-size: 12.5px; font-weight: 500; color: var(--muted); margin-bottom: 4px; }
 #log { flex: 1; overflow-y: auto; font: 12.5px/1.75 var(--mono); user-select: text; }
 #log:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; border-radius: 4px; }
-#log .row { display: grid; grid-template-columns: 62px 140px 1fr; column-gap: 10px; white-space: nowrap; }
+#log .row { display: grid; grid-template-columns: 62px 1fr; column-gap: 10px; white-space: nowrap; }
 #log time { color: var(--muted); }
 #log span { overflow: hidden; text-overflow: ellipsis; }
-#log .why { grid-column: 3; white-space: normal; font-family: -apple-system, "Segoe UI", sans-serif; color: var(--amber); }
+#log .why { grid-column: 2; white-space: normal; font-family: -apple-system, "Segoe UI", sans-serif; color: var(--amber); }
 .xterm-viewport { background: transparent !important; }
 @media (max-width: 860px) { aside { width: 208px; } #logo { width: 48px; height: 48px; } #foot button { padding: 9px 8px; } }
 @media (max-height: 560px) {

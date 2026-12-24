@@ -101,6 +101,10 @@ class Provider:
         """
         return list(self.argv)
 
+    def subject(self, title: str) -> str:
+        """What its conversation is about, from the title that it gives to its terminal. Nothing if it does not say."""
+        return ""
+
     def failure(self, error: str) -> str:
         """What to do about an error that ended its turn, or nothing if it is not known."""
         return ""

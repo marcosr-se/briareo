@@ -197,7 +197,7 @@ def test_a_new_page_starts_from_the_snapshot(hub, tmp_path):
 def test_a_new_page_gets_the_last_activity(hub, tmp_path):
     agent, page = hub.add(tmp_path), hub.snapshot()["page"]
     tell(hub, agent, tool("git push --force", "1"))
-    until(lambda: hub._recent)
+    until(lambda: hub._recent.get(agent.id))
     (seen,) = [message["lines"] for message in drain(hub, page) if message["kind"] == "activity"]
     page = hub.snapshot()["page"]
     (again,) = [message["lines"] for message in drain(hub, page) if message["kind"] == "activity"]
@@ -1011,6 +1011,57 @@ def test_you_can_change_a_name(hub, folders, typed, name):
     hub.rename(agent.id, typed)
     first = hub.snapshot()["agents"][0]
     assert first["name"] == first["dangers"][0]["agent"] == name
+
+
+def title(hub, agent, text):
+    hub._printed(agent, f"\x1b]0;{text}\x07".encode())
+
+
+def test_an_agent_is_called_as_its_conversation(hub, folders):
+    agent, other = talk(hub, folders[0], ONE), hub.add(folders[0])
+    page = hub.snapshot()["page"]
+    title(hub, agent, "✳ Claude Code")
+    assert names(hub) == ["a", "a 2"] and agent.describe()["project"] == "" and not drain(hub, page)
+    title(hub, agent, "◐ Fix the login")
+    title(hub, other, "✳ Fix the\u202e login")
+    assert names(hub) == ["Fix the login", "Fix the login 2"] and agent.describe()["project"] == "a"
+    drain(hub, page)
+    title(hub, agent, "✳ Fix the login")
+    assert not drain(hub, page)  # nothing new
+    title(hub, agent, "✳ Claude Code")  # after /clear
+    assert names(hub) == ["a", "Fix the login 2"]
+
+
+def test_the_name_you_chose_stays(hub, folders):
+    agent = talk(hub, folders[0], ONE)
+    hub.rename(agent.id, "mine")
+    title(hub, agent, "✳ Fix the login")
+    assert names(hub) == ["mine"]
+    hub.rename(agent.id, "")
+    assert names(hub) == ["Fix the login"]
+
+
+@pytest.mark.parametrize("yours, then", [(True, "mine"), (False, "Now the logout")])
+def test_whether_you_chose_the_name_is_known_when_it_goes_on(hub, folders, yours, then):
+    agent = talk(hub, folders[0], ONE)
+    title(hub, agent, "✳ Fix the login")
+    if yours:
+        hub.rename(agent.id, "mine")
+    hub.close(agent.id)
+    (offer,) = hub.offers
+    hub.resume(offer)
+    (again,) = hub.agents.values()
+    title(hub, again, "✳ Claude Code")  # what it says until it has read the conversation
+    assert names(hub) == ["mine" if yours else "Fix the login"]
+    title(hub, again, "✳ Now the logout")
+    assert names(hub) == [then]
+
+
+def test_your_own_terminal_is_not_renamed(hub, folders):
+    hub.open_terminal()
+    (agent,) = hub.agents.values()
+    title(hub, agent, "✳ Fix the login")
+    assert names(hub) == ["Terminal"]
 
 
 def test_a_name_reaches_the_next_run(hub, folders):

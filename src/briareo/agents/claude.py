@@ -266,6 +266,11 @@ class ClaudeCode(Provider):
         return ["claude", "--settings", settings_for(address, bool(copy), safe),
                 *(["--worktree", copy] if copy else []), *(["--resume", session] if session else [])]
 
+    def subject(self, title: str) -> str:
+        # A mark of whether it is working, and then the subject, or its own name if there is none yet.
+        mark, _, subject = title.partition(" ")
+        return subject if len(mark) == 1 and not mark.isalnum() and subject != "Claude Code" else ""
+
     def valid_session(self, value: object) -> str:
         return valid_session(value)
 
