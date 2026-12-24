@@ -9,14 +9,14 @@ An app for macOS and Windows for running several coding agents at once, from any
 - **See them all at once.** Up to four agents side by side, each in its own folder, and a list that says who is working, who has finished and who needs you.
 - **It stops dangerous commands.** When an agent it watches wants to do something like `rm -rf ~` or `curl … | bash`, it stops and Briareo shows you the whole command until you press **Reject** or **Allow**.
 - **Do something else meanwhile.** You get a notification when an agent waits for you, and only then.
-- **Any agent.** Briareo watches Claude Code and OpenCode. Any other works too, always marked as **not watched**, because there it can't see or stop anything.
+- **Any agent.** Briareo watches Claude Code, OpenCode and Codex. Any other works too, always marked as **not watched**, because there it can't see or stop anything.
 - **Private.** Briareo has no server and no account, and what it keeps stays on your computer. Each agent still talks to its own maker, as always.
 
 It is a help, not a guarantee: read its [limits](#limits) before you trust it with something important.
 
 ## Install
 
-You need macOS 13.3 or later, or Windows 11, and at least one coding agent. Briareo watches [Claude Code](https://code.claude.com/docs) from version 2.1.332 and [OpenCode](https://opencode.ai) from version 2.6.7.
+You need macOS 13.3 or later, or Windows 11, and at least one coding agent. Briareo watches [Claude Code](https://code.claude.com/docs) from version 2.1.332, [OpenCode](https://opencode.ai) from version 2.6.7 and [Codex](https://learn.chatgpt.com/docs/codex/cli) from version 0.180.0.
 
 Download it from [Releases](https://github.com/marcosr-se/briareo/releases): `apple` for a Mac with an Apple chip (M1 or later), `intel` for the other Macs and `windows` for a PC.
 
@@ -66,14 +66,14 @@ It does the same as on a Mac, with these differences:
 ## Everything it does
 
 - Each agent works in its own terminal and its own folder. The list shows who is working, who is idle, who is waiting for you and who Briareo cannot see.
-- Each time you open a folder you choose the agent: one of those you have installed, or any other command. Briareo **watches** Claude Code and OpenCode, so it sees their commands and can stop them. The rest, such as Codex or Gemini CLI, work as in any terminal, always under a notice that they are **not watched**.
+- Each time you open a folder you choose the agent: one of those you have installed, or any other command. Briareo **watches** Claude Code, OpenCode and Codex, so it sees their commands and can stop them. The rest, such as Gemini CLI, work as in any terminal, always under a notice that they are **not watched**.
 - Select text in a terminal and **Send to…** takes it to another agent, with a message of yours if you want. You see all of it first. If Briareo doesn't watch that agent, it leaves the text there and you press Enter. In programs that use the mouse, such as OpenCode, hold ⌥ to select.
 - **−** takes an agent out of the way, to the bottom left, while it goes on working. Click it there to bring it back, or **×** to close it. Its warnings show up all the same.
 - **New terminal** opens your own shell in your home folder, without an agent. **Terminal**, in the list of agents, opens it in the folder you chose. Briareo neither checks nor records what you do there. If you type the name of an agent, such as `claude`, that terminal becomes the agent until it ends, and it is watched if it can be. This works in zsh and bash, and in PowerShell on Windows.
 - Up to four agents are in sight at once: a big one on the left and the rest on its right. Drag the title of a panel onto another to swap them, or the space between them to change their size. **Reset layout** lets Briareo place them again, and **One** shows only the agent you are using.
-- Claude Code opens in **safe mode**: its commands can only change files in the project. You can turn it off for a project in the list where you choose the agent, and the window shows **Safe** or **Standard** next to the name. OpenCode has no safe mode.
+- Claude Code and, on a Mac, Codex open in **safe mode**: its commands can only change files in the project. You can turn it off for a project in the list where you choose the agent, and the window shows **Safe** or **Standard** next to the name. OpenCode has no safe mode.
 - Click the name of an agent, above its terminal, to change it. If you open an agent in a project where another one is at work, Briareo offers an **isolated copy**, so that they don't overwrite each other's files.
-- The sidebar shows the usage of the agent in front of you. With Claude Code, how much of your subscription is used in the current 5-hour session and in the week, and when each one resets. With OpenCode, the cost and the tokens of its conversation.
+- The sidebar shows the usage of the agent in front of you. With Claude Code, how much of your subscription is used in the current 5-hour session and in the week, and when each one resets. With OpenCode, the cost and the tokens of its conversation. Codex doesn't tell it.
 - When an agent can't start, closes or stops because of an error, it says what happened and what to do, with a button to open it again.
 - The red button only closes the window: the agents go on, their warnings still reach you, and the Dock icon brings everything back as it was. `⌘Q` stops them and quits.
 - What you close stays at the bottom left, also the next time you open Briareo. Click it to go on with its conversation, or **×** to take it off the list. Nothing is resumed until you ask.
@@ -98,7 +98,7 @@ In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
 | `processes.py` | Asks the system which process is which, and which one started it |
 | `mailbox.py` | Holds the warnings, the activity and the terminal output until the window takes them |
 | `pty_process.py` | Runs each agent in a pseudo-terminal |
-| `agents/` | The agents it can open. `claude.py` and `opencode.py` launch each one and have its hooks, which tell Briareo every action and wait for your answer |
+| `agents/` | The agents it can open. `claude.py`, `opencode.py` and `codex.py` launch each one and have its hooks, which tell Briareo every action and wait for your answer |
 | `opencode/` | The plugin that OpenCode loads to be watched |
 | `events.py` | What the events of an agent mean and the log where they are kept, the same for any agent |
 | `logs.py` | Who can read the logs and how long they are kept |
@@ -122,7 +122,9 @@ Briareo does not call you about the agent you have in front, and calls once for 
 
 Warnings do not wait for the terminals. If an agent prints more than the window can show, Briareo skips the oldest output of that terminal, says so there and in the activity panel, and asks Claude Code to repaint its screen.
 
-Conversations are resumed by their own agent (`claude --resume`, `opencode --session`), in the same folder. Briareo offers the ones you closed and those that were in the window when it ended, even if it was killed. It leaves out terminals and the agents where nothing was written, also since the last `/clear`. They stay in the list until you resume or remove them; removing them does not delete the conversations from Claude Code. An agent opened with a command that you typed is only in the list until Briareo ends.
+Codex is watched by hooks too, given among its arguments (`-c`), so your configuration is not modified. Codex only runs the hooks that somebody has approved, and Briareo approves its own ones, only for that session. Those of a project still wait for you. It needs Codex 0.180.0 or later, and each one that Briareo opens works by itself (`--no-daemon`), apart from the server that your other Codex windows can share. Whatever is not a clear yes, also a failure of the hook or nobody answering in nine minutes, means that the tool does not run. Codex says nothing until your first message: until then its agent is **ready**, and if Briareo still doesn't hear it after that, it says that it is not watched.
+
+Conversations are resumed by their own agent (`claude --resume`, `opencode --session`, `codex resume`), in the same folder. Briareo offers the ones you closed and those that were in the window when it ended, even if it was killed. It leaves out terminals and the agents where nothing was written, also since the last `/clear`. They stay in the list until you resume or remove them; removing them does not delete the conversations from Claude Code. An agent opened with a command that you typed is only in the list until Briareo ends.
 
 Safe mode is the [sandbox of Claude Code](https://code.claude.com/docs/en/sandboxing), which Briareo turns on for each agent without changing your settings. In it:
 
@@ -166,13 +168,15 @@ The rules read a command much as a shell would, without running anything: what c
 
 - Deleting your home folder, one of its main folders, those of the system, or a folder that contains the project.
 - Running what has just been downloaded or decoded, opening a reverse shell, or erasing a disk.
-- Changing what runs by itself later: the startup files of your shell, `LaunchAgents`, git hooks and the settings of Claude Code. Also Briareo itself and what it stores.
+- Changing what runs by itself later: the startup files of your shell, `LaunchAgents`, git hooks and the settings of Claude Code, OpenCode and Codex. Also Briareo itself and what it stores.
 - On Windows, also pressing keys in other windows, starting a program apart from the agent, changing where programs are looked for, and turning off its protections.
 - Reading passwords from your keychain, or starting another agent in a way that it does not ask before running commands.
 
 Other risky commands only get a warning, and so does a command that Briareo couldn't fully read. The rules catch the usual ways of writing each thing, but a command made to hide what it does can get past them. They don't look inside the scripts and programs that a command runs, unless that same command wrote them, nor at what is run in a container or in another computer, and see only the most obvious in Python, JavaScript and other languages. They do not replace Claude Code's permissions or a sandbox. The card shows credentials as they are, so that nothing in the command is hidden from you. The log hides the most recognisable ones, but it cannot catch them all.
 
-Safe mode limits the commands that Claude runs. It doesn't limit what they read, except for some places with credentials, nor Claude's own tools to edit files, MCP servers, the hooks of the project or what you type after `!`. Anthropic says that it isn't a security boundary: for code that you don't trust, use a container or a virtual machine.
+In Codex, what it types in a program that is already open doesn't go through the hooks, nor do its web searches. That is why opening `bash`, `python` or another interpreter with nothing to run stops it. A program of another kind that takes orders, such as a database client, is not noticed. The way in which Briareo approves its hooks is not documented by OpenAI: if a new version changes it, the agent is marked as not watched.
+
+Safe mode limits the commands that the agent runs. In Codex it is its own sandbox, without network, and you can change it from inside with `/permissions`: Briareo doesn't notice. What follows is about Claude. It doesn't limit what they read, except for some places with credentials, nor Claude's own tools to edit files, MCP servers, the hooks of the project or what you type after `!`. Anthropic says that it isn't a security boundary: for code that you don't trust, use a container or a virtual machine.
 
 ## Tests
 
