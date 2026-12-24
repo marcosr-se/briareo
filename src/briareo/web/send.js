@@ -56,6 +56,7 @@ function sendState(agent) {
   const { name, provider, watched, state } = agent.info;
   if (["dangerous command", "waiting for you"].includes(state)) return { problem: `${name} is waiting for your answer. Answer it first.` };
   if (!agent.term.modes.bracketedPasteMode) return { problem: `${name} is not ready to receive text.` };
+  if (watched && agent.info.unsaid && state !== "working") return { verb: "Paste", note: `${provider} doesn't say everything that it asks you, so the text is left there for you to press Enter.` };
   if (watched && ["idle", "finished", "working", "stopped by an error"].includes(state)) return { verb: "Send" };
   return { verb: "Paste", note: `Briareo can't see what ${provider} is doing, so the text is left there for you to press Enter.` };
 }

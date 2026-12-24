@@ -203,7 +203,7 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
 
 
 class Codex(Provider):
-    about = "Made by OpenAI. It needs an account of ChatGPT or a key."
+    about = "Made by OpenAI. It needs an account of ChatGPT or a key." + (" To install it you need Node.js." if sys.platform == "win32" else "")
     install = "npm install -g @openai/codex" if sys.platform == "win32" else "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
     website = "https://learn.chatgpt.com/docs/codex/cli"
     watched = True

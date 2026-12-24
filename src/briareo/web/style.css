@@ -145,7 +145,8 @@ h2 { font-size: 19px; font-weight: 600; }
 .several .head { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 5px 4px 12px; font-size: 13px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .head b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .head span { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
-.head button { border: 0; padding: 0 8px; font-size: 16px; line-height: 22px; color: var(--muted); }
+.head .warned { flex: 0 1 auto; min-width: 60px; max-width: 60%; padding: 0 6px; font-size: 12px; color: var(--amber); overflow: hidden; text-overflow: ellipsis; }
+.head button:not(.warned) { border: 0; padding: 0 8px; font-size: 16px; line-height: 22px; color: var(--muted); }
 .several .strip { margin: 0; padding: 5px 12px; font-size: 12px; border-top: 0; }
 .divider { position: absolute; z-index: 2; top: 0; width: 8px; height: 100%; cursor: col-resize; }
 .divider.row { width: auto; right: 0; height: 8px; cursor: row-resize; }

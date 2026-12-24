@@ -38,13 +38,18 @@ function add(info) {
 
   const box = document.createElement("div");
   box.className = "pane";
+  // With several in sight there is no activity panel, so the last risky command is said here.
+  const warned = document.createElement("button");
+  warned.className = "warned";
+  warned.hidden = true;
+  warned.onclick = () => { warned.hidden = true; show(info.id); seeAll(false); };
   const head = document.createElement("div");
   head.className = "head";
   const away = document.createElement("button");
   away.textContent = "−";
   away.title = "Minimize: it keeps working";
   away.onclick = () => putAway(info.id);
-  head.append(document.createElement("i"), document.createElement("b"), document.createElement("span"), away);
+  head.append(document.createElement("i"), document.createElement("b"), document.createElement("span"), warned, away);
   const screen = document.createElement("div");
   screen.className = "screen";
   const [unwatched, notice] = ["unwatched", "notice"].map((kind) => {
@@ -65,7 +70,7 @@ function add(info) {
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
 
-  const agent = { info, button, side, row, box, screen, head, unwatched, notice, term, fit, calls: Promise.resolve() };
+  const agent = { info, button, side, row, box, screen, head, unwatched, notice, warned, term, fit, calls: Promise.resolve() };
   agents.set(info.id, agent);
   minimize(agent, false);
   draggable(agent);
@@ -141,7 +146,7 @@ function minimize(agent, minimized) {
 function label({ info, button, side, minimized }) {
   const { name, provider, state, copy, terminal } = info;
   button.lastElementChild.textContent = terminal && state === "open" ? provider : minimized ? state : [provider, state, ...(copy ? ["copy"] : [])].join(" · ");
-  button.title = minimized ? `${provider}: click to bring it back` : "";
+  button.title = minimized ? `${provider}: click to bring it back` : state === "ready" ? `${provider} says nothing until your first message` : "";
   side.title = minimized ? `Close ${terminal ? "terminal" : "agent"}` : "Minimize: it keeps working";
   side.setAttribute("aria-label", `${minimized ? "Close" : "Minimize"} ${name}`);
 }
@@ -213,7 +218,7 @@ function drawPanel({ info: { name, provider, watched, state, notice: said, copy,
   unwatched.hidden = state !== "not watched";
   unwatched.children[0].textContent = "Not watched.";
   unwatched.children[1].textContent = watched
-    ? `Briareo can't see this agent. If ${provider} is asking whether you trust this folder, answer in the terminal: Briareo can only watch after that.`
+    ? `Briareo can't see this agent. If ${provider} is asking you to sign in or to trust this folder, answer in the terminal: Briareo can only watch after that.`
     : `Briareo can't see or stop what ${provider} runs.`;
   notice.hidden = !said;
   if (!said) return;
@@ -375,10 +380,18 @@ function log({ lines }) {
   const box = $("log");
   const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
   for (const line of lines) {
-    try { box.append(logRow(line)); } catch (error) { console.error("activity", error); }
+    try { box.append(logRow(line)); warn(line); } catch (error) { console.error("activity", error); }
   }
   while (box.children.length > 1000) box.firstChild.remove();
   if (atEnd) box.scrollTop = box.scrollHeight;
+}
+
+// What has stopped the agent is not here: it had a card of its own.
+function warn({ id, detail, findings }) {
+  const agent = agents.get(id);
+  if (!agent || !findings.length || findings.some(({ level }) => level === "critical")) return;
+  const why = findings.map((finding) => finding.why).join(" ");
+  Object.assign(agent.warned, { hidden: false, textContent: why, title: `${why}\n${detail}\nClick to see its activity` });
 }
 
 function logRow({ id, agent, ts, tool, detail, findings }) {
@@ -410,7 +423,7 @@ function renderUsage() {
   const info = agents.get(active)?.info;
   const kind = info ? info.usage : "plan";
   const name = info?.provider ?? "Claude Code";
-  $("usage").hidden = Boolean(info?.terminal);
+  $("usage").hidden = Boolean(info?.terminal) || !info && !usage.session && !usage.week;
   $("usage-title").textContent = kind === "conversation" ? `${name}, this conversation` : name;
   const spent = kind === "conversation" && info.spent;
   $("usage-spent").hidden = !spent;
@@ -561,6 +574,7 @@ function renderPicker() {
     box.append(title, note, code, copy, site);
     return box;
   }));
+  $("picker-folder").hidden = missing.length > 0;
   $("picker-folder").textContent = `It will work in ${folder}`;
   $("picker-form").hidden = true;
   $("picker-command").value = "";

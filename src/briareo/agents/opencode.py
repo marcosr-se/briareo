@@ -112,7 +112,7 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
 
 
 class OpenCode(Provider):
-    about = "Open source, and works with models of many makers."
+    about = "Open source, and works with models of many makers." + (" To install it you need Node.js." if sys.platform == "win32" else "")
     install = "npm install -g @opencode/cli" if sys.platform == "win32" else "curl -fsSL https://opencode.ai/v2/install | bash"
     website = "https://opencode.ai"
     watched = True

@@ -44,7 +44,7 @@ window.pywebview = { api: { call: async (code, name, args) => {
 
 def info(id, **more):
     return {"id": id, "name": id, "provider": "Claude Code", "watched": True, "terminal": False, "folder": f"~/{id}",
-            "state": "idle", "copy": "", "mode": "", "notice": None, "dangers": [], "usage": "plan", "spent": None} | more
+            "state": "idle", "copy": "", "mode": "", "notice": None, "dangers": [], "usage": "plan", "unsaid": False, "spent": None} | more
 
 
 def a_danger(agent, command, **more):
@@ -325,7 +325,7 @@ def test_one_and_all(page):
 
 def test_minimized_ones_leave_their_place(page):
     it = page(info("a"), info("b"), info("c"))
-    it.click(".pane.front .head button")
+    it.click(".pane.front .head button:last-child")
     assert it.js(ORDER) == ["b", "a"] and it.text("#minimized b") == "c"
     it.click("#minimized .open")
     assert it.js(ORDER) == ["c", "b", "a"]
@@ -828,3 +828,27 @@ def test_on_windows_ctrl_c_copies_only_what_is_selected(page):
     press("key: 'v', code: 'KeyV', keyCode: 86")  # the paste of the page brings it
     it.wait(0.1)
     assert it.js("calls.filter(([name]) => name === 'write')") == []
+
+
+def test_a_risky_command_is_said_also_with_several_in_sight(page):
+    it = page(info("a"), info("b"))
+    line = {"id": "b", "agent": "b", "ts": 0, "tool": "Bash", "detail": "git push --force"}
+    it.receive("activity", lines=[line | {"findings": [{"rule": "x", "level": "critical", "why": "Stopped."}]}, line | {"findings": []}])
+    assert not it.js("[...document.querySelectorAll('.warned')].some((one) => !one.hidden)")
+    it.receive("activity", lines=[line | {"findings": [{"rule": "x", "level": "warning", "why": "Rewrites the remote."}]}])
+    assert it.js("agents.get('b').warned.textContent") == "Rewrites the remote." and it.js("agents.get('a').warned.hidden")
+    assert it.js("agents.get('b').warned.offsetHeight > 0 && document.getElementById('activity').hidden")
+    it.js("agents.get('b').warned.click()")
+    assert it.shown("#activity") and it.js("agents.get('b').warned.hidden") and it.js("active") == "b"
+
+
+def test_a_text_for_an_idle_codex_says_that_enter_is_yours(page):
+    it = page(info("a"), info("c", provider="Codex", unsaid=True))
+    it.js("void Object.defineProperty(agents.get('c').term, 'modes', { value: { bracketedPasteMode: true } })")
+    assert it.js("sendState(agents.get('c')).verb") == "Paste" and "press Enter" in it.js("sendState(agents.get('c')).note")
+    it.receive("agent", agent=info("c", provider="Codex", unsaid=True, state="working"))
+    assert it.js("sendState(agents.get('c')).verb") == "Send"
+
+
+def test_there_is_no_usage_to_wait_for_without_agents(page):
+    assert not page().shown("#usage") and page(usage={"session": {"used": 40, "resets": 4e9}}).shown("#usage")

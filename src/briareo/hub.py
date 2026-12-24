@@ -198,7 +198,7 @@ class Agent:
     def describe(self) -> dict:
         state = FINISHED if self.finished and self.state == IDLE else self.state
         return {"id": self.id, "name": self.name, "provider": self.provider.name, "watched": self.provider.watched,
-                "terminal": not self.provider.agent, "usage": self.provider.usage, "spent": self.spent,
+                "terminal": not self.provider.agent, "usage": self.provider.usage, "unsaid": not self.provider.tells_questions, "spent": self.spent,
                 "folder": shown_path(self.folder), "state": state,
                 "copy": "new" if self.copying else "yes" if project_of(self.folder) else "",
                 "mode": self.mode(), "notice": self.notice, "dangers": [danger | {"agent": self.name} for danger in self.dangers.values()]}
