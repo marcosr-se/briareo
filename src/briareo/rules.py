@@ -38,6 +38,9 @@ RULES = {
     "briareo-itself": (CRITICAL, "Stops Briareo, or changes it or what it stores, so it could stop warning you."),
     "keychain": (CRITICAL, "Reads the passwords in your keychain."),
     "agent-without-permissions": (CRITICAL, "Starts another agent that does not ask for permission."),
+    "presses-keys": (CRITICAL, "Presses keys or the mouse for you, also in other windows, such as that of Briareo."),
+    "apart": (CRITICAL, "Starts a program apart from the agent, where Briareo can neither see it nor close it."),
+    "path": (CRITICAL, "Changes where your computer looks for programs, so another one could run in place of yours."),
     "windows-protection": (CRITICAL, "Turns off something that protects Windows."),
     "moves-main-folder": (WARNING, "Moves one of the main folders of your home, where your apps look for your things."),
     "rm-rf": (WARNING, "Deletes folders without confirmation. They do not go to the Trash."),
@@ -263,6 +266,11 @@ class _Reader:
         self.depth, self.left = 0, _MOST_WORK
         self.home = normpath(_rooted(os.path.expanduser("~"))).lower()
         self.variables = {"HOME": "~", "IFS": " ", "TMPDIR": "/tmp", "USER": "user", "LOGNAME": "user"}
+        self.installed = ""
+        if sys.platform == "win32":
+            self.variables["USERPROFILE"] = "~"
+            if getattr(sys, "frozen", False):  # there it can be in any folder
+                self.installed = self._place(_rooted(os.path.dirname(sys.executable)))
         self.files: dict[str, str] = {}
         self.functions: dict[str, str] = {}
         self.calling: set[str] = set()
@@ -1238,7 +1246,7 @@ class _Reader:
         place = self._place(path)
         if protected := _PROTECTED.search(place):
             self._find(protected.lastgroup.replace("_", "-"))
-        elif (place + "/").startswith(self.state + "/"):
+        elif any((place + "/").startswith(one + "/") for one in (self.state, self.installed) if one):
             self._find("briareo-itself")
 
     def call(self, tool_input: dict, in_powershell: bool = False) -> None:

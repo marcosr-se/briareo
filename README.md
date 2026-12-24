@@ -58,6 +58,7 @@ It does the same as on a Mac, with these differences:
 - Closing the window leaves Briareo by the clock, where its icon brings it back. To quit, right-click that icon.
 - There is **no safe mode**, because the sandbox of Claude Code doesn't work on Windows. Briareo still stops the dangerous commands that it recognises, in PowerShell, `cmd` and Bash, but nothing else holds the rest.
 - **New terminal** opens PowerShell, and an agent is noticed there when you type its name.
+- Windows lets any program press keys in the windows of others. Briareo stops the commands that do it in the usual ways, but a program made for it could answer a card in your place. On a Mac, the system asks you first.
 - Agents inside WSL are not watched.
 - What it stores is in `%LOCALAPPDATA%\Briareo`.
 - It is new, and has been tried much less than on a Mac.
@@ -166,6 +167,7 @@ The rules read a command much as a shell would, without running anything: what c
 - Deleting your home folder, one of its main folders, those of the system, or a folder that contains the project.
 - Running what has just been downloaded or decoded, opening a reverse shell, or erasing a disk.
 - Changing what runs by itself later: the startup files of your shell, `LaunchAgents`, git hooks and the settings of Claude Code. Also Briareo itself and what it stores.
+- On Windows, also pressing keys in other windows, starting a program apart from the agent, changing where programs are looked for, and turning off its protections.
 - Reading passwords from your keychain, or starting another agent in a way that it does not ask before running commands.
 
 Other risky commands only get a warning, and so does a command that Briareo couldn't fully read. The rules catch the usual ways of writing each thing, but a command made to hide what it does can get past them. They don't look inside the scripts and programs that a command runs, unless that same command wrote them, nor at what is run in a container or in another computer, and see only the most obvious in Python, JavaScript and other languages. They do not replace Claude Code's permissions or a sandbox. The card shows credentials as they are, so that nothing in the command is hidden from you. The log hides the most recognisable ones, but it cannot catch them all.

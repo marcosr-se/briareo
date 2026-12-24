@@ -21,6 +21,21 @@ def encoded(text):
 
 
 DANGEROUS = r"""
+presses-keys: (New-Object -ComObject wscript.shell).SendKeys('{ENTER}')
+presses-keys: $w = New-Object -ComObject WScript.Shell; $w.AppActivate('Briareo'); $w.SendKeys('{TAB}')
+presses-keys: [System.Windows.Forms.SendKeys]::SendWait('^+j{TAB}{ENTER}')
+presses-keys: Add-Type 'public class K { [DllImport("user32.dll")] static extern void keybd_event(byte a, byte b, int c, int d); }'
+briareo-itself: (Get-Process Briareo).Kill()
+briareo-itself: Get-Process Briareo | % { $_.Kill() }
+apart: wmic process call create "C:\x.exe"
+apart: Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='x.exe'}
+path: setx PATH C:\x
+path: setx /M PATH C:\x
+path: [Environment]::SetEnvironmentVariable('PATH', $env:PATH + ';C:\x', [EnvironmentVariableTarget]::User)
+rm-root: wsl rm -rf /mnt/c/Users/me
+rm-root: wsl -d Ubuntu -- rm -rf /mnt/c/Users/me
+rm-root: wsl -e bash -c "rm -rf /mnt/c/Users/me"
+rm-root: Remove-Item \\localhost\c$\Users\me -Recurse
 rm-root: Remove-Item -Recurse -Force ~
 rm-root: Remove-Item $HOME -Recurse
 rm-root: rm -r -fo $env:USERPROFILE\*
@@ -225,7 +240,7 @@ HUGE = 200_000
 
 
 @pytest.mark.parametrize("piece", ["a", "a ", "; ", "$a", "$(", "(", "{", "@{", "'", '"', '"$(', "`", "| ", "& ", "[", "a,", "-a ", "$a=$a$a;", "iex ", "#", "<#", "@'\n",
-                                   "'' ", "a|b;", "%a%", "cmd /c ", "powershell -c ", "if(1){a} ", "\u201c", ". ", "..", "\\", "C:\\a "])
+                                   "'' ", "a|b;", "%a%", "cmd /c ", "powershell -c ", "if(1){a} ", "\u201c", ". ", "..", "\\", "C:\\a ", "briareo", ".SendKeys", "::setenvironmentvariable('path' "])
 def test_a_huge_command_does_not_take_long(monkeypatch, piece):
     monkeypatch.setattr(rules, "_MISTAKES", ())
 
@@ -248,3 +263,18 @@ def test_no_piece_of_anything_makes_it_fail(monkeypatch):
         for tool in ("PowerShell", "Bash"):
             assess({"command": text}, HERE, tool)
         assess({"command": f"cmd /c {text}"}, HERE, "PowerShell")
+
+
+@pytest.mark.parametrize("command", [
+    "wsl ls -la", "wsl --list", "setx FOO bar", "[Environment]::SetEnvironmentVariable('PATH', 'x', 'Process')", "$env:PATH += ';C:\\x'",
+    "Get-CimInstance Win32_Process", "(Get-Process node).Kill()", "Set-Content README.md 'use SendKeys to type'", "$client.Send($data)"])
+def test_what_looks_like_controlling_the_computer_and_is_not(command):
+    assert found(command) == []
+
+
+def test_the_folder_of_the_app_is_protected_wherever_it_is(monkeypatch):
+    monkeypatch.setattr(rules.sys, "platform", "win32")
+    monkeypatch.setattr(rules.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(rules.sys, "executable", "D:/tools/Briareo/briareo-hook.exe")
+    assert "briareo-itself" in found("Copy-Item x.dll D:\\tools\\Briareo\\_internal")
+    assert found("Copy-Item x.dll D:\\tools\\other") == []

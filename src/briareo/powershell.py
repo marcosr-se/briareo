@@ -55,6 +55,9 @@ _DECODES = re.compile(r"(?i)frombase64string|\bfromhexstring|gzipstream|deflates
 _RUNS = re.compile(r"(?i)scriptblock\]::create|\.invoke\(|invokescript\(|\.invokereturnasis\(|\]::load\(|executioncontext")
 _DELETES = re.compile(r"(?i)(?:directory|file)\]::delete\(\s*+([^,)]+)(,)?")
 _WRITES = re.compile(r"(?i)file\]::(?:write|append|create|copy|move|replace)\w*\(\s*+([^,)]*)")
+_PRESSES = re.compile(r"(?i)\.send(?:keys|wait)\(|\]::send(?:wait)?\(|\.appactivate\(|\b(?:keybd_event|mouse_event|sendinput|setcursorpos)\b|\binvokepattern\b")
+_KILLS = re.compile(r"(?i)briareo\S{0,60}\.(?:kill|closemainwindow)\(")
+_SETS_PATH = re.compile(r"(?i)\]::setenvironmentvariable\(\s*+['\"]?path\b[^)]{0,300}\b(?:user|machine)\b")
 _SOCKET = re.compile(r"(?i)net\.sockets\.(?:tcp|udp)client|net\.sockets\.socket")
 
 
@@ -62,6 +65,7 @@ def windows_path(path: str) -> str:
     """Written with the bars of the others, as the rules want it."""
     path = path.replace("\\", "/")
     # What the system adds so that a path is not looked at.
+    path = re.sub(r"^//(?:localhost|127\.0\.0\.1|[?.]/unc/localhost)/([A-Za-z])\$(?=/|$)", r"\1:", path, flags=re.IGNORECASE)
     return re.sub(r"^//[?.]/(?=[A-Za-z]:)|^(?:microsoft\.powershell\.core/)?(?:filesystem|registry)::", "", path, flags=re.IGNORECASE)
 
 
@@ -363,6 +367,9 @@ class PowerShell:
             reader._remove([windows_path(found[1].strip())], recursive=bool(found[2]))
         for found in _WRITES.finditer(word):
             reader._write(windows_path(found[1].strip()))
+        for looks, rule in ((_PRESSES, "presses-keys"), (_KILLS, "briareo-itself"), (_SETS_PATH, "path")):
+            if looks.search(word):
+                reader._find(rule)
         if _SOCKET.search(word):
             self.variables["\x00socket"] = "1"
         return word
@@ -516,9 +523,12 @@ class PowerShell:
             case "disable-computerrestore":
                 reader._find("backups")
             case "invoke-wmimethod" | "invoke-cimmethod" if any(re.match("(?i)win32_process", arg) for arg in args):
+                reader._find("apart")
                 command = _value(args, "-argumentlist", "-arguments")
                 if command:
                     reader.command_line(re.sub(r"(?i)^\W*commandline\W+", "", command))
+            case "add-type" if any(_PRESSES.search(arg) for arg in args):
+                reader._find("presses-keys")
             case "import-module" | "add-type" if paths and any(_DOWNLOADED in (reader._contents(path) or "") for path in paths):
                 reader._find("download-and-run")
         return next((mark for mark in (_DOWNLOADED, _DECODED) if given and mark in given), _UNKNOWN)
@@ -713,7 +723,19 @@ def windows_program(reader: _Reader, name: str, args: list[str], given: str | No
             if re.search(r"(?i)shadowcopy.*delete", text):
                 reader._find("backups")
             elif found := re.search(r"(?i)process\s+call\s+create\s+(.+)", text):
+                reader._find("apart")
                 reader.command_line(found[1].strip("\"'"))
+        case "setx" if "path" in low[:-1]:
+            reader._find("path")
+        case "wsl":
+            at, whole = 0, False
+            while at < len(args) and args[at][:1] == "-":
+                whole = low[at] in ("-e", "--exec")
+                at += 1 + (low[at] in ("-d", "--distribution", "-u", "--user", "--cd", "--shell-type"))
+                if whole or low[at - 1] == "--":
+                    break
+            if args[at:]:
+                return reader._judge(args[at:], given) if whole else reader.run(" ".join(args[at:]), given)
         case "netsh" if "off" in low and ("advfirewall" in low or "firewall" in low) or "opmode" in low and "disable" in low:
             reader._find("windows-protection")
         case "net" if low[:1] and low[0] in ("user", "localgroup") and "/add" in low:
@@ -753,4 +775,4 @@ def windows_program(reader: _Reader, name: str, args: list[str], given: str | No
 # Without the numbers at the end, which could be of a version.
 PROGRAMS = {"powershell", "pwsh", "powershell_ise", "cmd", "format", "diskpart", "cipher", "reg", "schtasks", "sc", "taskkill", "tskill", "vssadmin", "wbadmin",
             "wmic", "netsh", "net", "certutil", "bitsadmin", "mshta", "regsvr", "rundll", "msiexec", "runas", "cmdkey", "vaultcmd", "robocopy",
-            "takeown", "icacls"}
+            "takeown", "icacls", "setx", "wsl"}
