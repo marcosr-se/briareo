@@ -13,8 +13,8 @@ if sys.platform != "darwin":
     pytest.skip("macOS", allow_module_level=True)
 
 import AppKit
-import WebKit
 from Foundation import NSDate, NSMakeRect, NSRunLoop
+from webview.dom import _dnd_state as dropped_files
 from webview.platforms.cocoa import BrowserView
 
 STANDIN = """
@@ -33,6 +33,7 @@ const answers = {
   output: () => new Promise(() => {}),
   quote: async (id, text) => `From ${id}:\\n\\n${text.trim()}`,
   screen_reader: async () => window.reader ?? false,
+  dropped: async () => { calls.push(["dropped"]); return window.paths ?? ""; },
   history: async () => 2_400_000,
   delete_history: async () => { calls.push(["delete_history"]); return 0; },
   hand_over: async (...args) => { calls.push(["hand_over", ...args]); return window.refusal ?? ""; },
@@ -70,7 +71,7 @@ class Page:
                  "update": "", "layout": {"all": True, "yours": False, "big": 0.56, "rows": []}} | start
         self.start = start
         AppKit.NSApplication.sharedApplication().setActivationPolicy_(2)  # neither a window nor an icon
-        self.view = WebKit.WKWebView.alloc().initWithFrame_(NSMakeRect(0, 0, *size))
+        self.view = BrowserView.WebKitHost.alloc().initWithFrame_(NSMakeRect(0, 0, *size))
         window._keep_the_page(window.page("the-code", windows))
         self.guard = BrowserView.BrowserDelegate.alloc().init()
         self.view.setNavigationDelegate_(self.guard)
@@ -165,6 +166,33 @@ def test_a_file_dropped_on_it_is_not_opened(page, kind):
     it = page(info("api"))
     for place in ("document.body", "document.querySelector('.xterm textarea')"):
         assert it.js(f"!{place}.dispatchEvent(new DragEvent('{kind}', {{ bubbles: true, cancelable: true }}))")
+
+
+def test_files_are_written_in_the_terminal_where_they_fall(page, tmp_path):
+    from dragging import drop
+
+    it = page(info("a"), info("b"))
+    hidden = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(((0, 0), (1240, 780)), 0, AppKit.NSBackingStoreBuffered, False)
+    hidden.setReleasedWhenClosed_(False)
+    hidden.setContentView_(it.view)
+    files = [tmp_path / "one ñ.png", tmp_path / "folder"]
+    files[0].write_text("x")
+    files[1].mkdir()
+    it.js("void (window.paths = '/one /two ')")
+    where = {id: it.js(f"(() => {{ const at = agents.get('{id}').box.getBoundingClientRect(); return [at.left + at.width / 2, 780 - at.top - at.height / 2]; }})()") for id in "ab"}
+    assert it.js("active") == "b"
+    assert drop(it.view, files, where["a"], lambda: it.wait(0.2))
+    it.until("calls.some(([name]) => name === 'write')")
+    assert it.calls("write") == [["a", "/one /two "]] and it.js("active") == "a"
+    assert [os.path.samefile(path, file) for (_, path), file in zip(dropped_files["paths"], files, strict=True)] == [True, True]
+    dropped_files["paths"] = []
+    assert it.js("document.querySelectorAll('.over').length") == 0
+    # Neither on the list nor on what covers the terminals.
+    assert not drop(it.view, files, (60, 400), lambda: it.wait(0.2))
+    it.click("#settings")
+    assert not drop(it.view, files, where["a"], lambda: it.wait(0.2))
+    assert len(it.calls("write")) == len(it.calls("dropped")) == 1 and dropped_files["paths"] == []
+    assert it.js("document.title") == "Briareo"
 
 
 def test_a_link_written_by_an_agent_does_nothing(page):

@@ -1,9 +1,12 @@
+import os
+import subprocess
+import sys
 import unicodedata
 
 import pytest
 
 from briareo import names
-from briareo.names import MAX_NAME, clean, unique, visible
+from briareo.names import MAX_NAME, as_dropped, clean, unique, visible
 
 
 @pytest.mark.parametrize("text, name", [
@@ -36,3 +39,22 @@ def test_what_is_sent_has_nothing_that_a_terminal_would_obey():
     clean_text = names.readable(text)
     assert clean_text == "one\ufffd[201~\n    two\n\ufffdthree\ufffd\ufffd"
     assert names.readable(clean_text) == clean_text
+
+
+@pytest.mark.parametrize(("path", "on_a_mac"), [
+    ("/a/b-1_2.png", "/a/b-1_2.png"), ("/a b/ñ 100%.png", "/a\\ b/ñ\\ 100%.png"), ("/a/$(x)`y`;&|'\"!*.txt", "/a/\\$\\(x\\)\\`y\\`\\;\\&\\|\\'\\\"\\!\\*.txt"),
+    ("/a/10.30\u202fAM.png", "/a/10.30\u202fAM.png"), ("/a/👨\u200d👩.png", "/a/👨\u200d👩.png"), ("/a/back\\slash", "/a/back\\\\slash"),
+    ("/a/x\ny", ""), ("/a/\x1b[201~", ""), ("/a/\u2028", ""), ("/a/\udcff", "")])
+def test_a_dropped_path_is_one_word_for_the_shell(path, on_a_mac):
+    assert as_dropped(path, windows=False) == on_a_mac
+    if on_a_mac and sys.platform != "win32":
+        for shell in ("/bin/sh", "/bin/zsh"):
+            if os.path.exists(shell):
+                assert subprocess.run([shell, "-c", f"printf %s {on_a_mac}"], capture_output=True).stdout.decode() == path
+
+
+@pytest.mark.parametrize(("path", "on_windows"), [
+    ("C:\\a\\b.png", "C:\\a\\b.png"), ("C:\\a b\\ñ.png", '"C:\\a b\\ñ.png"'), ("C:\\a&b;c.txt", '"C:\\a&b;c.txt"'),
+    ("C:\\it's $(x)`.txt", "'C:\\it''s $(x)`.txt'"), ("C:\\a\u201db c", "'C:\\a\u201db c'"), ("C:\\$a\u2019b.txt", "'C:\\$a\u2019\u2019b.txt'"), ("C:\\it's.txt", '"C:\\it\'s.txt"'), ("C:\\a\nb", "")])
+def test_a_dropped_path_on_windows(path, on_windows):
+    assert as_dropped(path, windows=True) == on_windows

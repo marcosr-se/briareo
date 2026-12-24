@@ -779,6 +779,31 @@ document.addEventListener("keydown", (event) => {
   if (agent) { event.preventDefault(); goTo(agent); }
 });
 new ResizeObserver(() => place()).observe($("terminals"));
-// A file dropped here would be opened in place of the page.
-for (const kind of ["dragenter", "dragover", "drop"]) window.addEventListener(kind, (event) => event.preventDefault(), true);
+// Files dropped on a terminal write where they are, as in any other. Nothing else that is dropped does
+// anything: a file would be opened in place of the page.
+let landing = null;
+function land(box) {
+  if (box === landing) return;
+  landing?.classList.remove("over");
+  box?.classList.add("over");
+  landing = box;
+}
+for (const kind of ["dragenter", "dragover", "drop"]) window.addEventListener(kind, (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  const files = event.dataTransfer?.types.includes("Files");
+  const box = files && !$("work").inert ? event.target.closest?.(".pane") ?? null : null;
+  land(kind === "drop" ? null : box);
+  if (event.dataTransfer) event.dataTransfer.dropEffect = box ? "copy" : "none";
+  if (kind === "drop" && files) dropOn([...agents.values()].find((agent) => agent.box === box), event.dataTransfer.files);
+}, true);
+window.addEventListener("dragleave", (event) => { if (!event.relatedTarget) land(null); }, true);
+// Also asked for when they are for nobody, so that they do not go with the next ones.
+async function dropOn(agent, files) {
+  if (WINDOWS) window.chrome?.webview?.postMessageWithAdditionalObjects("FilesDropped", files);
+  const text = await ask("dropped");
+  if (!agent || !text || agents.get(agent.info.id) !== agent) return;
+  show(agent.info.id);
+  agent.term.paste(text);
+}
 window.addEventListener("pywebviewready", listen, { once: true });

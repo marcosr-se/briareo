@@ -295,3 +295,10 @@ def test_new_versions_are_looked_for_when_you_ask_for_it(noted_api, monkeypatch)
     assert not looked.wait(0.1)
     noted_api[0].set("updates", True)
     assert looked.wait(5)
+
+
+def test_the_files_dropped_are_told_once(noted_api, monkeypatch):
+    monkeypatch.setitem(window.dropped_files, "paths", [("b", "/a/b c"), ("bad", "/a/b\x1b"), ("folder", "/a/folder/"), ("", "/")])
+    space = '"/a/b c"' if sys.platform == "win32" else "/a/b\\ c"
+    assert noted_api[0].dropped() == f"{space} /a/folder / "
+    assert noted_api[0].dropped() == ""

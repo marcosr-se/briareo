@@ -94,6 +94,16 @@ def steps(page, api):
     js("[...agents.values()][0].term.paste('echo (6*7)\\r')")
     until(lambda: "\n42" in text(), 40)
     said["terminal"] = True
+    # Files dropped on the terminal, as the browser would tell it.
+    (dropped := Path(sys.argv[1]) / "it's ñ.txt").write_text("x")
+    at = json.loads(js("(() => { const at = [...agents.values()][0].box.getBoundingClientRect(); return JSON.stringify([at.left + 200, at.top + 100]); })()"))
+    for kind in ("dragEnter", "dragOver", "drop"):
+        told = {"type": kind, "x": at[0], "y": at[1], "data": {"items": [], "files": [str(dropped)], "dragOperationsMask": 1}}
+        here(lambda: page.native.browser.webview.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchDragEvent", json.dumps(told)) and None)
+        time.sleep(0.3)
+    until(lambda: "ñ.txt" in text().replace("\n", ""))
+    said["dropped"] = str(dropped) in text().replace("\n", "")
+    said["still here"] = js("connected")
     # The process that draws it ends, and the page comes back with its terminal.
     old = js("window.old = 1")
     page.events.loaded.clear()
@@ -152,6 +162,10 @@ def test_the_page_opens_and_nothing_takes_its_place(said):
 
 def test_a_terminal_works_from_the_page(said):
     assert said["terminal"]
+
+
+def test_a_file_dropped_writes_where_it_is(said):
+    assert said["dropped"] is True and said["still here"] is True
 
 
 def test_a_page_that_falls_comes_back(said):

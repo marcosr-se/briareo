@@ -143,7 +143,8 @@ h2 { font-size: 19px; font-weight: 600; }
 .several { margin: 0 10px 10px; }
 .several .pane { inset: auto; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .several .pane.front { border-color: var(--green); }
-.several .pane.over { border-color: var(--text); }
+.pane.over { box-shadow: inset 0 0 0 1px var(--text); }
+.several .pane.over { box-shadow: none; border-color: var(--text); }
 .several .pane.moving { opacity: .55; }
 .several .screen { margin: 4px 2px 4px 10px; }
 .several .head { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 5px 4px 12px; font-size: 13px; border-bottom: 1px solid var(--line); white-space: nowrap; }

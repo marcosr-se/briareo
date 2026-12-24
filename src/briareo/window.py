@@ -14,13 +14,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 import webview
+from webview.dom import _dnd_state as dropped_files
 
 from . import VERSION
 from .agents import WATCHED
 from .awake import Awake
 from .events import ASKING, FAILED, FINISHED
 from .hub import SYSTEM, Hub, default_log_dir
-from .names import MAX_NAME
+from .names import MAX_NAME, as_dropped
 from .updates import PAGE as LAST_VERSION
 from .updates import Updates
 
@@ -29,6 +30,7 @@ if sys.platform == "win32":
 
 WEB = Path(__file__).parent / "web"
 BACKGROUND = "#0B1311"
+MOST_FILES = 100  # dropped at once
 # What a notification says when an agent waits for you and there is no danger in it.
 WAITS = {
     ASKING: ("{} is waiting for you", "It asks for permission or has a question. Answer in its terminal."),
@@ -284,6 +286,12 @@ class Api:
             return "There is nothing to send."
         return self._hub.hand_over(from_id, to_id, text, note)
 
+    def dropped(self) -> str:
+        """What to write in a terminal for the files that you have just dropped on it. A web page is never told where they are."""
+        paths, dropped_files["paths"] = dropped_files["paths"], []
+        paths = [path.rstrip("/") or path for _, path in paths[:MOST_FILES]]
+        return "".join(f"{one} " for one in map(as_dropped, paths) if one)
+
     def resize(self, agent_id: str, cols: int, rows: int) -> None:
         self._hub.resize(agent_id, int(cols), int(rows))
 
@@ -405,6 +413,7 @@ def _keep_the_page(html: str = "") -> None:
     window exists, because its page starts to load at once. If the system ends the process that
     draws it, it is loaded again: the agents have gone on, and it asks for all that there is.
     """
+    dropped_files["num_listeners"] = 1  # so that pywebview notes where they are
     if sys.platform == "win32":
         native.keep_the_page(may_load_again, lambda: _kept_page["lost"]())
     if sys.platform != "darwin":

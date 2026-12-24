@@ -127,7 +127,6 @@ def keep_the_page(may_load_again: Callable[[list[float]], bool], lost: Callable[
 
     def when_ready(self, sender, args) -> None:
         if args.IsSuccess:
-            self.webview.AllowExternalDrop = False
             core = sender.CoreWebView2
             core.ProcessFailed += functools.partial(fallen, self)
             core.FrameNavigationStarting += functools.partial(never, self)

@@ -7,6 +7,8 @@ hide anything, reorder the text around it, fill the screen or be empty.
 
 from __future__ import annotations
 
+import re
+import sys
 import unicodedata
 from collections.abc import Iterable
 
@@ -33,6 +35,18 @@ def readable(text: str) -> str:
     """
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     return "\n".join(visible(line.expandtabs(4)).rstrip() for line in lines).strip("\n")
+
+
+def as_dropped(path: str, windows: bool = sys.platform == "win32") -> str:
+    """A path as the terminals write one that is dropped on them. Nothing if its name has something that a terminal would obey."""
+    if any(unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp") for char in path):
+        return ""
+    if not windows:  # letters of any language stay as they are, and so do the odd spaces of the screenshots
+        return "".join(f"\\{char}" if char.isascii() and not re.match(r"[\w@%+=:,./-]", char) else char for char in path)
+    if re.fullmatch(r"[\w@+=:./\\-]+", path):
+        return path
+    # Between double quotes PowerShell would still look for these. It takes the curly quotes for the plain ones.
+    return "'" + re.sub(r"(['\u2018-\u201b])", r"\1\1", path) + "'" if re.search(r"[$`\u201c-\u201f]", path) else f'"{path}"'
 
 
 def clean(text: object) -> str:
