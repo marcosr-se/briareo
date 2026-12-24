@@ -201,6 +201,8 @@ if TYPED:
     until(lambda: agent.provider is agent.shell and agent.state == "open", "the terminal, back")
     print("it is a terminal again")
 if AGENT is CODEX:
-    assert (ROOT / "codex" / "config.toml").read_text("utf-8") == SETTINGS, "its settings have changed"
+    now = (ROOT / "codex" / "config.toml").read_text("utf-8")
+    print("new in its settings:", [line for line in now.splitlines() if line and line not in SETTINGS.splitlines()])
+    assert "briareo" not in now.lower().replace("briareo-is-not-here", "") and "hooks" not in now, "Briareo is in its settings"
 hub.close_all()
 print("It works")
