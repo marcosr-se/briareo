@@ -48,6 +48,7 @@ _REDIRECT = re.compile(r"[*1-6]?(>>?)(&[12])?")
 _ASSIGN = re.compile(r"[ \t]*([-+*/%]|\?\?)?=(?![=])")
 _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "", "a": "", "b": "", "e": "", "f": "", "v": ""}
 _SINGLE, _DOUBLE = "'\u2018\u2019\u201a\u201b", '"\u201c\u201d\u201e'  # PowerShell takes the curly ones too
+_WHICH, _SPLAT = re.compile(r"\[(\d{1,2})\]"), re.compile(r"(?i)@args\b")
 _KEYWORDS = {"if", "elseif", "else", "while", "until", "do", "for", "foreach", "switch", "try", "catch", "finally", "trap", "function", "filter",
              "param", "begin", "process", "end", "return", "throw", "exit", "break", "continue", "workflow", "class", "using", "in", "data"}
 
@@ -70,6 +71,11 @@ _EACH = re.compile(r"(?i)\s*\(\s*\$(\w+)\s+in\b")
 _DEFINES = re.compile(r"\s*(?:global:|script:)?([\w-]+)\s*(?:\(([^()]*)\))?\s*\{")
 _PARAMETERS = re.compile(r"(?i)\s*(?:\[cmdletbinding\([^()]*\)\]\s*)?param\s*\(((?:[^()]|\([^()]*\))*)\)")
 _ITEMS = re.compile(r" , |\n")
+# What is said of a function or of its parameters, and each of these with what it is if it is not given.
+_SAID = re.compile(r"(?i)\[(?:cmdletbinding|parameter|alias|outputtype|validate\w+|supportswildcards|diagnostics\.codeanalysis\.\w+)\b(?:\([^()\n]{0,1000}\))?\]")
+_PARAMETER = re.compile(r"(?i)(\[switch\]\s*)?\$(\w+)(?:\s*=\s*(\"[^\"\n]*\"|'[^'\n]*'|[^\s,)]+))?")
+# A path written with the bars of Windows, and not a text that has one of them.
+_WITH_BARS = re.compile(r"[^\s\\\"'|<>;&()\[\]{}*?^=,]*(?:\\[^\\\"'|<>;&()\[\]{}^\n]+)+\\?")
 # The services that protect Windows, and the settings of its registry that do.
 _GUARDS = {"windefend", "mpssvc", "wscsvc", "sense", "securityhealthservice"}
 _GUARD_SETTINGS = {"enablelua": ("0", "0x0"), "disableantispyware": ("1", "0x1"), "disablerealtimemonitoring": ("1", "0x1")}
@@ -82,6 +88,11 @@ def windows_path(path: str) -> str:
     # What the system adds so that a path is not looked at.
     path = re.sub(r"^//(?:localhost|127\.0\.0\.1|[?.]/unc/localhost)/([A-Za-z])\$(?=/|$)", r"\1:", path, flags=re.IGNORECASE)
     return re.sub(r"^//[?.]/(?=[A-Za-z]:)|^(?:microsoft\.powershell\.core/)?(?:filesystem|registry)::", "", path, flags=re.IGNORECASE)
+
+
+def _bars(args: list[str]) -> list[str]:
+    """For a program that is not of Windows, whose rules want the others."""
+    return [windows_path(arg) if "\\" in arg and _WITH_BARS.fullmatch(arg) else arg for arg in args]
 
 
 def _is(arg: str, name: str, least: int = 2) -> bool:
@@ -237,6 +248,9 @@ class PowerShell:
                 self.at = equal.end()
                 target = self._variable_name(name), bool(equal[1])
                 continue
+            if not words and not called and char == "[" and (said := _SAID.match(text, at)):
+                self.at = said.end()
+                continue
             word, kind = self._word()
             if not words and not called and kind == "bare" and word.lower() in _KEYWORDS and text[self.at:self.at + 1] not in ".\\/:":
                 # What goes with them is read as code, because it could run.
@@ -248,7 +262,7 @@ class PowerShell:
                     self._list("}")
                     body = text[begin:self.at - 1]
                     given_to = defined[2] or (inside[1] if (inside := _PARAMETERS.match(body)) else "")
-                    self.reader.shell_functions[defined[1].lower()] = [name.lower() for name in re.findall(r"\$(\w+)", given_to)], body
+                    self.reader.shell_functions[defined[1].lower()] = given_to, body
                     continue
                 if word.lower() in ("function", "filter", "class", "workflow", "using", "param"):
                     self.at = _BLANK.match(text, self.at).end()
@@ -292,6 +306,10 @@ class PowerShell:
             elif char == "@" and text[at + 1:at + 2] in ("'", '"'):
                 found.append(self._document())
                 kind = kind or "text"
+            elif char == "@" and not found and _SPLAT.match(text, at):
+                self.at += 5
+                found.append(self.variables.get("args", _UNKNOWN))
+                kind = "value"
             elif char == "@" and text[at + 1:at + 2] in ("(", "{"):
                 self.at += 1
                 kind = kind or "value"
@@ -301,7 +319,11 @@ class PowerShell:
                 kind = kind or "value"
             elif char == "$" and (name := _NAME.match(text, at)):
                 self.at = (_PROFILE.match(text, at) or name).end()
-                found.append(self._variable(name))
+                value = self._variable(name)
+                if self._variable_name(name) == "args" and (which := _WHICH.match(text, self.at)):
+                    self.at = which.end()
+                    value = (value.split(" , ") + [_UNKNOWN] * 100)[int(which[1])]
+                found.append(value)
                 kind = kind or "value"
             elif char in "({" and kind == "bare" and "".join(found).lower() in _KEYWORDS:
                 break
@@ -439,8 +461,13 @@ class PowerShell:
         if expression:
             return " ".join(words) if len(words) < 100 else _UNKNOWN
         if first[:1] == _BLOCK:
-            return _UNKNOWN  # already read
-        args = [arg for arg in args if arg != ","]
+            if not args or "\x00" in reader.calling:
+                return _UNKNOWN  # already read
+            body = first[1:]
+            reader.shell_functions["\x00"] = (inside[1] if (inside := _PARAMETERS.match(body)) else ""), body
+            return self._function("\x00", [arg for arg in args if arg != ","], given)
+        # What came with @args can begin with an option.
+        args = [part for arg in args if arg != "," for part in (arg.split(" , ") if arg[:1] == "-" else [arg])]
         plain = first.translate(_MARKS)
         if _DOWNLOADED in first or _DECODED in first:
             reader._find("download-and-run" if _DOWNLOADED in first else "base64-and-run")
@@ -451,26 +478,39 @@ class PowerShell:
         name = re.sub(r"^.*[\\/](?=[\w-]+-\w+$)", "", plain).lower()
         name = _ALIASES.get(name, name)
         if name in reader.shell_functions and name not in reader.calling and not re.search(r"[\\/]", plain):
-            return self._function(name, args, given)
+            out = self._function(name, args, given)
+            if name not in _CMDLETS:  # who has the name of one of them can still be somewhere else what it seems
+                return out
         if name in _CMDLETS or "-" in name and not re.search(r"[\\/.]", name):
             return self._cmdlet(name, args, given)
         if (out := _run_file(reader, windows_path(plain), given)) is not None:
             return out
-        return reader._judge([windows_path(plain), *(arg.lstrip(_BLOCK) for arg in args)], given)
+        return reader._judge([windows_path(plain), *_bars([arg.lstrip(_BLOCK) for arg in args])], given)
 
     def _function(self, name: str, args: list[str], given: str | None) -> str:
-        parameters, body = self.reader.shell_functions[name]
-        free = [one for one in parameters if not any(arg.lower() == f"-{one}" for arg in args)]
-        at = 0
-        while at < len(args):
-            arg = args[at]
-            at += 1
-            if arg[:1] == "-" and arg[1:].lower() in parameters and at < len(args):
-                self.variables[arg[1:].lower()] = args[at]
-                at += 1
-            elif arg[:1] != "-" and free:
-                self.variables[free.pop(0)] = arg
+        given_to, body = self.reader.shell_functions[name]
         self.reader.calling.add(name)
+        parameters = {}  # whether each is only yes or no
+        for one in _PARAMETER.finditer(_SAID.sub("", given_to)):
+            parameters[one[2].lower()] = bool(one[1])
+            if one[3]:
+                self.variables[one[2].lower()] = self.reader.powershell(one[3])
+        named, rest, at = set(), [], 0
+        while at < len(args):
+            arg, _, value = args[at].partition(":") if args[at][:1] == "-" else (args[at], "", "")
+            at += 1
+            which = next((one for one in parameters if len(arg) > 1 and arg[:1] == "-" and one.startswith(arg[1:].lower())), None)
+            if which is None:
+                rest.append(args[at - 1])
+                continue
+            named.add(which)
+            if value or not parameters[which] and at < len(args):
+                self.variables[which] = value or args[at]
+                at += not value
+        for one in parameters:
+            if one not in named and not parameters[one] and rest and rest[0][:1] != "-":
+                self.variables[one] = rest.pop(0)
+        self.variables["args"] = " , ".join(rest)
         out = self.reader.powershell(body, given)
         self.reader.calling.discard(name)
         return out
@@ -690,7 +730,7 @@ def powershell_program(reader: _Reader, args: list[str], given: str | None) -> s
 
 _CMD_WORD = re.compile(r"(?:\^.|\"[^\"\n]*\"?|[^\s&|<>()^\",;=])+", re.DOTALL)
 # for, with its options, its variable and what it goes through.
-_LOOP = re.compile(r"(?i)(?<![\w\"/.-])f\^?o\^?r((?:[ \t]+/[dflr](?:[ \t]+(?:\"[^\"\n]{0,300}\"|[^\s%\"/(][^\s%\"(]{0,300}))?){0,3})[ \t]+%{1,2}([a-z])[ \t]+in[ \t]*\(([^()]{0,5000})\)[ \t\r\n]*do\b")
+_LOOP = re.compile(r"(?i)(?<![\w\"/.-])f\^?o\^?r((?:[ \t]+/[dflr](?:[ \t]+(?:\"[^\"\n]{0,300}\"|(?:%\w{2,60}%|[^\s%\"/(])[^\s%\"(]{0,300}))?){0,3})[ \t]+%{1,2}([a-z])[ \t]+i\^?n[ \t]*\(((?:\"[^\"\n]*+\"|[^()\"])*+)\)[ \t\r\n]*d\^?o\b")
 _PERCENT = re.compile(r"%([^%\s:]{1,60})(?::[^%\n]{0,60})?%|!([^!\s]{1,60})!")
 
 
@@ -706,6 +746,11 @@ def cmd(reader: _Reader, text: str) -> str:
     if loop := _LOOP.search(text):
         out = cmd(reader, text[:loop.start()]) if text[:loop.start()].strip(" \t\r\n@&(") else ""
         options, items = loop[1].lower(), loop[3]
+        letters = re.escape(loop[2])
+        if "/f" in options and (parts := re.search(r"tokens=[^\s\"]*[,*-]", options)):
+            # It has more of them, whose letters are the next ones, unless they are of another inside.
+            others = {one[1].lower() for one in re.finditer(r"%([a-zA-Z])[ \t]+in\b", text[loop.end():])}
+            letters = f"[{letters}{''.join(chr(one) for one in range(ord(loop[2]) + 1, min(ord(loop[2]) + 6, 123)) if chr(one).lower() not in others and chr(one).isalpha())}]"
         if "/f" in options and items.strip()[:1] in ("'", "`"):
             cmd(reader, re.sub(r"\^(.)", r"\1", items.strip().strip("'`")))
             items = _UNKNOWN
@@ -715,8 +760,8 @@ def cmd(reader: _Reader, text: str) -> str:
             known_items = [f"{_clean(root[1])}\\{one}" for one in known_items]
         for one in known_items:
             reader._spend(len(text) - loop.end())
-            again = re.compile(rf"%{{1,2}}(?:~[a-z]*)?{re.escape(loop[2])}(?![a-z0-9]*%)")
-            out = cmd(reader, again.sub(lambda _: one, text[loop.end():]))
+            again = re.compile(rf"(%\w{{2,60}}%)|%{{1,2}}(?:~[a-z]*)?{letters}(?![a-z0-9]*%)")
+            out = cmd(reader, again.sub(lambda found: found[1] or one, text[loop.end():]))
         reader.depth -= 1
         return out
 
@@ -759,10 +804,16 @@ _BEFORE_CMD = {"call", "start", "if", "else", "for", "do", "not", "exist", "erro
 def _after_word(reader: _Reader, name: str, words: list[str], at: int) -> int:
     """Where the command begins that goes after one of those."""
     if name == "start":
-        while at < len(words) and words[at][:1] == "/":
-            at += 2 if words[at].lower() == "/d" else 1
-        if at < len(words) and " " in words[at] and at + 1 < len(words) or at < len(words) and not words[at]:
-            at += 1  # the title of its window
+        titled = False
+        while at < len(words):
+            if words[at][:1] == "/":
+                at += 2 if words[at].lower() == "/d" else 1
+            elif not titled and (not words[at] or at + 1 < len(words) and (" " in words[at] or words[at + 1][:1] == "/" and re.fullmatch(r"(?i)/(?:b|i|d|min|max|wait|low|normal|high|shared|separate|node|affinity)", words[at + 1])
+                                                                           and not re.match(r"(?i)(?:cmd|powershell|pwsh)(?:\.exe)?$", words[at]))):
+                titled = True
+                at += 1  # the title of its window
+            else:
+                break
     elif name == "if":
         while at < len(words) and words[at].lower() in ("/i", "not"):
             at += 1
@@ -814,7 +865,7 @@ def _cmd_command(reader: _Reader, words: list[str], given: str | None) -> str:
             return ""
     if (out := _run_file(reader, windows_path(first), given)) is not None:
         return out
-    return reader._judge([windows_path(first), *args], given)
+    return reader._judge([windows_path(first), *_bars(args)], given)
 
 
 def cmd_program(reader: _Reader, args: list[str], given: str | None) -> str:

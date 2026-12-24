@@ -22,7 +22,7 @@ wheels = [
 
 [[package]]
 name = "briareo"
-version = "0.10.3"
+version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "pywebview" },

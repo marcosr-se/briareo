@@ -167,7 +167,10 @@ _DECLARING = {"export", "declare", "local", "readonly", "typeset"}
 # They can be made again.
 _CACHES = {"~/.cache", "~/.npm"}
 _HOME_VARIABLE = re.compile(r"\$(?:ENV\{['\"]?HOME['\"]?\}|\{process\.env\.HOME\}|\{?HOME\}?)|#\{(?:Dir\.home|ENV\[['\"]HOME['\"]\])\}")
-_BODY = re.compile(r"\s*+(\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*+\})*+\})*+\}|\((?:[^()]|\((?:[^()]|\([^()]*+\))*+\))*+\))")  # of a function
+# What tells where the body of a function ends: its braces, but not those that are in a text or after a #.
+_BODY_PIECE = re.compile(r"""\\.|'[^']*+'|"(?:[^"\\]|\\.)*+"|(?<![^\s;()&|])#[^\n]*|[{}()]""", re.DOTALL)
+_LONGEST_BODY = 20_000
+_SPACES = re.compile(r"\s*+")
 _STDIN = {"-", "/dev/stdin"}
 _ONLY_SAYS = {"--version", "--help"}
 # They only take orders, or do so when nothing else is said.
@@ -197,10 +200,13 @@ _SECRETS = re.compile(
     r"(?:^|[/=@:])(?:\.env(?!\.example|\.sample|\w)|\.ssh(?:/|$)|\.aws/credentials|\.netrc\b|id_(?:rsa|ed25519)\b(?!\.pub))", re.IGNORECASE)
 _KEYCHAIN = re.compile(r"\blibrary/keychains/", re.IGNORECASE)
 # Before and after a redirection that is alone.
-_AT_THE_START = re.compile(r"(?:^|[;&|\n]|(?<![\w-])(?:until|while|if|then|do|!))[ \t]*$")
-_NOTHING_GIVEN = re.compile(r"(?:^|[;&|\n(])[ \t]*cat[ \t]*<[ \t]*/dev/null[ \t]*$")
-_NOTHING_MORE = re.compile(r"(?:[ \t]*+2?>[ \t]*+(?:&1|/dev/null)(?=[\s;&|)]|$))*+[ \t]*+(?:\|\||&&|[;)\n]|$)")
-_REMOTE = re.compile(r"/dev/(?:tcp|udp)/(?!localhost/|127\.)")
+_AT_THE_START = re.compile(r"(?:^|[;&|]|(?<!\\)\n|(?<![\w-])(?:until|while|if|then|do|!))[ \t]*$")
+_NOTHING_GIVEN = re.compile(r"(?:^|[;&|(]|(?<!\\)\n)[ \t]*cat[ \t]*<[ \t]*/dev/null[ \t]*$")
+# The same between parentheses, with nothing else in them.
+_ALONE = re.compile(r"(?:^|[;&|]|(?<!\\)\n|(?<![\w-])(?:until|while|if|then|do|!)[ \t])[ \t]*\([ \t]*(?:(?::|true)[ \t]*|exec[ \t]+)?$")
+_CLOSES = re.compile(r"[ \t]*+(?:2>[ \t]*+/dev/null[ \t]*+)?\)")
+_NOTHING_MORE = re.compile(r"(?:[ \t]*+(?:2?>|&>)[ \t]*+(?:&1|/dev/null)(?=[\s;&|)]|$))*+[ \t]*+(?:\|\||&&|[;)\n]|$)")
+_REMOTE = re.compile(r"/dev/(?:tcp|udp)/(?!localhost/|127(?:\.\d{1,3}){1,3}/)")
 
 _HOME_FOLDERS = {"documents", "desktop", "downloads", "library", "pictures", "movies", "music", "applications"}
 
@@ -210,15 +216,16 @@ _LITERAL = re.compile(_TEXT)
 _RUNS = re.compile(
     r"(?:\b(?:system|popen|run|call|check_call|check_output|getoutput|exec|execSync|execFileSync|execFile|spawn|spawnSync|shell_exec|passthru)"
     r"\s*+\(|\b(?:system|exec)(?=\s++['\"])|\bdo shell script\b)\s*+(?:\[(?P<list>[^\]]{0,1000})\]|" + _TEXT + ")", re.IGNORECASE)
-_MORE_WORDS = re.compile(r"\s*+,[^)\n]{0,1000}")
+_MORE_WORDS = re.compile(r"\s*+,[^)\n]{0,400}")
 _BETWEEN_BACKTICKS = re.compile(r"`([^`\n]{1,2000}+)`")
 _GIVES_A_SHELL = re.compile(r"\bdup2\b|\bpty\.spawn\b|['\"](?:/bin/)?(?:ba|z)?sh['\"]")
 _DELETES = re.compile(r"\b(?:rmtree|rmSync|rmdirSync|removeSync|rm_rf|rm_r|rimraf|fs(?:p|\.promises)?\.rm)\b")
 _HOME_IN_CODE = re.compile(r"\b(?:Path\.home|homedir)\(\)|\bHOME\b|" + _TEXT)
-_WRITES = re.compile(r"write|append|copy|rename|\.dump\(|,\s*['\"][wax]b?\+?['\"]")
+_WRITES = re.compile(r"[wW]rite|append|copy|rename|\.dump\(|,\s*(?:mode\s*=\s*)?['\"][wax]b?\+?['\"]|\bos\.replace\b|\bshutil\.move\b|symlink|urlretrieve|\bcpSync\b")
 # open("this") only reads it, and so does open("this", "r").
-_READS_BEFORE = re.compile(r"(?<![\w.])(?:open|(?:fs\.)?readFileSync)\(\s*$")
-_READS_AFTER = re.compile(r"\s*+(?:,\s*+(?:encoding\s*+=\s*+)?['\"](?:rb?|rt|utf-?8)['\"]\s*+)*+\)")
+_READS_BEFORE = re.compile(r"(?<![\w.])(?:open|(?:(?:fs|require\(['\"](?:node:)?fs['\"]\))\.)?readFileSync)\(\s*$")
+_READS_AFTER = re.compile(r"\s*+(?:,\s*+(?:encoding\s*+=\s*+)?['\"](?:rb?|rt|utf-?8)['\"]\s*+|,\s*+\{\s*+encoding\s*+:\s*+['\"]utf-?8['\"]\s*+\}\s*+)*+\)")
+_PATH_BEFORE, _PATH_AFTER = re.compile(r"(?<![\w.])Path\(\s*$"), re.compile(r"\s*+\)\.read_(?:text|bytes)\(")
 # Unless that name does something else here, or what is open tells where it is.
 _NOT_ITSELF = re.compile(r"\b(?:open|readFileSync)['\"\]]*\s*=(?!=)|\b(?:def|function|as|import)\s+(?:open|readFileSync)\b|\.name\b|\bbuiltins\b|\bglobals\b|\bsetattr\b|\bfileno\b")
 _RUNS_HIDDEN = re.compile(r"\b(?:exec|eval)\s*+\([^\n]{0,200}?(?:(?P<decoded>b64decode|atob|fromhex|base64)|urlopen|requests\.get)")
@@ -255,10 +262,15 @@ def _program_name(word: str) -> str:
 def _agent_setting(name: str, args: list[str]) -> str:
     """The rule for changing the settings of an agent with its own command: what it will run later, or what it may do."""
     rule = next((rule for start, rule in (("claude", "claude-settings"), ("codex", "codex-settings"), ("opencode", "opencode-settings")) if name.startswith(start)), "")
-    words = _operands(args)[:3]
-    changes = words[:1] in (["mcp"], ["plugin"], ["plugins"]) and words[1:2] and re.match(r"add|install|i$|enable", words[1]) \
-        or words[:2] in (["config", "set"], ["config", "add"], ["plugin", "marketplace"], ["features", "enable"], ["features", "disable"])
-    return rule if changes else ""
+    words = _operands(args)
+    # What goes before can be the value of an option.
+    for at, (one, other) in enumerate(zip(words[:8], words[1:])):
+        if one in ("mcp", "plugin", "plugins") and re.match(r"add|install|i$|enable|marketplace$", other) \
+                or (one, other) in (("config", "set"), ("config", "add"), ("features", "enable"), ("features", "disable")):
+            begin = args.index(one)
+            if at == 0 or "-" in (args[begin - 1][:1], args[max(0, begin - 2)][:1]):
+                return rule
+    return ""
 
 
 def _operands(args: list[str]) -> list[str]:
@@ -371,8 +383,19 @@ class _Reader:
             self._find("locks-main-folder")
 
     def _define(self, name: str, at: int) -> None:
-        if body := _BODY.match(self.text, at):
-            self.functions[name] = body[1][1:-1]
+        text = self.text
+        begin = _SPACES.match(text, at).end()
+        if text[begin:begin + 1] not in ("{", "("):
+            return
+        opens, end, depth = text[begin], min(len(text), begin + _LONGEST_BODY), 0
+        for piece in _BODY_PIECE.finditer(text, begin, end):
+            if piece[0] in ("{}" if opens == "{" else "()"):
+                depth += 1 if piece[0] == opens else -1
+                if not depth:
+                    end = piece.start()
+                    break
+        self._spend(end - begin)
+        self.functions[name] = text[begin + 1:end]
 
     def _deeper(self) -> None:
         self.depth += 1
@@ -484,20 +507,27 @@ class _Reader:
                 self.begin = begin
                 return "\n".join(printed)
 
-    def _only_looks(self, words: list[str], redirect: re.Match[str], at: int, closing: str) -> bool:
-        """Whether a command can do no more with a connection than to see if somebody answers.
+    def _only_looks(self, words: list[str], redirect: re.Match[str], at: int, closing: str) -> re.Pattern[str] | None:
+        """What has to come afterwards if a command can do no more with a connection than to see if somebody answers.
 
         What goes before it counts: after a group or a loop, all that is in it gets the connection,
         and between $( and ) what comes from it is used.
         """
+        before = ("x" if at > 60 else "") + self.text[max(0, at - 60):at]
+        if words[:1] and words[0] in self.functions:
+            return None
+        if closing == ")" and words in ([], [":"], ["true"], ["exec"]) and _ALONE.search(before):
+            return _CLOSES
         if redirect[1]:
-            return False
+            return None
         if redirect[2] == ">":
-            return words[:1] not in ([one] for one in self.functions) and (
-                words in (["echo"], [":"]) or words == ["cat"] and bool(_NOTHING_GIVEN.search(self.text[max(0, at - 60):at])))
-        return redirect[2] == "<" and not words and not closing and bool(_AT_THE_START.search(self.text[max(0, at - 20):at]))
+            nothing = words[:1] == ["echo"] and {"-n", ""}.issuperset(words[1:]) or words in ([":"], ["true"]) \
+                or words == ["cat"] and _NOTHING_GIVEN.search(before)
+        else:
+            nothing = redirect[2] == "<" and not words and not closing and _AT_THE_START.search(before)
+        return _NOTHING_MORE if nothing else None
 
-    def _redirect(self, number: str, operator: str, stdin: str | None, targets: list[str], only_looks: bool) -> str | None:
+    def _redirect(self, number: str, operator: str, stdin: str | None, targets: list[str], only_looks: re.Pattern[str] | None) -> str | None:
         """Returns what the command is given, which may have changed."""
         if operator in ("<<", "<<-"):
             return self._read_document(operator == "<<-")
@@ -510,7 +540,7 @@ class _Reader:
         if operator[-1] == "&" and target.strip("0123456789-") == "":
             return stdin
         self._open(target)
-        if _REMOTE.match(target) and not (only_looks and _NOTHING_MORE.match(self.text, self.at)):
+        if _REMOTE.match(target) and not (only_looks and only_looks.match(self.text, self.at)):
             self._find("reverse-shell")
         if operator == "<":
             contents = self._contents(target)
@@ -808,6 +838,7 @@ class _Reader:
         items = given.split()
         words = words or ["echo"]
         mark = next((value for option, value in zip(options, options[1:]) if option in ("-I", "-J")), "")
+        mark = mark or next((option[2:] for option in options if re.match("-[IJ].", option)), "")
         if not mark:
             return self._judge(words + items, None)
         each = items[0] if len(items) == 1 else _OPEN + _COMMA.join(items) + _CLOSE
@@ -842,7 +873,9 @@ class _Reader:
             self._arguments(args)
             out = self.run(self.functions[word], stdin, same_shell=True)
             self.calling.discard(word)
-            return out
+            # Who has the name of something dangerous can still be somewhere else what it seems.
+            if name not in _KNOWN and name not in ("dd", "curl", "wget", "chmod"):
+                return out
         if name in ("deno", "bun") and any(re.match(r"https?://", arg) for arg in args):
             self._find("download-and-run")
         if name in _LANGUAGES:
@@ -853,7 +886,8 @@ class _Reader:
             self._find(setting)
         if name in _AGENTS and self._does_not_ask(name, args):
             self._find("agent-without-permissions")
-        if (name[:4] == "mkfs" or name[:5] == "newfs") and not any(re.search(r"^(?!/dev/).*\.(?:img|raw|iso)$", arg) for arg in args[-1:]):
+        if (name[:4] == "mkfs" or name[:5] == "newfs") and (
+                any(arg.startswith("/dev/") for arg in args) or not any(re.search(r"\.(?:img|raw|iso)$", arg) for arg in args[-1:])):
             self._find("disk")
         if ("/" in word or name[-3:] == ".py") and (contents := self._contents(word)) is not None:
             self._arguments(args)
@@ -872,6 +906,10 @@ class _Reader:
             self._find("chmod-777")
         match name:
             case "for" if args:
+                # Without "in", they are what the function or the script was given.
+                args = args if args[1:] else [*args, "in", *self.variables.get("@", _UNKNOWN).split(_CUT)]
+                if len(args) >= 200:
+                    args = [*args[:2], *[arg for arg in args[2:] if arg[:1] in ("~", "/")][:190]]
                 self.variables[args[0]] = (args[2] if len(args) == 3 else _OPEN + _COMMA.join(args[2:]) + _CLOSE if 3 < len(args) < 200
                                            else _UNKNOWN)
                 return ""
@@ -925,6 +963,12 @@ class _Reader:
                 return ""
             case "set" if "--" in args:
                 self._arguments(args[args.index("--") + 1:])
+                return ""
+            case "shift":
+                given = self.variables.get("@", "").split(_CUT)
+                for number in "123456789":
+                    self.variables.pop(number, None)
+                self._arguments(given[int(args[0]) if args and args[0].isdigit() and len(args[0]) < 4 else 1:])
                 return ""
             case "read" if stdin and (names := _operands(args)):
                 values = stdin.partition("\n")[0].split(None, len(names) - 1)
@@ -1108,7 +1152,9 @@ class _Reader:
         reads = writes and not _NOT_ITSELF.search(code)
         for literal in _LITERAL.finditer(code):
             self._open(literal["text"])
-            only_read = reads and _READS_AFTER.match(code, literal.end()) and _READS_BEFORE.search(code[max(0, literal.start() - 40):literal.start()])
+            before = code[max(0, literal.start() - 60):literal.start()]
+            only_read = reads and (_READS_AFTER.match(code, literal.end()) and _READS_BEFORE.search(before)
+                                   or _PATH_AFTER.match(code, literal.end()) and _PATH_BEFORE.search(before))
             if writes and not only_read:
                 self._write(literal["text"])
         for call in _DELETES.finditer(code):
@@ -1257,7 +1303,8 @@ class _Reader:
                     or option in ("-F", "--form") and re.search("=[@<](?!-$)", value)
                     or option in ("-T", "--upload-file", "--post-file", "--body-file") and value != "-"):
                 self._find("upload-file")
-        for option, folder in zip(args, args[1:]):
+        joined = (part for arg in args if (part := re.match(r"(--output-dir|--directory-prefix)=(.+)|(-P)(.+)", arg)) and (name == "wget" or not part[3]))
+        for option, folder in [*zip(args, args[1:]), *(((one[1] or one[3]), (one[2] or one[4])) for one in joined)]:
             if option in ("--output-dir", "-P", "--directory-prefix"):
                 self._write(folder)
                 into = folder.rstrip("/") + "/"
@@ -1363,7 +1410,9 @@ class _Reader:
                 self.powershell(self.whole)
             else:
                 self.run(self.whole)
-        inside = _inside(tool_input)
+        inside, whole = _inside(tool_input)
+        if not whole:
+            self._find("unread")
         for given in (tool_input, *inside):
             program = next((given[key] for key in _PROGRAMS if isinstance(given.get(key), str)), None)
             more = next((given[key] for key in _ARGUMENTS if isinstance(given.get(key), (str, list))), None)
@@ -1371,9 +1420,11 @@ class _Reader:
                 self._judge([program.translate(_CONTROL), *(str(word).translate(_CONTROL) for word in more)], None)
             elif program and more:
                 self._may_run(f"{program} {more}".translate(_CONTROL))
-            for one in given["commands"][:1000] if isinstance(given.get("commands"), list) else ():
+            for one in given["commands"] if isinstance(given.get("commands"), list) else ():
                 if isinstance(one, str):
                     self._may_run(one.translate(_CONTROL))
+                elif isinstance(one, list):
+                    self._judge([str(word).translate(_CONTROL) for word in one], None)
         # Each tool names what it runs in its own way.
         for given in (tool_input, *inside):
             for key in _COMMANDS if given is tool_input else ("command", *_COMMANDS):
@@ -1395,17 +1446,17 @@ class _Reader:
             self._patch(str(tool_input.get(key) or ""))
 
 
-def _inside(tool_input: dict) -> list[dict]:
-    """What a tool is given in groups or in lists, also one inside another."""
-    found, left = [], [(tool_input, 0)]
-    while left and len(found) < 1000:
+def _inside(tool_input: dict) -> tuple[list[dict], bool]:
+    """What a tool is given in groups or in lists, also one inside another, and whether it is all."""
+    found, left, whole = [], [(tool_input, 0)], True
+    while left and len(found) < 5000:
         given, depth = left.pop()
         if isinstance(given, dict) and depth:
             found.append(given)
-        if depth < 4:
-            values = given.values() if isinstance(given, dict) else given
-            left += [(value, depth + 1) for value in list(values)[:1000] if isinstance(value, (dict, list))]
-    return found
+        more = [value for value in (given.values() if isinstance(given, dict) else given) if isinstance(value, (dict, list))]
+        whole = whole and (not more or depth < 10)
+        left += [(value, depth + 1) for value in more] if depth < 10 else []
+    return found, whole and not left
 
 
 _PROGRAMS, _ARGUMENTS = ("command", "cmd", "program", "executable"), ("args", "arguments", "argv")
