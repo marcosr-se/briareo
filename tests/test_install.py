@@ -124,17 +124,37 @@ def test_where_it_is_and_whether_it_can_be_changed(home, monkeypatch, tmp_path):
 def test_it_is_left_ready_with_a_copy_of_the_old_one(home, monkeypatch):
     app, state = home
     started = []
-    monkeypatch.setattr(install, "_start", lambda command, folder: started.append(command))
+    kept = {}
+
+    def start(command, folder):
+        started.append(command)
+        kept.update({name: (folder / name).read_bytes() for name in ("update.zip", "update.json")})
+        threading.Timer(0.3, (folder / "update.zip").unlink).start()
+        return Pretend()
+
+    monkeypatch.setattr(install, "_start", start)
     monkeypatch.setattr(install, "check", lambda app, version: None)
     (app.parent / f"{MARK}left").mkdir()
     (state / "previous").mkdir()
     (state / "previous" / "older").write_text("x")
     install.prepare(zipped(), b"signed", "1.2.0", state)
     ((program, what, plan),) = started
-    assert Path(program) == state / "previous" / PROGRAM and Path(program).read_text() == "old" and what == "--replace"
+    assert Path(program) == state / "previous" / TOP / PROGRAM and Path(program).read_text() == "old" and what == "--replace"
     assert not (state / "previous" / "older").exists() and (app / PROGRAM).read_text() == "old" and left(app) == []
     assert json.loads(plan) == {"app": str(app), "state": str(state), "version": "1.2.0"}
-    assert (state / "update.zip").read_bytes() == zipped() and (state / "update.json").read_bytes() == b"signed"
+    assert kept == {"update.zip": zipped(), "update.json": b"signed"} and not (state / "update.zip").exists()
+
+
+@pytest.mark.parametrize("ended", [True, False])
+def test_it_does_not_end_if_nobody_is_there_to_change_it(home, monkeypatch, ended):
+    app, state = home
+    copy = Pretend(ended)
+    monkeypatch.setattr(install, "_start", lambda command, folder: copy)
+    monkeypatch.setattr(install, "check", lambda app, version: None)
+    monkeypatch.setattr(install, "STARTING", 0.3)
+    with pytest.raises(Problem, match="by hand"):
+        install.prepare(zipped(), b"signed", "1.2.0", state)
+    assert copy.ended and (app / PROGRAM).read_text() == "old" and left(app) == []
 
 
 @pytest.mark.parametrize("data", [b"", b"not a zip", zipped()[:-30], zipped(**{"other": "x"})])

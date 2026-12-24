@@ -37,7 +37,7 @@ MARK = ".briareo-update-"  # how the folders for this start, next to the app
 MOST_OPEN = 1_500_000_000  # bytes, once out of the zip
 IDENTIFIER = "io.github.marcosr-se.briareo"
 DOWNLOAD, SIGNED = "update.zip", "update.json"
-LEAVING, MOVING, OPENING = 60, 30, 90  # seconds
+STARTING, LEAVING, MOVING, OPENING = 30, 60, 30, 90  # seconds
 OPENED, WENT_BACK = "opened", "went-back"  # files: the version that has opened, and the one that did not
 
 
@@ -144,15 +144,20 @@ def prepare(data: bytes, whole: bytes, version: str, state: Path) -> None:
     for old in app.parent.glob(f"{MARK}*"):  # of a time that did not end
         shutil.rmtree(old, ignore_errors=True)
     shutil.rmtree(_new(app, data, version))  # to know now if something is wrong with it
-    before = state / "previous"  # without ".app", so that macOS does not take it for another one to open
+    before = state / "previous"
     if before.exists():
         shutil.rmtree(before)
-    shutil.copytree(app, before, symlinks=True)
+    shutil.copytree(app, before / TOP, symlinks=True)  # with that name, because without ".app" it would not start
     for name, what in ((DOWNLOAD, data), (SIGNED, whole)):
         (state / name).unlink(missing_ok=True)
         with open(state / name, "xb") as file:
             file.write(what)
-    _start([str(before / PROGRAM), "--replace", json.dumps({"app": str(app), "state": str(state), "version": version})], state)
+    copy = _start([str(before / TOP / PROGRAM), "--replace", json.dumps({"app": str(app), "state": str(state), "version": version})], state)
+    # It takes the download away once it has found it good. Without that, ending now would leave you without Briareo.
+    _until(lambda: not (state / DOWNLOAD).exists() or copy.poll() is not None, STARTING)
+    if (state / DOWNLOAD).exists():
+        copy.kill()
+        raise Problem("It could not be installed. Get it from its page and install it by hand.")
 
 
 def _start(command: list[str], folder: Path) -> subprocess.Popen:

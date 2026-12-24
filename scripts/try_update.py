@@ -86,7 +86,7 @@ change("pyproject.toml", (r'^version = "[^"]*"', 'version = "0.9.0"'))
 change("src/briareo/__init__.py", (r'VERSION = "[^"]*"', 'VERSION = "0.9.0"'))
 change("src/briareo/signed.py", (r"^KEY = int\(.*?, 16\)", f"KEY = {key()[0]}"))
 change("src/briareo/updates.py", (r'^PAGE = "[^"]*"', f'PAGE = "{here}/latest"'), (r'^FILES = "[^"]*"', f'FILES = "{here}"'), (r"^SOON = 5", "SOON = 1"))
-change("src/briareo/install.py", (r"OPENING = 60, 30, 90", "OPENING = 60, 30, 30"))
+change("src/briareo/install.py", (r"OPENING = 30, 60, 30, 90", "OPENING = 30, 60, 30, 30"))
 with open(code / "src/briareo/web/app.js", "a", encoding="utf-8") as page:
     page.write('\nsetInterval(() => { if (["out", "ready"].includes(newer.said.stage)) $("update-go").click(); }, 1000);\n')
 
@@ -138,7 +138,7 @@ def try_with(what: Path, ends_with: str) -> None:
     until(lambda: install.said_open(state) == ends_with and running(), f"opening {ends_with}")
     until(lambda: os.listdir(app.parent) == [app.name], "tidying up", 60)
     assert ((app / install.PROGRAM).stat().st_mtime_ns, (app / install.PROGRAM).stat().st_ino) == before if ends_with == "0.9.0" else (app / install.PROGRAM).read_bytes() == (new / install.PROGRAM).read_bytes()
-    assert not (state / install.WENT_BACK).exists() and (state / "previous" / install.PROGRAM).read_bytes() == (old / install.PROGRAM).read_bytes()
+    assert not (state / install.WENT_BACK).exists() and (state / "previous" / install.TOP / install.PROGRAM).read_bytes() == (old / install.PROGRAM).read_bytes()
     time.sleep(3)
     assert running() and install.said_open(state) == ends_with
     stop()
