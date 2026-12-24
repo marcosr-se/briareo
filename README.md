@@ -12,7 +12,7 @@ It is for people who use coding agents in the terminal and want to have more tha
 - **It stops dangerous commands.** When an agent it watches wants to run something like `rm -rf ~` or `curl … | bash`, the agent waits and Briareo shows you the whole command until you press **Reject** or **Allow**.
 - **Do something else meanwhile.** You get a notification when an agent that it watches needs you or has finished.
 - **Any agent.** Briareo watches Claude Code, OpenCode and Codex. Any other opens too, always marked as **not watched**, because Briareo can't see or stop what it does.
-- **Private.** Briareo has no server and no account, and what it keeps stays on your computer. The only thing it asks the internet is whether there is a newer version, and you can turn that off. Each agent still talks to its own maker, as always.
+- **Private.** Briareo has no server and no account, and what it keeps stays on your computer. The only thing it asks the internet for is a newer version of itself, and you can turn that off. Each agent still talks to its own maker, as always.
 
 **It is a help, not a guarantee.** A command made to hide what it does can get past it. Read the [limits](#limits) before you trust it with something important.
 
@@ -156,12 +156,23 @@ Briareo keeps its files in `~/.local/state/briareo`, or `%LOCALAPPDATA%\Briareo`
 - **A log of each agent**: its actions, the commands it ran and its folder. Logs go after 30 days without changes, and the oldest ones before that if all of them take more than 50 MB. **Delete history**, in the settings, removes them all.
 - **The list of closed agents**: folder, session id and name of the last 50 conversations, and nothing of what was said.
 - Your settings and the latest usage figures.
+- The version before the one that you have, once you have updated.
 
 It never reads your credentials.
 
-**To update**, quit Briareo, move the old app to the Trash and install the new one in the same way. Don't copy it over the old one, or macOS may not open it. On Windows, quit it and put the new folder in place of the old one. What it keeps stays.
+## New versions
 
-**New versions.** When it opens and once a day, Briareo asks GitHub which version is the last, and tells you at the bottom left if yours is older. It never downloads or installs it. GitHub gets the address of your connection, as in any visit to a page, and that it is Briareo who asks. Turn it off in **Settings**: **Tell me about new versions**.
+When it opens and once a day, Briareo asks GitHub which version is the last, and tells you at the bottom left if yours is older. GitHub gets the address of your connection, as in any visit to a page, and that it is Briareo who asks. You can turn it off in **Settings**: **Tell me about new versions**.
+
+Nothing is downloaded until you press **Update**, and nothing changes until you press **Restart**. Then Briareo:
+
+1. Checks that the download is the one that its author signed for that version and for your computer. The key that signs is not on GitHub, so getting into the account there is not enough to send you something else. It never installs an older version either.
+2. Closes, puts the new one in its place and opens again. The conversations of your agents wait for you in the list.
+3. If the new one doesn't open, puts back the one you had and tells you.
+
+The version before stays in the folder where Briareo keeps its files. A program that already runs on your computer as you could change Briareo, as it could any other app of yours, and this doesn't prevent it.
+
+**By hand**, from 1.0.0 or if Briareo can't change its own folder: quit it, move the old app to the Trash and install the new one in the same way. Don't copy it over the old one, or macOS may not open it. On Windows, quit it and put the new folder in place of the old one. What it keeps stays.
 
 **To uninstall**, move the app to the Trash and delete `~/.local/state/briareo` and `~/.cache/briareo`. On Windows, delete its folder and `%LOCALAPPDATA%\Briareo`. The isolated copies stay in your projects until you remove them, because your work may be in them.
 

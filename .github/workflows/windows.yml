@@ -24,7 +24,7 @@ jobs:
           - name: window
             files: tests/test_windows_window.py
           - name: rules
-            files: tests/test_rules.py tests/test_powershell.py tests/test_names.py tests/test_usage.py
+            files: tests/test_rules.py tests/test_powershell.py tests/test_names.py tests/test_usage.py tests/test_signed.py tests/test_updates.py tests/test_install.py
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -58,6 +58,8 @@ jobs:
         run: uv run --no-sync python scripts/pack_windows.py dist/Briareo Briareo-windows.zip
       - name: Use it
         run: uv run --no-sync python scripts/try_windows.py Briareo-windows.zip pictures
+      - name: Update it
+        run: uv run --no-sync python scripts/try_update.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

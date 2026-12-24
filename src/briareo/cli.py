@@ -43,6 +43,11 @@ def main() -> None:
         feed(sys.argv[2])
         return
 
+    if len(sys.argv) == 3 and sys.argv[1] == "--replace":
+        from .install import replace
+
+        sys.exit(0 if replace(sys.argv[2]) else 1)
+
     parser = argparse.ArgumentParser(prog="briareo", description="Run several coding agents at once.")
     parser.add_argument("folders", nargs="*", type=Path, help="one folder per agent")
     folders = [folder.expanduser().resolve() for folder in parser.parse_args().folders]

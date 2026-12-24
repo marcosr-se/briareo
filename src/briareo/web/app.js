@@ -285,6 +285,7 @@ function render() {
   renderPicker();
   renderSend();
   renderUsage();
+  renderUpdate();
   if (agent) {
     const { name, folder, copy, terminal, mode } = agent.info;
     $("safe").hidden = !mode;
@@ -636,15 +637,43 @@ function renderSettings(chosen) {
   for (const { term } of agents.values()) term.options.fontSize = settings.font;
   place();
 }
-// A newer Briareo. Hiding it lasts until the next one or until Briareo opens again.
-const newer = { version: "", hidden: "" };
-function renderUpdate(version = newer.version) {
-  newer.version = version;
-  $("update-see").textContent = `Briareo ${version} is out`;
-  $("update").hidden = !version || newer.hidden === version || !settings.updates;
+// A newer Briareo. Hiding it lasts until there is something else to say, or until Briareo opens again.
+const newer = { said: {}, hidden: "" };
+const howFar = ({ version, stage }) => `${version} ${stage}`;
+function renderUpdate(said = newer.said) {
+  newer.said = said;
+  const { version, stage = "", text, percent } = said;
+  $("update").hidden = !stage || newer.hidden === howFar(said) || (!settings.updates && (stage === "out" || stage === "by hand"));
+  if ($("update").hidden) return;
+  const [title, more, go] = {
+    out: [`Briareo ${version} is out`, "", "Update"],
+    "by hand": [`Briareo ${version} is out`, text, ""],
+    loading: [`Getting ${version}…`, "", ""],
+    ready: [`${version} is ready`, agents.size ? "Restarting stops all that is open here. Then you can go on with the conversations of your agents." : "Briareo will open again by itself.", "Restart"],
+    installing: [`Installing ${version}…`, "Briareo will open again by itself.", ""],
+    problem: ["The update did not work", text, "Try again"],
+  }[stage];
+  // Only what changes, or a screen reader would say it again with each step.
+  if ($("update-title").textContent !== title) $("update-title").textContent = title;
+  $("update-text").textContent = more;
+  $("update-text").hidden = !more;
+  $("update").classList.toggle("problem", stage === "problem");
+  $("update-progress").hidden = stage !== "loading";
+  $("update-progress").value = percent ?? 0;
+  $("update-hide").hidden = stage === "installing";
+  $("update-hide").setAttribute("aria-label", stage === "loading" ? "Cancel the download" : "Hide it until Briareo opens again");
+  $("update-do").hidden = stage === "loading" || stage === "installing";
+  $("update-go").hidden = !go;
+  $("update-go").textContent = go;
 }
+$("update-go").onclick = () => call(newer.said.stage === "ready" ? "restart" : "update");
 $("update-see").onclick = () => call("last_version");
-$("update-hide").onclick = () => { newer.hidden = newer.version; renderUpdate(); agents.get(active)?.term.focus(); };
+$("update-hide").onclick = () => {
+  if (newer.said.stage === "loading") { call("cancel_update"); return; }
+  newer.hidden = howFar(newer.said);
+  renderUpdate();
+  agents.get(active)?.term.focus();
+};
 const FONT = [10, 24];
 const sizeText = (size) => { if (size >= FONT[0] && size <= FONT[1]) call("set", "font", size); };
 // It is asked again before deleting, because there is no way back.
@@ -678,7 +707,7 @@ const handlers = {
   choices: (message) => renderChoices(message.choices),
   offers: (message) => renderOffers(message.offers),
   usage: (message) => { usage = message.usage; renderUsage(); },
-  update: ({ version }) => renderUpdate(version),
+  update: ({ update }) => renderUpdate(update),
   added: ({ agent }) => add(agent),
   agent: ({ agent }) => update(agent),
   removed: ({ id }) => remove(id),

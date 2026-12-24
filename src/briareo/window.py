@@ -16,10 +16,11 @@ from pathlib import Path
 import webview
 from webview.dom import _dnd_state as dropped_files
 
-from . import VERSION
+from . import VERSION, install
 from .agents import WATCHED
 from .awake import Awake
 from .events import ASKING, FAILED, FINISHED
+from .files import write_file
 from .hub import SYSTEM, Hub, default_log_dir
 from .names import MAX_NAME, as_dropped
 from .updates import PAGE as LAST_VERSION
@@ -138,7 +139,10 @@ class Api:
         self._dock = native.Taskbar() if sys.platform == "win32" else Dock()
         self._hub = Hub(default_log_dir(), on_alarm=self._alarm, on_waiting=self._waiting,
                         on_usage=self._usage, on_busy=Awake().update)
-        self._updates = Updates(lambda: self._hub.settings()["updates"], self._hub.there_is_a_newer)
+        self._updates = Updates(lambda: self._hub.settings()["updates"], self._hub.tell_update, self._hub.log_dir)
+        if version := install.went_back(self._hub.log_dir):
+            self._updates.went_back(version)
+        self._works = False  # whether the page has asked for something
         self._window: webview.Window | None = None
         self._last_folder = str(Path.home())
 
@@ -185,6 +189,12 @@ class Api:
 
     def poll(self, page: int) -> list[dict] | None:
         messages = self._hub.poll(page)
+        if not self._works:
+            self._works = True
+            try:  # the one that has just put this version here waits for it
+                write_file(self._hub.log_dir / install.OPENED, VERSION)
+            except OSError:
+                pass
         self._count()
         return messages
 
@@ -225,6 +235,17 @@ class Api:
 
     def last_version(self) -> None:
         _browse(LAST_VERSION)
+
+    def update(self) -> None:
+        threading.Thread(target=self._updates.get, daemon=True).start()
+
+    def cancel_update(self) -> None:
+        self._updates.cancel()
+
+    def restart(self) -> None:
+        """Only does something if there is a new version ready to take the place of this one."""
+        if self._updates.put():
+            _end(self)
 
     def safe(self, choice_id: str, on: bool) -> None:
         self._hub.set_safe(choice_id, on)
@@ -306,6 +327,20 @@ class Api:
 
     def close(self, agent_id: str) -> None:
         self._hub.close(agent_id)
+
+
+def _end(api: Api) -> None:
+    """Quit without asking, as you have already said so."""
+    def by_force() -> None:
+        time.sleep(15)
+        api._hub.close_all()
+        os._exit(0)
+
+    threading.Thread(target=by_force, daemon=True).start()
+    api._hub.close_all()
+    if sys.platform == "win32":
+        native.let_it_close()
+    api._window.destroy()
 
 
 def _browse(address: str) -> None:

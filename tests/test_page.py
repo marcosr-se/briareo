@@ -68,7 +68,7 @@ class Page:
     def __init__(self, *agents, size=(1240, 780), windows=0, **start):
         start = {"page": 1, "agents": agents, "usage": {}, "offers": [], "choices": [], "quiet": False,
                  "settings": {"font": 13, "warn_usage": True, "awake": True, "updates": True},
-                 "update": "", "layout": {"all": True, "yours": False, "big": 0.56, "rows": []}} | start
+                 "update": {}, "layout": {"all": True, "yours": False, "big": 0.56, "rows": []}} | start
         self.start = start
         AppKit.NSApplication.sharedApplication().setActivationPolicy_(2)  # neither a window nor an icon
         self.view = BrowserView.WebKitHost.alloc().initWithFrame_(NSMakeRect(0, 0, *size))
@@ -374,18 +374,46 @@ def test_the_window_opens_as_you_left_it(page):
     assert it.calls("arrange") == []
 
 
+def an_update(stage, version="1.2.0", text="", percent=0):
+    return {"version": version, "stage": stage, "text": text, "percent": percent}
+
+
 def test_a_newer_version_is_told_until_you_hide_it(page):
-    it = page(info("a"), update="1.2.0")
-    assert it.shown("#update") and it.text("#update-see") == "Briareo 1.2.0 is out"
+    it = page(info("a"), update=an_update("out"))
+    assert it.shown("#update") and it.text("#update-title") == "Briareo 1.2.0 is out"
     it.click("#update-see")
-    assert it.calls("last_version") == [[]]
+    assert it.calls("last_version") == [[]] and it.calls("update") == []
     it.click("#update-hide")
-    it.receive("update", version="1.2.0")
+    it.receive("update", update=an_update("out"))
     assert not it.shown("#update")
-    it.receive("update", version="1.3.0")
-    assert it.shown("#update") and it.text("#update-see") == "Briareo 1.3.0 is out"
+    it.receive("update", update=an_update("out", "1.3.0"))
+    assert it.shown("#update") and it.text("#update-title") == "Briareo 1.3.0 is out"
     it.receive("settings", settings=it.start["settings"] | {"updates": False})
     assert not it.shown("#update")
+
+
+def test_an_update_goes_only_when_you_press(page):
+    it = page(info("a"), update=an_update("out"))
+    it.click("#update-go")
+    assert it.calls("update") == [[]]
+    it.receive("update", update=an_update("loading", percent=40))
+    assert it.shown("#update-progress") and it.js("$('update-progress').value") == 40 and not it.shown("#update-go")
+    it.click("#update-hide")
+    assert it.calls("cancel_update") == [[]] and it.shown("#update")
+    it.receive("update", update=an_update("ready"))
+    assert it.text("#update-go") == "Restart" and "stops all that is open" in it.text("#update-text") and it.calls("restart") == []
+    it.receive("removed", id="a")
+    assert "stops" not in it.text("#update-text")
+    it.click("#update-go")
+    assert it.calls("restart") == [[]] and len(it.calls("update")) == 1
+    it.receive("update", update=an_update("installing"))
+    assert not it.shown("#update-go") and not it.shown("#update-hide")
+    it.receive("update", update=an_update("problem", text="It is not <b>signed</b>."))
+    assert it.text("#update-text") == "It is not <b>signed</b>." and it.text("#update-go") == "Try again"
+    it.click("#update-go")
+    assert len(it.calls("update")) == 2
+    it.receive("update", update=an_update("by hand", text="Because."))
+    assert not it.shown("#update-go") and it.shown("#update-see")
 
 
 def test_a_drop_outside_or_on_itself_changes_nothing(page):

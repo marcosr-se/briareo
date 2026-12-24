@@ -302,3 +302,31 @@ def test_the_files_dropped_are_told_once(noted_api, monkeypatch):
     space = '"/a/b c"' if sys.platform == "win32" else "/a/b\\ c"
     assert noted_api[0].dropped() == f"{space} /a/folder / "
     assert noted_api[0].dropped() == ""
+
+
+def test_it_only_ends_if_the_new_version_is_ready(noted_api, monkeypatch):
+    api, ended = noted_api[0], []
+    api._window = SimpleNamespace(destroy=lambda: ended.append(True))
+    monkeypatch.setattr(window.time, "sleep", lambda seconds: threading.Event().wait())
+    api.restart()
+    assert not ended
+    monkeypatch.setattr(api._updates, "put", lambda: True)
+    api.restart()
+    assert ended == [True]
+
+
+def test_it_says_that_it_works_once_the_page_asks(noted_api, tmp_path):
+    api = noted_api[0]
+    api._window = SimpleNamespace(confirm_close=False)
+    page = api.snapshot()["page"]
+    assert window.install.said_open(tmp_path) == ""
+    api.poll(page - 1)
+    assert window.install.said_open(tmp_path) == window.VERSION
+
+
+def test_a_version_that_did_not_work_is_told_the_next_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(window, "default_log_dir", lambda: tmp_path)
+    (tmp_path / "went-back").write_text("9.8.7")
+    api = window.Api([])
+    assert api.snapshot()["update"]["stage"] == "problem" and "9.8.7" in api.snapshot()["update"]["text"]
+    api._hub.close_all()

@@ -41,3 +41,5 @@ jobs:
           for program in Briareo briareo-hook; do
             codesign --display --verbose dist/Briareo.app/Contents/MacOS/$program 2>&1 | grep -q 'flags=.*runtime'
           done
+      - name: Update it
+        run: uv run --no-sync python scripts/try_update.py

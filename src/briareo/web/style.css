@@ -89,9 +89,9 @@ nav .waiting small, nav .unwatched small { color: var(--amber); }
 .meter b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .meter progress, .meter small { grid-column: 1 / -1; }
 .meter small { color: var(--muted); font-size: 12px; }
-.meter progress { appearance: none; -webkit-appearance: none; width: 100%; height: 6px; border: 0; }
-.meter progress::-webkit-progress-bar { background: var(--line); border-radius: 3px; }
-.meter progress::-webkit-progress-value { background: var(--green); border-radius: 3px; }
+.meter progress, #update progress { appearance: none; -webkit-appearance: none; width: 100%; height: 6px; border: 0; }
+.meter progress::-webkit-progress-bar, #update progress::-webkit-progress-bar { background: var(--line); border-radius: 3px; }
+.meter progress::-webkit-progress-value, #update progress::-webkit-progress-value { background: var(--green); border-radius: 3px; }
 .meter.high b { color: var(--amber); }
 .meter.high progress::-webkit-progress-value { background: var(--amber); }
 #foot { display: grid; grid-template-columns: auto auto; justify-content: space-between; column-gap: 4px; }
@@ -107,10 +107,17 @@ nav .waiting small, nav .unwatched small { color: var(--amber); }
 #foot #quiet[aria-checked="true"] { background: var(--panel); color: var(--text); }
 #quiet[aria-checked="true"] i, .switch[aria-checked="true"] i { background: var(--green); }
 #quiet[aria-checked="true"] i::before, .switch[aria-checked="true"] i::before { margin-left: 10px; background: var(--bg); }
-#update { display: flex; align-items: center; }
-#update button { border: 0; padding: 9px 12px; color: var(--muted); }
-#update button:hover { color: var(--text); }
-#update-see { flex: 1; text-align: left; color: var(--green) !important; }
+#update { margin: 8px 0; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+#update > div { display: flex; align-items: center; gap: 8px; }
+#update b { flex: 1; font-weight: 600; }
+#update.problem b { color: var(--amber); }
+#update p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+#update progress { width: 100%; margin-top: 8px; }
+#update-hide { border: 0; padding: 0 4px; color: var(--muted); }
+#update-do { margin-top: 10px; }
+#update-do button { padding: 5px 10px; }
+#update-see { border: 0; color: var(--muted); }
+#update-see:hover, #update-hide:hover { color: var(--text); }
 #quiet-note { padding: 0 12px 8px; font-size: 12px; color: var(--muted); }
 
 main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }

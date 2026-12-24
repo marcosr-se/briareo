@@ -64,7 +64,7 @@ jobs:
       - name: Install what uv.lock says
         run: uv sync --locked
       - name: Test
-        run: uv run --no-sync pytest -ra tests/test_windows*.py tests/test_rules.py tests/test_powershell.py tests/test_names.py tests/test_usage.py
+        run: uv run --no-sync pytest -ra tests/test_windows*.py tests/test_rules.py tests/test_powershell.py tests/test_names.py tests/test_usage.py tests/test_signed.py tests/test_updates.py tests/test_install.py
       - name: Build the app
         run: uv run --no-sync pyinstaller --noconfirm Briareo.spec
       - name: Pack it

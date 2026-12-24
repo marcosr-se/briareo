@@ -250,7 +250,7 @@ class Hub:
         tidy(log_dir)
         self._usage = read_usage(usage_path(log_dir))
         self._saved = Saved(log_dir)
-        self.update = ""  # a newer Briareo, once it is known that there is one
+        self.update: dict = {}  # what there is to say of a newer Briareo
         self.quiet = self._saved.quiet()  # whether warnings stay inside the window
         self.choices: dict[str, Choice] = {}
         self.offers: dict[str, Offer] = {}
@@ -553,10 +553,10 @@ class Hub:
             self._saved.save_layout(layout)
             self._save()
 
-    def there_is_a_newer(self, version: str) -> None:
+    def tell_update(self, update: dict) -> None:
         with self._lock:
-            self.update = version
-            self.send("update", version=version)
+            self.update = update
+            self.send("update", update=update)
 
     def _follow_place(self, agent: Agent, event: dict) -> None:
         """Learn where an isolated copy is, and notice if the agent goes into one or leaves it.

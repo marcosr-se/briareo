@@ -231,6 +231,11 @@ def outlive_the_window(window) -> None:
     _in_the_window(make)
 
 
+def let_it_close() -> None:
+    """The next time that the window is closed is for good."""
+    _it.leaving = True
+
+
 def leave() -> None:
     """Without this its icon would stay by the clock until the mouse went over it."""
     if _it.tray is not None:
