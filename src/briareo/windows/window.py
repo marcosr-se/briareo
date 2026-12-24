@@ -86,8 +86,14 @@ def another_is_open(folder: Path) -> bool:
 
 # --- The page ---------------------------------------------------------------
 
-def keep_the_page() -> None:
-    """Load the page once, and nothing else in its place. It has to be done before the window exists."""
+RENDERER_ENDED, BROWSER_ENDED = 1, 0  # CoreWebView2ProcessFailedKind
+
+
+def keep_the_page(may_load_again: Callable[[list[float]], bool]) -> None:
+    """Load the page once, and nothing else in its place. It has to be done before the window exists.
+
+    If the process that draws it ends, it is loaded again.
+    """
     from webview.platforms.edgechromium import EdgeChrome
     from webview.platforms.winforms import BrowserView
 
@@ -104,6 +110,15 @@ def keep_the_page() -> None:
             loaded(self, sender, args)
             self.webview.Focus()  # so that the keys work without a click first
 
+    def fallen(self, sender, args) -> None:
+        self.falls = getattr(self, "falls", [])
+        kind = int(args.ProcessFailedKind)
+        if kind == RENDERER_ENDED and may_load_again(self.falls):
+            self.loaded_once = self.told = False
+            sender.NavigateToString(self.html)
+        elif kind == BROWSER_ENDED:
+            _tell("Briareo can't show its window", "Your agents go on. To see them again, quit Briareo and open it.")
+
     def never(self, sender, args) -> None:
         args.Cancel = True
 
@@ -114,6 +129,7 @@ def keep_the_page() -> None:
         if args.IsSuccess:
             self.webview.AllowExternalDrop = False
             core = sender.CoreWebView2
+            core.ProcessFailed += functools.partial(fallen, self)
             core.FrameNavigationStarting += functools.partial(never, self)
             core.Settings.IsZoomControlEnabled = core.Settings.IsPinchZoomEnabled = False
         ready(self, sender, args)

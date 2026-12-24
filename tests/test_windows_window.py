@@ -94,6 +94,13 @@ def steps(page, api):
     js("[...agents.values()][0].term.paste('echo (6*7)\\r')")
     until(lambda: "\n42" in text(), 40)
     said["terminal"] = True
+    # The process that draws it ends, and the page comes back with its terminal.
+    old = js("window.old = 1")
+    page.events.loaded.clear()
+    here(lambda: page.native.browser.webview.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.crash", "{}") and None)
+    page.events.loaded.wait(20)
+    until(lambda: js("typeof connected !== 'undefined' && connected && !window.old"))
+    said["back"] = js("agents.size")
     # A danger, with the window put away.
     form = native._it.form
     user.PostMessageW(ctypes.c_void_p(here(native._handle)), 0x112, ctypes.c_void_p(0xF060), None)  # what its button does
@@ -145,6 +152,10 @@ def test_the_page_opens_and_nothing_takes_its_place(said):
 
 def test_a_terminal_works_from_the_page(said):
     assert said["terminal"]
+
+
+def test_a_page_that_falls_comes_back(said):
+    assert said["back"] == 1
 
 
 def test_it_fits_in_the_screen(said):

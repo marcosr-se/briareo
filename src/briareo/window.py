@@ -365,19 +365,31 @@ def _delegates() -> tuple[type, type]:
     return BriareoWindowDelegate, BriareoAppDelegate
 
 
-def _keep_the_page() -> None:
+def _keep_the_page(html: str = "") -> None:
     """Load the page once, and nothing else in its place: not a link, a dropped file or a reload.
 
     Another page would have the same way to talk to Briareo. It has to be done before the
-    window exists, because its page starts to load at once.
+    window exists, because its page starts to load at once. If the system ends the process that
+    draws it, it is loaded again: the agents have gone on, and it asks for all that there is.
     """
     if sys.platform == "win32":
-        native.keep_the_page()
+        native.keep_the_page(may_load_again)
     if sys.platform != "darwin":
         return
     from webview.platforms.cocoa import BrowserView
 
+    _kept_page["html"] = html
     BrowserView.BrowserDelegate = _page_keeper()
+
+
+_kept_page = {"html": ""}
+
+
+def may_load_again(times: list[float]) -> bool:
+    """Not for ever: if it fails as soon as it is loaded, doing it again would only waste the battery."""
+    now = time.monotonic()
+    times[:] = [one for one in times if now - one < 60] + [now]
+    return len(times) <= 3
 
 
 @functools.cache
@@ -390,6 +402,12 @@ def _page_keeper() -> type:
             first = not getattr(self, "loaded", False) and str(action.request().URL()) == "about:blank"
             self.loaded = True
             answer(WebKit.WKNavigationActionPolicyAllow if first else WebKit.WKNavigationActionPolicyCancel)
+
+        def webViewWebContentProcessDidTerminate_(self, view):
+            self.falls = getattr(self, "falls", [])
+            if may_load_again(self.falls):
+                self.loaded = False
+                view.loadHTMLString_baseURL_(_kept_page["html"], None)
 
         def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(self, view, config, action, features):
             return None
@@ -426,9 +444,10 @@ def run(folders: list[Path], after_start=None) -> None:
         sys.exit(1)
     code = secrets.token_urlsafe(32)
     webview.settings["ALLOW_FILE_URLS"] = False
-    _keep_the_page()
+    html = page(code, native.build() if sys.platform == "win32" else 0)
+    _keep_the_page(html)
     window = webview.create_window(
-        "Briareo", html=page(code, native.build() if sys.platform == "win32" else 0), width=1240, height=780, min_size=(720, 460),
+        "Briareo", html=html, width=1240, height=780, min_size=(720, 460),
         background_color=BACKGROUND, text_select=True,
         localization={"global.quitConfirmation": "Quit Briareo? Running agents will stop.",
                       "global.quit": "Quit", "global.cancel": "Cancel"},

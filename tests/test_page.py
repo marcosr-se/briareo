@@ -1,6 +1,8 @@
 """The real page, in a web view that is never shown, with a stand-in for Briareo."""
 
 import json
+import os
+import signal
 import sys
 
 import pytest
@@ -64,9 +66,10 @@ class Page:
     def __init__(self, *agents, size=(1240, 780), windows=0, **start):
         start = {"page": 1, "agents": agents, "usage": {}, "offers": [], "choices": [], "quiet": False,
                  "settings": {"font": 13, "warn_usage": True, "awake": True}} | start
+        self.start = start
         AppKit.NSApplication.sharedApplication().setActivationPolicy_(2)  # neither a window nor an icon
         self.view = WebKit.WKWebView.alloc().initWithFrame_(NSMakeRect(0, 0, *size))
-        window._keep_the_page()
+        window._keep_the_page(window.page("the-code", windows))
         self.guard = BrowserView.BrowserDelegate.alloc().init()
         self.view.setNavigationDelegate_(self.guard)
         self.view.setUIDelegate_(self.guard)
@@ -852,3 +855,27 @@ def test_a_text_for_an_idle_codex_says_that_enter_is_yours(page):
 
 def test_there_is_no_usage_to_wait_for_without_agents(page):
     assert not page().shown("#usage") and page(usage={"session": {"used": 40, "resets": 4e9}}).shown("#usage")
+
+
+def test_a_page_that_falls_comes_back_and_still_keeps_others_out(page):
+    it = page(info("api"))
+    for _ in range(2):
+        fallen = it.view._webProcessIdentifier()
+        os.kill(fallen, signal.SIGKILL)
+        spin(lambda: it.view._webProcessIdentifier() not in (0, fallen))
+        it.until("typeof listen === 'function' && document.readyState === 'complete'")
+        it.js(f"void (0, eval)({json.dumps(STANDIN.replace('START', json.dumps(it.start)))})")
+        it.js("window.dispatchEvent(new Event('pywebviewready'))")
+        it.until("connected")
+        assert it.js("agents.size") == 1
+        it.js("void location.reload()")
+        it.wait(0.3)
+        assert it.js("agents.size") == 1
+
+
+def test_a_page_that_always_falls_is_left(monkeypatch):
+    now, times = [0.0], []
+    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
+    assert [window.may_load_again(times) for _ in range(5)] == [True] * 3 + [False] * 2
+    now[0] = 100
+    assert window.may_load_again(times)
