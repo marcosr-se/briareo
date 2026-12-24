@@ -219,6 +219,8 @@ _WRITES = re.compile(r"write|append|copy|rename|\.dump\(|,\s*['\"][wax]b?\+?['\"
 # open("this") only reads it, and so does open("this", "r").
 _READS_BEFORE = re.compile(r"(?<![\w.])(?:open|(?:fs\.)?readFileSync)\(\s*$")
 _READS_AFTER = re.compile(r"\s*+(?:,\s*+(?:encoding\s*+=\s*+)?['\"](?:rb?|rt|utf-?8)['\"]\s*+)*+\)")
+# Unless that name does something else here, or what is open tells where it is.
+_NOT_ITSELF = re.compile(r"\b(?:open|readFileSync)['\"\]]*\s*=(?!=)|\b(?:def|function|as|import)\s+(?:open|readFileSync)\b|\.name\b|\bbuiltins\b|\bglobals\b|\bsetattr\b|\bfileno\b")
 _RUNS_HIDDEN = re.compile(r"\b(?:exec|eval)\s*+\([^\n]{0,200}?(?:(?P<decoded>b64decode|atob|fromhex|base64)|urlopen|requests\.get)")
 
 
@@ -1103,9 +1105,11 @@ class _Reader:
         if language == "osascript" and re.search(r"(?i)\bquit\b.*briareo|briareo.*\bquit\b", code):
             self._find("briareo-itself")
         writes = bool(_WRITES.search(code))
+        reads = writes and not _NOT_ITSELF.search(code)
         for literal in _LITERAL.finditer(code):
             self._open(literal["text"])
-            if writes and not (_READS_AFTER.match(code, literal.end()) and _READS_BEFORE.search(code[max(0, literal.start() - 40):literal.start()])):
+            only_read = reads and _READS_AFTER.match(code, literal.end()) and _READS_BEFORE.search(code[max(0, literal.start() - 40):literal.start()])
+            if writes and not only_read:
                 self._write(literal["text"])
         for call in _DELETES.finditer(code):
             where = re.split(r"[;\n]", code[call.end():call.end() + 300], maxsplit=1)[0]

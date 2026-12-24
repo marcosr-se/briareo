@@ -690,7 +690,7 @@ def powershell_program(reader: _Reader, args: list[str], given: str | None) -> s
 
 _CMD_WORD = re.compile(r"(?:\^.|\"[^\"\n]*\"?|[^\s&|<>()^\",;=])+", re.DOTALL)
 # for, with its options, its variable and what it goes through.
-_LOOP = re.compile(r"(?i)(?<![\w\"/.-])for((?:[ \t]+/[dflr](?:[ \t]+(?:\"[^\"\n]{0,300}\"|[^\s%\"/(][^\s%\"(]{0,300}))?){0,3})[ \t]+%{1,2}([a-z])[ \t]+in[ \t]*\(([^()]{0,5000})\)[ \t\r\n]*do\b")
+_LOOP = re.compile(r"(?i)(?<![\w\"/.-])f\^?o\^?r((?:[ \t]+/[dflr](?:[ \t]+(?:\"[^\"\n]{0,300}\"|[^\s%\"/(][^\s%\"(]{0,300}))?){0,3})[ \t]+%{1,2}([a-z])[ \t]+in[ \t]*\(([^()]{0,5000})\)[ \t\r\n]*do\b")
 _PERCENT = re.compile(r"%([^%\s:]{1,60})(?::[^%\n]{0,60})?%|!([^!\s]{1,60})!")
 
 

