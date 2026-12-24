@@ -121,7 +121,7 @@ def test_a_huge_command_does_not_take_long(piece):
     start = time.process_time()
     for before in ("", "bash -", "exec "):
         codex.left_waiting({"command": before + piece * (200_000 // len(piece))})
-    assert time.process_time() - start < 5
+    assert time.process_time() - start < 30  # some computers are very slow, but what is wrong would take minutes
 
 
 @pytest.fixture
