@@ -40,7 +40,7 @@ Download Briareo from [Releases](https://github.com/marcosr-se/briareo/releases)
 2. Open `Briareo.exe` in it. Windows says that it protected your PC.
 3. Press **More info** and then **Run anyway**. If your PC has Smart App Control on, Windows doesn't let you open it.
 
-The downloads are built by GitHub from the code in this repository. You can check yours with [GitHub's program](https://cli.github.com) and the name of your file, for example:
+The downloads are built by GitHub from the code in this repository. If you have an account there, you can check yours with [GitHub's program](https://cli.github.com), signed in, and the name of your file, for example:
 
 ```sh
 gh attestation verify Briareo-v1.0.0-apple.zip --repo marcosr-se/briareo

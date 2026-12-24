@@ -131,3 +131,30 @@ def test_the_computer_is_kept_awake():
     held = power.hold()
     assert held
     power.release(held)
+
+
+@pytest.mark.skipif(not os.environ.get("GITHUB_ACTIONS"), reason="it changes the PATH of who is there, for a moment")
+def test_what_is_installed_later_is_found():
+    """Only of your user, and as it was afterwards."""
+    import winreg
+
+    from briareo.hub import agent_environment
+    from briareo.windows.processes import path_now
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_WRITE) as key:
+        try:
+            before = winreg.QueryValueEx(key, "Path")
+        except FileNotFoundError:
+            before = None
+        new = r"%SystemRoot%\briareo-test"
+        try:
+            winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ, f"{before[0]};{new}" if before else new)
+            real = os.path.expandvars(new)
+            assert "%" not in real and path_now().split(";")[-1] == real
+            places = agent_environment()["PATH"].split(";")
+            assert real in places and len(places) == len(set(places))
+        finally:
+            if before:
+                winreg.SetValueEx(key, "Path", 0, before[1], before[0])
+            else:
+                winreg.DeleteValue(key, "Path")

@@ -11,7 +11,7 @@ import pytest
 from briareo.agents import CODEX, codex
 from briareo.agents.codex import build_event, codex_problem, fingerprint, settings_for
 from briareo.channel import Refused
-from briareo.events import FAILED, IDLE, NOT_WATCHED, READY, STARTING, WORKING, checked, critical_reason, state_after
+from briareo.events import ASKING, FAILED, IDLE, NOT_WATCHED, READY, STARTING, WORKING, checked, critical_reason, state_after
 from briareo.hub import Hub
 
 SESSION = "01a2a785-8b7c-7892-9d90-02bbd0ffd289"
@@ -102,8 +102,9 @@ def test_events():
     for own in ({"thread_id": SESSION}, {"agent_id": "sub"}, {"kind": "background_compaction"}):
         assert build_event(payload("PreModelRequest", **apart | own)) is None
         assert (build_event(payload("PostModelRequest", **apart | own)) or {}).get("event") in ("Resumed", None)
-    assert build_event(payload("PostModelRequest", **apart | {"status": "cancelled"}))["event"] == "Resumed"
-    assert build_event(payload("PostModelRequest", **apart | {"status": "failed", "error": "x"}))["event"] == "StopFailure"
+    for status, said in (("cancelled", "Resumed"), ("failed", "StopFailure")):
+        event = build_event(payload("PostModelRequest", **apart | {"status": status, "error": "x" if status == "failed" else None}))
+        assert (event["event"], event["id"]) == (said, "r:2")
     failed = build_event(payload("PostModelRequest", error={"message": "token sk-" + "a" * 40}, tool_use_id=None))
     assert failed["event"] == "StopFailure" and "aaaa" not in failed["detail"] and state_after(failed, WORKING) == FAILED
     assert build_event(payload("Stop", agent_id="sub", tool_use_id=None))["subagent"] == "sub"
@@ -274,6 +275,35 @@ def test_a_review_ends_when_nothing_follows_its_last_answer(quiet, monkeypatch):
     assert agent.state == IDLE and agent.finished
     assert happens(hub, agent, "UserPromptSubmit") == WORKING
     time.sleep(1)
+    assert agent.state == WORKING
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there is no cat")
+def test_a_review_that_ends_in_another_way(quiet, monkeypatch):
+    from briareo import hub as module
+    monkeypatch.setattr(module, "APART_DELAY", 0.3)
+    hub, agent = quiet
+    happens(hub, agent, "UserPromptSubmit", turn="one")
+    happens(hub, agent, "StopFailure", id="1", error="", detail="No network.")
+    assert happens(hub, agent, "Apart", id="1", turn="one") == FAILED  # late
+    happens(hub, agent, "UserPromptSubmit", turn="two")
+    happens(hub, agent, "Resumed", id="2")
+    happens(hub, agent, "Interrupt")
+    assert happens(hub, agent, "Apart", id="2", turn="two") == IDLE  # late
+    # It ends while a subagent asks for something.
+    happens(hub, agent, "UserPromptSubmit", turn="three")
+    happens(hub, agent, "PermissionRequest", subagent="one")
+    assert happens(hub, agent, "ApartAnswered", id="3", turn="three") == ASKING
+    time.sleep(0.8)
+    happens(hub, agent, "SubagentStop", subagent="one")
+    time.sleep(0.8)
+    assert agent.state == IDLE
+    # What Codex asks by itself is not the review that you asked for.
+    happens(hub, agent, "UserPromptSubmit", turn="four")
+    happens(hub, agent, "PreToolUse", id="4")
+    happens(hub, agent, "Apart", id="5", turn="its own")
+    happens(hub, agent, "ApartAnswered", id="5", turn="its own")
+    time.sleep(0.8)
     assert agent.state == WORKING
 
 

@@ -292,6 +292,11 @@ class Api:
         self._hub.close(agent_id)
 
 
+def _tab_everywhere(view) -> None:
+    """Without it, Tab skips the buttons on a Mac that has not been told otherwise, and those of a dangerous command too."""
+    view.configuration().preferences().setTabFocusesLinks_(True)
+
+
 def _dress(window: webview.Window) -> None:
     """Make the title bar blend in with the page."""
     if sys.platform == "win32":
@@ -302,6 +307,9 @@ def _dress(window: webview.Window) -> None:
     from PyObjCTools import AppHelper
 
     def change() -> None:
+        from webview.platforms.cocoa import BrowserView
+
+        _tab_everywhere(BrowserView.instances[window.uid].webview)
         native = window.native
         native.setAppearance_(AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua))
         native.setTitlebarAppearsTransparent_(True)
@@ -381,7 +389,7 @@ def _keep_the_page(html: str = "") -> None:
     draws it, it is loaded again: the agents have gone on, and it asks for all that there is.
     """
     if sys.platform == "win32":
-        native.keep_the_page(may_load_again)
+        native.keep_the_page(may_load_again, lambda: _kept_page["lost"]())
     if sys.platform != "darwin":
         return
     from webview.platforms.cocoa import BrowserView
@@ -390,7 +398,16 @@ def _keep_the_page(html: str = "") -> None:
     BrowserView.BrowserDelegate = _page_keeper()
 
 
-_kept_page = {"html": ""}
+_kept_page = {"html": "", "lost": lambda: None}
+
+
+def _lost(api: Api) -> None:
+    """The page is not coming back, so nothing of what it had is in sight any more."""
+    def say() -> None:
+        api._hub.look([])
+        notify("Briareo can't show its window", "Your agents go on until you quit Briareo. Quit it and open it again to go on with their conversations.")
+
+    threading.Thread(target=say, daemon=True).start()  # who calls is the window itself
 
 
 def may_load_again(times: list[float]) -> bool:
@@ -416,6 +433,8 @@ def _page_keeper() -> type:
             if may_load_again(self.falls):
                 self.loaded = False
                 view.loadHTMLString_baseURL_(_kept_page["html"], None)
+            else:
+                _kept_page["lost"]()
 
         def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(self, view, config, action, features):
             return None
@@ -462,6 +481,7 @@ def run(folders: list[Path], after_start=None) -> None:
     )
     window.expose(answer_to(api, code))
     api._window = window
+    _kept_page["lost"] = lambda: _lost(api)
     window.events.shown += lambda: (_dress(window), _outlive_the_window(window), api._dock.show(False))
     window.events.closed += api._hub.close_all
     icon = {"icon": str(WEB / "briareo.ico")} if sys.platform == "win32" else {}

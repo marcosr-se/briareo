@@ -89,7 +89,7 @@ def another_is_open(folder: Path) -> bool:
 RENDERER_ENDED, BROWSER_ENDED = 1, 0  # CoreWebView2ProcessFailedKind
 
 
-def keep_the_page(may_load_again: Callable[[list[float]], bool]) -> None:
+def keep_the_page(may_load_again: Callable[[list[float]], bool], lost: Callable[[], None]) -> None:
     """Load the page once, and nothing else in its place. It has to be done before the window exists.
 
     If the process that draws it ends, it is loaded again.
@@ -116,8 +116,8 @@ def keep_the_page(may_load_again: Callable[[list[float]], bool]) -> None:
         if kind == RENDERER_ENDED and may_load_again(self.falls):
             self.loaded_once = self.told = False
             sender.NavigateToString(self.html)
-        elif kind == BROWSER_ENDED:
-            _tell("Briareo can't show its window", "Your agents go on. To see them again, quit Briareo and open it.")
+        elif kind in (RENDERER_ENDED, BROWSER_ENDED):
+            lost()
 
     def never(self, sender, args) -> None:
         args.Cancel = True

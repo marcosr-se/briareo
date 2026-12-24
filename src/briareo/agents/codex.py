@@ -150,6 +150,10 @@ def build_event(payload: dict) -> dict | None:
         event["subagent"] = payload["agent_id"]
     elif isinstance(payload.get("cwd"), str) and name not in ("SessionEnd", "PreToolUse", "PostToolUse", "PermissionRequest"):
         event["cwd"] = payload["cwd"]  # in the others it is the one of the command
+    if name in ("UserPromptSubmit", "PreModelRequest", "PostModelRequest") and isinstance(turn := payload.get("turn_id"), str):
+        event["turn"] = turn[:100]
+    if name in ("PreModelRequest", "PostModelRequest") and _apart(payload):
+        event["id"] = _request(payload)
     tool, tool_input = str(payload.get("tool_name", ""))[:MAX_NAME], payload.get("tool_input")
     tool_input = tool_input if isinstance(tool_input, dict) else {"command": str(tool_input or "")}
     match name:
@@ -168,14 +172,12 @@ def build_event(payload: dict) -> dict | None:
         case "SessionStart":
             event["source"] = str(payload.get("source") or "")
         case "PreModelRequest":
-            return event | {"event": APART, "id": _request(payload)} if _apart(payload) else None
+            return event | {"event": APART} if _apart(payload) else None
         case "PostModelRequest":
             if payload.get("kind") == "background_compaction":
                 return None
             if not (error := payload.get("error")):
-                if _apart(payload) and payload.get("status") == "completed":
-                    return event | {"event": APART_ANSWERED, "id": _request(payload)}
-                return event | {"event": RESUMED}
+                return event | {"event": APART_ANSWERED if _apart(payload) and payload.get("status") == "completed" else RESUMED}
             text = error if isinstance(error, str) else error.get("message") if isinstance(error, dict) else ""
             return event | {"event": "StopFailure", "error": "", "detail": redact(str(text or "The model did not answer."))[:MAX_ERROR]}
     return event

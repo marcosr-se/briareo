@@ -21,7 +21,7 @@ from .card import rows
 from .channel import Refused
 from .copies import is_there, main_of, make_copy, project_of, root_of, territory, why_no_copy
 from .events import (
-    ANSWERED, APART, APART_ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, READY, STARTING, UNANSWERED, WAITING, WORKING,
+    ANSWERED, APART, APART_ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, READY, RESUMED, STARTING, UNANSWERED, WAITING, WORKING,
     append, checked, conversation_after, critical_reason, default_log_dir, own_programs, state_after,
 )
 from .listener import Listener, Question
@@ -75,8 +75,11 @@ def agent_environment() -> dict[str, str]:
     if sys.platform == "win32":
         # The apps get yours there. These are where the agents install themselves, which not always say it.
         env.pop("SHELL", None)  # of the terminal that opened Briareo, if any
-        more = (os.path.expanduser(one) for one in ("~/.local/bin", "~/.opencode/bin", "~/AppData/Roaming/npm"))
-        env["PATH"] = os.pathsep.join([PATH, *map(os.path.normpath, more)])
+        from .windows.processes import path_now
+
+        more = (os.path.normpath(os.path.expanduser(one)) for one in ("~/.local/bin", "~/.opencode/bin", "~/AppData/Roaming/npm"))
+        places = [place for part in (PATH, path_now()) for place in part.split(os.pathsep) if place]
+        env["PATH"] = os.pathsep.join(dict.fromkeys([*places, *more]))
         return env
     mark = "__BRIAREO__"
     try:
@@ -196,6 +199,7 @@ class Agent:
         self.reason = ""  # why it waits for you, apart from the dangers: ASKING, FINISHED or nothing
         self.due: float | None = None  # when to call you about it, if that is still to be done
         self.apart: float | None = None  # when to take what works apart as over
+        self.turn = ""  # the one that you asked for, if it says which
         self.answered: deque[str] = deque(maxlen=20)  # what its model has already answered there
         self.called: dict[str, float] = {}  # when it last did for each reason, since you looked
 
@@ -1006,7 +1010,8 @@ class Hub:
                         self._settle(agent, NOT_WATCHED)
                         self._changed(agent)
                     # A tool can start before its request is taken as answered, and it takes what it takes.
-                    if agent.apart is not None and time.monotonic() > agent.apart and all(call["subagent"] for call in agent.calls.values()):
+                    if (agent.apart is not None and time.monotonic() > agent.apart and agent.state not in (WAITING, ASKING)
+                            and all(call["subagent"] for call in agent.calls.values())):
                         agent.apart = None
                         if agent.state == WORKING:
                             self._handle(agent, {"event": "Stop", "ts": time.time()}, None)
@@ -1081,13 +1086,17 @@ class Hub:
             new = {"id": question.id, "call": event.get("id", ""), "agent": agent.name, "subagent": subagent,
                    "detail": event["detail"], "why": reason, **self._shown(agent, event)}
             agent.dangers[question.id], agent.questions[question.id] = new, question
+        if name == "UserPromptSubmit":
+            agent.turn = event.get("turn", "")
+        if name in (APART, APART_ANSWERED) and event.get("turn", "") != agent.turn:
+            return  # not what you asked for: Codex has others that work for it, like the one that reviews its permissions
         if name == APART and event.get("id") in agent.answered:
             return  # nobody waits for the one that says it, so it can come late
         if name == APART:
             self._release(agent, lambda asker: not asker)  # it only asks again once its tools have ended
-        if name == APART_ANSWERED:
-            agent.answered.append(event.get("id", ""))
-        if not subagent:
+        if name in (APART_ANSWERED, RESUMED, "StopFailure") and event.get("id"):
+            agent.answered.append(event["id"])
+        if not subagent and name != RESUMED:
             agent.apart = time.monotonic() + APART_DELAY if name == APART_ANSWERED else None
         self._follow_place(agent, event)
         self._follow_conversation(agent, event)

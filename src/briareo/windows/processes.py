@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import ctypes
 import functools
+import os
 import struct
+import winreg
 from ctypes import wintypes
 
 # From <winnt.h>, <winbase.h> and <winternl.h>.
@@ -104,3 +106,15 @@ def end(pid: int, since: int) -> None:
     with Handle(pid, PROCESS_TERMINATE) as process:
         if process and started(process) == since:
             _kernel().TerminateProcess(process, 1)
+
+
+def path_now() -> str:
+    """The PATH that a program opened now would get. What was installed after Briareo was opened is only in it."""
+    found = []
+    for root, key in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"), (winreg.HKEY_CURRENT_USER, "Environment")):
+        try:
+            with winreg.OpenKey(root, key) as place:
+                found.append(os.path.expandvars(str(winreg.QueryValueEx(place, "Path")[0])))
+        except OSError:
+            pass  # not everybody has one of their own
+    return os.pathsep.join(found)

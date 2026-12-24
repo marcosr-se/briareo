@@ -399,7 +399,7 @@ function log({ lines }) {
 // What has stopped the agent is not here: it had a card of its own.
 function warn({ id, detail, findings }) {
   const agent = agents.get(id);
-  if (!agent || !findings.length || findings.some(({ level }) => level === "critical")) return;
+  if (!agent || !$("activity").hidden || !findings.length || findings.some(({ level }) => level === "critical")) return;
   const why = findings.map((finding) => finding.why).join(" ");
   Object.assign(agent.warned, { hidden: false, textContent: why, title: `${why}\n${detail}\nClick to see its activity` });
 }

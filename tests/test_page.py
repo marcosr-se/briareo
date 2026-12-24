@@ -934,3 +934,32 @@ def test_the_keyboard_can_leave_the_terminal(page, windows, keys):
     assert it.js("document.activeElement.closest('.pane') === agents.get('a').box")
     it.js(f"void document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'l', {keys}, bubbles: true }}))")
     assert it.js("document.activeElement === agents.get('a').button")
+
+
+def test_tab_goes_from_the_dangerous_command_to_its_answers(page):
+    """With the real key, because a Mac skips the buttons unless it is told not to."""
+    it = page(info("a", state="dangerous command", dangers=[a_danger("a", "rm -rf ~")]))
+    window._tab_everywhere(it.view)
+    hidden = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(((-5000, -5000), (1240, 780)), 0, AppKit.NSBackingStoreBuffered, True)
+    hidden.setReleasedWhenClosed_(False)
+    hidden.contentView().addSubview_(it.view)
+    hidden.makeFirstResponder_(it.view)
+    it.until("!$('allow').disabled")  # a moment after it is shown
+    it.js("$('danger-command').focus()")
+    for expected in ("reject", "allow"):
+        for kind, send in ((AppKit.NSEventTypeKeyDown, it.view.keyDown_), (AppKit.NSEventTypeKeyUp, it.view.keyUp_)):
+            send(AppKit.NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+                kind, (0, 0), 0, 0, hidden.windowNumber(), None, "\t", "\t", False, 48))
+        it.until(f"document.activeElement.id === '{expected}'")
+    assert not hidden.isVisible() and not it.calls("decide") and not it.calls("write")
+
+
+def test_an_old_warning_goes_once_you_have_seen_the_activity(page):
+    it = page(info("a"), info("b"))
+    line = {"id": "b", "agent": "b", "ts": 0, "tool": "Bash", "detail": "x", "findings": [{"rule": "x", "level": "warning", "why": "Why."}]}
+    it.receive("activity", lines=[line])
+    assert it.js("agents.get('b').warned.hidden") is False
+    it.js("seeAll(false)")
+    it.receive("activity", lines=[line])
+    it.js("seeAll(true)")
+    assert it.js("agents.get('b').warned.hidden") is True
