@@ -20,7 +20,7 @@ from .card import rows
 from .channel import Refused
 from .copies import is_there, main_of, make_copy, project_of, root_of, territory, why_no_copy
 from .events import (
-    ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, STARTING, UNANSWERED, WAITING, WORKING,
+    ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, READY, STARTING, UNANSWERED, WAITING, WORKING,
     append, checked, conversation_after, critical_reason, default_log_dir, own_programs, state_after,
 )
 from .listener import Listener, Question
@@ -95,6 +95,11 @@ def _same_file(one: str, other: str) -> bool:
         return False
 
 
+def first_state(provider: Provider) -> str:
+    """Of an agent that has just opened and can be watched."""
+    return STARTING if provider.speaks_first else READY
+
+
 def shown_path(folder: Path) -> str:
     """How a folder is shown in the window."""
     home = Path.home()
@@ -159,7 +164,7 @@ class Agent:
         self.mark = secrets.token_hex(16)  # what tells its processes from any other
         self.safe = False  # whether its commands can only write in the project. It lasts until it ends
         self.session = session  # the conversation it is in, once there is one to resume
-        self.state = STARTING if provider.watched else NOT_WATCHED if provider.agent else OPEN
+        self.state = first_state(provider) if provider.watched else NOT_WATCHED if provider.agent else OPEN
         self.log = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.id}.jsonl"
         self.process: PtyProcess | None = None
         self.output = Output()
@@ -167,6 +172,8 @@ class Agent:
         self.size = (80, 24)
         self.tried = False  # an agent is launched once, whether that works or not
         self.launched: float | None = None
+        # Whether the line that you are writing is a message for it, if it has not said anything yet.
+        self.writing: bool | None = None
         # What went wrong, or that it ended: a title, what to do, and the button that opens it again.
         self.notice: dict[str, str] | None = None
         self.stale = False  # whether what is known of your computer may have to be looked at again
@@ -635,11 +642,25 @@ class Hub:
         agent = self.agents.get(agent_id)
         if agent and agent.process:
             agent.process.write(text.encode())
+            if agent.state == READY:
+                self._first_message(agent, text)
             if agent.prompts and text in ANSWER_KEYS:
                 with self._lock:
                     agent.prompts.pop(next(iter(agent.prompts), None), None)
             if agent.asked and text in agent.provider.answers:
                 self._answered(agent)
+
+    def _first_message(self, agent: Agent, text: str) -> None:
+        """From your first message on, one that said nothing until then has to be heard like any other."""
+        with self._lock:
+            if text == "\r":
+                if agent.writing and agent.state == READY:
+                    agent.launched = time.monotonic()
+                    self._settle(agent, STARTING)
+                    self._changed(agent)
+                agent.writing = None
+            elif agent.writing is None and (text.startswith("\x1b[200~") or text.isprintable() and text):
+                agent.writing = text[0] not in "/0123456789"  # those are its own orders and menus
 
     def quote(self, agent_id: str, text: str) -> str:
         """What another agent would get if you sent it this text of yours."""
@@ -999,14 +1020,15 @@ class Hub:
             agent.provider, agent.notice = provider, None
             agent.inside = provider
             agent.session, agent.launched = "", time.monotonic()
-            self._settle(agent, STARTING if provider.watched and event.get("watched") is True else NOT_WATCHED)
+            self._settle(agent, first_state(provider) if provider.watched and event.get("watched") is True else NOT_WATCHED)
+            agent.writing = None
             cwd = event.get("cwd")
             if isinstance(cwd, str) and os.path.isabs(cwd) and os.path.isdir(cwd):
                 agent.folder, agent.territory = Path(cwd), territory(Path(cwd))
                 if not agent.named:
                     agent.name = ""  # it does not get in its own way
                     agent.name = self._free(default_name(agent.folder))
-            agent.safe = question.safe = event.get("watched") is True and self._is_safe(agent)
+            agent.safe = question.safe = event.get("watched") is True and event.get("safe") is not False and self._is_safe(agent)
         elif name == END and agent.provider.agent:
             self._refuse(agent)
             agent.provider, agent.session, agent.finished, agent.notice = agent.shell, "", False, None

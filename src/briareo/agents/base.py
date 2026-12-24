@@ -69,6 +69,8 @@ class Provider:
     watched = False
     # Whether it can keep its commands from writing out of the project.
     can_be_safe = False
+    # Whether it says something as soon as it opens. If not, until your first message nothing is known of it.
+    speaks_first = True
     # Where it keeps its isolated copies inside a project, if it makes them itself. If not, Briareo does.
     copies = ()
     # What you type in its terminal to answer when it asks for permission.
@@ -104,6 +106,10 @@ class Provider:
 
     def typed(self, args: Sequence[str]) -> bool:
         """Whether it can be watched when you open it in a terminal with these arguments."""
+        return True
+
+    def stays_safe(self, args: Sequence[str]) -> bool:
+        """Whether what Briareo does to keep it safe still counts with these arguments of yours."""
         return True
 
     def valid_session(self, value: object) -> str:

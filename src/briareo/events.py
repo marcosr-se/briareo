@@ -28,6 +28,8 @@ FINISHED = "finished"
 FAILED = "stopped by an error"
 # Before its first event, and when Briareo gets none or cannot read them.
 STARTING, NOT_WATCHED = "starting", "not watched"
+# The same, in an agent that says nothing until your first message.
+READY = "ready"
 # A plain terminal, where there is no agent to follow.
 OPEN = "open"
 # What a terminal says when you open an agent in it and when it is back.
@@ -156,7 +158,7 @@ def checked(event: object) -> dict:
         elif name == "cost":
             right = type(value) in (int, float)
         else:
-            right = name == "watched" and isinstance(value, bool)
+            right = name in ("watched", "safe") and isinstance(value, bool)
         if not right:
             raise ValueError(f"wrong {name[:40]}")
         found[name] = value

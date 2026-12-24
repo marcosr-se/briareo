@@ -74,6 +74,7 @@ jobs:
         include:
           - { agent: claude, package: "@anthropic-ai/claude-code@latest" }
           - { agent: opencode, package: "@opencode/cli@latest" }
+          - { agent: codex, package: "@openai/codex@latest" }
     runs-on: windows-latest
     timeout-minutes: 15
     steps:

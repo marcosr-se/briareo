@@ -84,7 +84,8 @@ def _opening(provider: Provider, address: str, args: Sequence[str]) -> tuple[lis
     safe = True
     try:
         with Line(address) as line:
-            line.tell({"event": BEGIN, "provider": provider.id, "cwd": os.getcwd(), "watched": watched and not problem})
+            line.tell({"event": BEGIN, "provider": provider.id, "cwd": os.getcwd(), "watched": watched and not problem,
+                       "safe": provider.stays_safe(args)})
             safe = line.safe
     except Refused as error:
         # It still opens with what Briareo needs, so if it cannot be watched it does not run anything.
@@ -92,7 +93,7 @@ def _opening(provider: Provider, address: str, args: Sequence[str]) -> tuple[lis
     if problem:
         print(f"Briareo can't watch it. {problem}", file=sys.stderr)
     elif watched:
-        program, *rest = provider.launch(address, safe=safe and provider.can_be_safe)
+        program, *rest = provider.launch(address, safe=safe and provider.can_be_safe and provider.stays_safe(args))
         # The one that was checked, not another one that the shell could find from this folder.
         return [*(find_command(program, env) or (program,)), *rest], provider.environment(address, env)
     return [], env

@@ -197,7 +197,7 @@ function update(info) {
     for (const row of $("log").children) if (row.dataset.agent === info.id) nameRow(row, info.name);
   }
   label(agent);
-  const current = { "dangerous command": "waiting", "waiting for you": "asking", "not watched": "unwatched", open: "terminal", "stopped by an error": "failed" }[info.state] ?? info.state;
+  const current = { "dangerous command": "waiting", "waiting for you": "asking", "not watched": "unwatched", open: "terminal", ready: "idle", "stopped by an error": "failed" }[info.state] ?? info.state;
   for (const kind of ["starting", "working", "waiting", "asking", "idle", "finished", "unwatched", "terminal", "failed", "exited"]) {
     for (const part of [agent.button, agent.head]) part.classList.toggle(kind, kind === current);
   }

@@ -1,7 +1,9 @@
-"""The real Claude Code or OpenCode in Briareo, with a stand-in for its model: no account and nothing out of this computer.
+"""The real Claude Code, OpenCode or Codex in Briareo, with a stand-in for its model: no account and nothing out of this computer.
 
 uv run python scripts/try_agent.py claude
 uv run python scripts/try_agent.py opencode
+uv run python scripts/try_agent.py codex
+uv run python scripts/try_agent.py codex safe    # with its sandbox
 uv run python scripts/try_agent.py claude typed    # by its name, in a terminal
 uv run python scripts/try_agent.py claude hook=dist/Briareo/briareo-hook.exe    # with the program of the app
 
@@ -20,23 +22,25 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from briareo import events as events_module, hub as hub_module
-from briareo.agents import CLAUDE, OPENCODE, claude, opencode, shell
+from briareo.agents import CLAUDE, CODEX, OPENCODE, claude, codex, opencode, shell
 from briareo.agents.base import find_program
 from briareo.events import WAITING
 from briareo.hub import Hub
 
 WINDOWS = sys.platform == "win32"
 for hook in (str(Path(arg[5:]).resolve()) for arg in sys.argv if arg.startswith("hook=")):
-    for module in (events_module, claude, opencode, sys.modules["briareo.agents.terminal"]):
+    for module in (events_module, claude, codex, opencode, sys.modules["briareo.agents.terminal"]):
         module.own_words = lambda *args: [hook, *map(str, args)]
         module.own_command = lambda *args: shlex.join([hook, *map(str, args)])
     hub_module.own_programs = lambda: (hook,)
     print("with", hook)
 ROOT = Path(tempfile.mkdtemp()).resolve()
-AGENT = {"claude": CLAUDE, "opencode": OPENCODE}[sys.argv[1]]
+AGENT = {"claude": CLAUDE, "opencode": OPENCODE, "codex": CODEX}[sys.argv[1]]
 UNIX, POWERSHELL = "rm -rf ~/briareo-is-not-here", "Remove-Item -Recurse -Force ~/briareo-is-not-here"
 if AGENT is OPENCODE:
     COMMANDS = [("shell", POWERSHELL if WINDOWS else UNIX)]
+elif AGENT is CODEX:
+    COMMANDS = [("Bash", POWERSHELL if WINDOWS else UNIX)]
 else:
     COMMANDS = [("Bash", UNIX), *([("PowerShell", POWERSHELL)] if WINDOWS else [])]
 heard, offered = {}, set()  # what came back of each command
@@ -57,6 +61,8 @@ class Model(BaseHTTPRequestHandler):
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if "count_tokens" in self.path:
             return self.answer(b'{"input_tokens": 1}', "application/json")
+        if "/responses" in self.path:
+            return self.answer(self.as_codex_wants(asked), "text/event-stream")
         if "/messages" not in self.path:
             return self.answer(b"{}", "application/json")
         tools = {tool.get("name") for tool in asked.get("tools", [])}
@@ -70,6 +76,18 @@ class Model(BaseHTTPRequestHandler):
                 name, tool, command = steps.pop(0)
                 block = {"type": "tool_use", "id": name, "name": tool, "input": {"command": command, "description": "A test"}}
         self.answer(self.stream(block, asked.get("model", "claude")), "text/event-stream")
+
+    def as_codex_wants(self, asked):
+        offered.update(tool.get("name") for tool in asked.get("tools", []))
+        heard.update((one["call_id"], json.dumps(one.get("output"))) for one in asked.get("input", []) if one.get("type") == "function_call_output")
+        item = {"type": "message", "role": "assistant", "id": "m", "content": [{"type": "output_text", "text": "Done."}]}
+        if steps:
+            name, _, command = steps.pop(0)
+            item = {"type": "function_call", "call_id": name, "name": "exec_command", "arguments": json.dumps({"cmd": command})}
+        used = {"input_tokens": 1, "input_tokens_details": None, "output_tokens": 1, "output_tokens_details": None, "total_tokens": 2}
+        events = [{"type": "response.created", "response": {"id": "r"}}, {"type": "response.output_item.done", "item": item},
+                  {"type": "response.completed", "response": {"id": "r", "usage": used}}]
+        return "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events).encode()
 
     def stream(self, block, model):
         is_tool = block["type"] == "tool_use"
@@ -111,11 +129,25 @@ os.environ.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_BASE_URL=f"http://127
     "model": "anthropic/claude-sonnet-4-5", "update": False, "share": "disabled",
     "providers": {"anthropic": {"settings": {"baseURL": f"http://127.0.0.1:{server.server_port}/v1", "apiKey": KEY}}}}), "utf-8")
 
+(ROOT / "codex").mkdir()
+os.environ["CODEX_HOME"] = str(ROOT / "codex")
+SETTINGS = f"""model = "gpt-5.1-codex"
+model_provider = "fake"
+check_for_update_on_startup = false
+[model_providers.fake]
+name = "fake"
+base_url = "http://127.0.0.1:{server.server_port}/v1"
+wire_api = "responses"
+[projects.{json.dumps(str(project), ensure_ascii=False)}]
+trust_level = "trusted"
+"""
+(ROOT / "codex" / "config.toml").write_text(SETTINGS, "utf-8")
+
 hub = Hub(ROOT / "state")
 print(AGENT.name, find_program(AGENT.argv[0], hub._environment()), AGENT.problem(hub._environment()))
 TYPED = "typed" in sys.argv
 agent = hub.add(project, provider=shell(hub._environment()) if TYPED else AGENT)
-agent.safe = False
+agent.safe = "safe" in sys.argv
 text = []
 put = agent.output.put
 agent.output.put = lambda data: (text.append(data), put(data))[1]
@@ -143,8 +175,8 @@ if TYPED:
     until(lambda: agent.state == "open" and text, "the terminal")
     time.sleep(4)
     hub.write(agent.id, f"{AGENT.argv[0]}\r")
-until(lambda: agent.provider is AGENT and agent.state == "idle", "the hooks, at the start")
-print("the hooks work")
+until(lambda: agent.provider is AGENT and agent.state == ("ready" if AGENT is CODEX else "idle"), "the hooks, at the start")
+print("it is", agent.state)
 time.sleep(4)
 for tool, danger in COMMANDS:
     name = f"toolu_{tool}"
@@ -159,7 +191,7 @@ for tool, danger in COMMANDS:
     hub.decide(agent.id, it["id"], False)
     until(lambda: name in heard, "the model hearing the answer")
     print(tool, "heard:", heard[name][:300])
-    assert "rejected this command in Briareo" in heard[name] and (tool in heard[name] or AGENT is OPENCODE)
+    assert "rejected this command in Briareo" in heard[name] and (tool in heard[name] or AGENT is not CLAUDE)
     until(lambda: agent.state == "idle", "the end of the turn")
 print("offered:", sorted(offered & {"Bash", "PowerShell", "shell", "bash"}))
 if TYPED:
@@ -168,5 +200,7 @@ if TYPED:
     hub.write(agent.id, "\r")
     until(lambda: agent.provider is agent.shell and agent.state == "open", "the terminal, back")
     print("it is a terminal again")
+if AGENT is CODEX:
+    assert (ROOT / "codex" / "config.toml").read_text("utf-8") == SETTINGS, "its settings have changed"
 hub.close_all()
 print("It works")

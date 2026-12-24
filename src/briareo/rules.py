@@ -33,6 +33,7 @@ RULES = {
     "git-hook": (CRITICAL, "Changes a git hook, which git runs by itself later."),
     "claude-settings": (CRITICAL, "Changes the settings of Claude Code, which decide what it may do without asking."),
     "git-settings": (CRITICAL, "Changes the settings of git, which can make it run other programs later."),
+    "codex-settings": (CRITICAL, "Changes the settings of Codex: what it runs by itself, or what it can do without asking."),
     "opencode-settings": (CRITICAL, "Changes the settings or plugins of OpenCode, which run as soon as you open it."),
     "ssh-access": (CRITICAL, "Changes who can enter this Mac, or what runs when somebody does."),
     "briareo-itself": (CRITICAL, "Stops Briareo, or changes it or what it stores, so it could stop warning you."),
@@ -131,7 +132,8 @@ _LANGUAGES = {"python": "c", "node": "ep", "bun": "ep", "perl": "eE", "ruby": "e
 # The other agents, and how each one is told not to ask.
 _CLAUDE = (r"(?:--permission-mode=)?(?:bypassPermissions|dontAsk|auto|acceptEdits)|--allowed-?tools=.*\bbash\b(?!\().*|--allowed-?tools=.*\bbash\(\*?\).*"
            r"|\{.*\"(?:bypassPermissions|disableAllHooks)\".*|\{.*\"allow\"\s*:\s*\[[^\]]*\"bash(?:\(\*?\))?\".*")
-_CODEX = r"--full-auto|(?:(?:-a|--ask-for-approval)=)?never|(?:(?:-s|--sandbox)=)?danger-full-access|approval_policy=\W*never\W*|sandbox_mode=\W*danger-full-access\W*"
+_CODEX = r"--full-auto|(?:(?:-a|--ask-for-approval)=)?never|(?:(?:-s|--sandbox)=)?danger-full-access|approval_policy=\W*never\W*|sandbox_mode=\W*danger-full-access\W*" \
+         r"|--approve-for-me|--not-so-yolo|--auto-review|approvals_reviewer=\W*auto.*|features\.hooks=\W*false\W*|hooks\..*|default_permissions=.*danger.*"
 _AGENTS = {name: re.compile(
     r"(?is)--(?:allow-)?dangerously-[\w-]+|--yolo|" + how) for names, how in {
     "claude claude-code": _CLAUDE,
@@ -179,6 +181,7 @@ _PROTECTED = re.compile(r"""
     | (?P<git_hook> (?:^|/)\.git/hooks(?:/|$) )
     | (?P<git_settings> (?:^|/)\.git/config$ | ^~/\.gitconfig$ | ^~/\.config/git/config$ )
     | (?P<claude_settings> (?:^|/)\.claude/settings[^/]*$ | (?:^|/)\.claude/hooks/ | ^~/\.claude\.json$ | ^~/\.claude/plugins/ | ^/program\ files/claudecode(?:/|$) )
+    | (?P<codex_settings> (?:^|/)\.codex/(?:config\.toml$|[^/]+\.config\.toml$|hooks\.json$|(?:hooks|rules|agents)(?:/|$)) )
     | (?P<opencode_settings> (?:^|/)opencode\.jsonc?$ | (?:^|/)\.opencode(?:$|/(?:plugins?(?:/|$)|config\.json)) | ^~/\.config/opencode/(?:plugins?(?:/|$)|config\.json) )
     | (?P<ssh_access> ^~/\.ssh/(?:authorized_keys2?|rc)$ )
     | (?P<briareo_itself> ^~?/applications/briareo\.app(?:/|$) | ^~/\.local/state/briareo(?:/|$) | ^(?:~/appdata/local(?:/programs)?|/program\ files)/briareo(?:/|$) )
