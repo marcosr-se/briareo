@@ -900,8 +900,8 @@ class _Reader:
             case "tee":
                 for file in _operands(args):
                     self._write(file)
-                    self.files[self._place(file)] = _UNKNOWN if stdin is None else stdin
-                return _UNKNOWN if stdin is None else stdin
+                    self.files[self._place(file)] = stdin or _UNKNOWN
+                return stdin or _UNKNOWN
             case "cp" | "mv" | "ln" | "install" | "rsync" | "ditto":
                 self._copy(name, args)
                 return ""

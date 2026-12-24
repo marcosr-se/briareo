@@ -291,3 +291,9 @@ def test_a_patch_is_read_as_codex_reads_it(header):
                                      "codex --config=sandbox_mode=danger-full-access", "codex -c 'features={hooks=false}'"])
 def test_another_codex_that_does_not_ask(command):
     assert critical_reason(build_event(payload(tool_input={"command": command})))
+
+
+def test_what_comes_from_a_file_is_not_taken_as_nothing():
+    from briareo.rules import assess
+    assert [one.rule for one in assess({"command": "tee x.sh < y; bash x.sh"})] == ["unread"]
+    assert "rm-rf" in [one.rule for one in assess({"command": "xargs rm -rf < list"})]
