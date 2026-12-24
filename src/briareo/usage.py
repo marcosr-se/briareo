@@ -15,6 +15,9 @@ from pathlib import Path
 
 from .channel import Refused, say
 from .processes import QUIETLY
+
+if sys.platform == "win32":
+    from .windows.shell import as_claude_does
 from .events import LIMITS
 from .files import read_file, write_file
 
@@ -114,7 +117,8 @@ def own_status_line(raw: str) -> str:
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     try:
         command = json.loads((config / "settings.json").read_text(encoding="utf-8"))["statusLine"]["command"]
-        return subprocess.run(command, shell=True, input=raw, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, **QUIETLY).stdout
+        how = as_claude_does(command) if sys.platform == "win32" else {"args": command, "shell": True}
+        return subprocess.run(**how, input=raw, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, **QUIETLY).stdout
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
         return ""
 

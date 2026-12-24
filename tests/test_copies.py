@@ -1,12 +1,13 @@
 import os
 import subprocess
+import sys
 
 import pytest
 
 from briareo import copies
 from briareo.copies import is_there, main_of, make_copy, project_of, territory, why_no_copy
 
-ENV = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+ENV = {**({"PATH": "/usr/bin:/bin"} if sys.platform != "win32" else os.environ), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
 
 
 def git(folder, *args):
@@ -61,14 +62,14 @@ def test_says_why_there_cannot_be_a_copy(tmp_path, project):
 def loaded(tmp_path):
     """A repository that names a program wherever its configuration can, and lacks its last commit."""
     script, ran = tmp_path / "script", tmp_path / "ran"
-    script.write_text(f"#!/bin/sh\ntouch '{ran}'\nexit 1\n")
+    script.write_text(f"#!/bin/sh\ntouch '{ran.as_posix()}'\nexit 1\n", newline="\n")
     script.chmod(0o755)
     loaded, hooks = tmp_path / "loaded", tmp_path / "hooks"
     git(tmp_path, "init", "-b", "main", str(loaded))
     hooks.mkdir()
     for hook in ("reference-transaction", "post-checkout", "pre-auto-gc", "post-index-change", "fsmonitor-watchman"):
         (hooks / hook).symlink_to(script)
-    (tmp_path / "included").write_text(f"[core]\n\tsshCommand = {script}\n")
+    (tmp_path / "included").write_text(f"[core]\n\tsshCommand = {script.as_posix()}\n")
     for key, value in {
         "core.repositoryformatversion": "1", "extensions.partialClone": "origin", "remote.origin.promisor": "true",
         "remote.origin.url": "ssh://localhost/x", "remote.origin.uploadpack": script, "include.path": tmp_path / "included",
@@ -76,7 +77,7 @@ def loaded(tmp_path):
         "core.pager": script, "core.gitProxy": script, "core.askPass": script, "credential.helper": script,
         "alias.rev-parse": f"!{script}",
     }.items():
-        git(loaded, "config", key, str(value))
+        git(loaded, "config", key, str(value).replace("\\", "/"))
     (loaded / ".git" / "refs" / "heads" / "main").write_text("1" * 40 + "\n")
     return loaded, script, ran
 
@@ -86,7 +87,7 @@ def loaded(tmp_path):
 def test_looking_for_a_commit_runs_nothing_of_the_project(loaded, monkeypatch, url, barrier):
     """With everything in place, and with only one of the barriers, as each must be enough."""
     folder, script, ran = loaded
-    git(folder, "config", "remote.origin.url", url.format(script=script, loaded=folder))
+    git(folder, "config", "remote.origin.url", url.format(script=script.as_posix(), loaded=folder.as_posix()))
     if barrier:
         monkeypatch.setattr(copies, "NO_FETCH", {barrier: copies.NO_FETCH[barrier]})
     reason = why_no_copy(folder, ENV)
@@ -97,7 +98,7 @@ def test_a_link_to_another_repository_runs_nothing_either(tmp_path, loaded):
     folder, _, ran = loaded
     linked = tmp_path / "linked"
     linked.mkdir()
-    (linked / ".git").write_text(f"gitdir: {folder}/.git\n")
+    (linked / ".git").write_text(f"gitdir: {folder.as_posix()}/.git\n")
     assert "last commit is missing" in why_no_copy(linked, ENV) and not ran.exists()
 
 
@@ -147,9 +148,9 @@ def test_making_a_copy_runs_nothing_of_the_project(tmp_path, project):
 
     def program(name):
         path = tmp_path / name
-        path.write_text(f"#!/bin/sh\ntouch '{witness}/{name}'\ncat\n")
+        path.write_text(f"#!/bin/sh\ntouch '{witness.as_posix()}/{name}'\ncat\n", newline="\n")
         path.chmod(0o755)
-        return str(path)
+        return path.as_posix()
 
     (project / ".gitattributes").write_text("a filter=one\nb filter=two\nc filter=x=y.z\nd filter=\n")
     for name in "abcd":
@@ -159,7 +160,7 @@ def test_making_a_copy_runs_nothing_of_the_project(tmp_path, project):
     for hook in ("post-checkout", "reference-transaction", "post-index-change"):
         path = project / ".git" / "hooks" / hook
         path.parent.mkdir(exist_ok=True)
-        path.write_text(f"#!/bin/sh\ntouch '{witness}/{hook}'\n")
+        path.write_text(f"#!/bin/sh\ntouch '{witness.as_posix()}/{hook}'\n", newline="\n")
         path.chmod(0o755)
     git(project, "config", "filter.one.smudge", program("smudge"))
     git(project, "config", "filter.one.required", "true")
@@ -222,6 +223,7 @@ def test_a_project_does_not_pass_for_a_worktree_of_another(tmp_path, project, co
         assert main_of(false) == false
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="there are no such pipes")
 def test_a_pipe_in_place_of_a_file_of_git_does_not_stop_briareo(tmp_path):
     place = tmp_path / ".claude" / "worktrees" / "briareo-1"
     place.mkdir(parents=True)

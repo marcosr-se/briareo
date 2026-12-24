@@ -20,7 +20,7 @@ jobs:
       matrix:
         include:
           - name: system
-            files: tests/test_windows.py tests/test_windows_pty.py tests/test_windows_channel.py tests/test_windows_agents.py
+            files: tests/test_windows.py tests/test_windows_pty.py tests/test_windows_channel.py tests/test_windows_agents.py tests/test_copies.py tests/test_gaps_copies.py
           - name: window
             files: tests/test_windows_window.py
           - name: rules

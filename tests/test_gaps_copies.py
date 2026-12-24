@@ -1,16 +1,18 @@
+import os
 import subprocess
+import sys
 
 import pytest
 
 from briareo import copies
 from briareo.copies import _disarmed, make_copy
 
-ENV = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+ENV = {**({"PATH": "/usr/bin:/bin"} if sys.platform != "win32" else os.environ), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
 
 
 def git(folder, *args, **more):
     return subprocess.run(["git", "-C", folder, "-c", "user.name=a", "-c", "user.email=a@example.com", *args],
-                          check=True, capture_output=True, text=True, env=ENV, **more).stdout.strip()
+                          check=True, capture_output=True, text=True, encoding="utf-8", env=ENV, **more).stdout.strip()
 
 
 @pytest.fixture

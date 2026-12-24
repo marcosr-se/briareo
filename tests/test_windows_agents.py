@@ -162,3 +162,44 @@ def test_the_settings_of_opencode_are_right_for_windows(tmp_path):
     env = OPENCODE.environment("4.1:briareo-x", {})
     (plugin,) = json.loads(env["OPENCODE_CONFIG_CONTENT"])["plugins"]
     assert os.path.isdir(plugin["package"]) and plugin["options"]["hook"][0] == sys.executable
+
+
+def a_program(place):
+    """One that leaves a witness when it runs, to put where it should not be found."""
+    import shutil
+    shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "whoami.exe"), place)
+
+
+def test_the_programs_of_the_folder_are_never_the_ones_that_run(tmp_path, monkeypatch):
+    for name in ("git.exe", "claude.exe", "opencode.exe", "powershell.exe", "bash.exe", "node.exe"):
+        a_program(tmp_path / name)
+    monkeypatch.chdir(tmp_path)
+    nothing = {"PATH": ".;;" + str(tmp_path / "nothing"), "SystemRoot": os.environ["SystemRoot"]}
+    assert why_no_copy(tmp_path, nothing) == "this folder is not in a git repository"
+    (tmp_path / ".git").mkdir()
+    assert why_no_copy(tmp_path, nothing) == "git was not found"
+    assert "not found" in CLAUDE.problem(nothing) and "not found" in OPENCODE.problem(nothing)
+    assert os.path.dirname(shell(nothing).argv[0]) != str(tmp_path)
+
+
+def test_your_status_line_runs_as_claude_does(tmp_path, monkeypatch):
+    from briareo.usage import own_status_line
+
+    (tmp_path / "settings.json").write_text(json.dumps({"statusLine": {"type": "command", "command": "cat | tr a-z A-Z; planted"}}))
+    (tmp_path / "planted.bat").write_text("@echo it was run> ran.txt")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    assert own_status_line("hello ñ").startswith("HELLO")
+    assert not (tmp_path / "ran.txt").exists()
+
+
+def test_a_copy_is_not_made_through_a_junction(tmp_path):
+    project, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
+    project.mkdir()
+    elsewhere.mkdir()
+    for args in (["init"], ["-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "--allow-empty", "-m", "one"]):
+        subprocess.run(["git", "-C", str(project), *args], check=True, capture_output=True)
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(project / ".briareo"), str(elsewhere)], check=True, capture_output=True)
+    with pytest.raises(ValueError, match="link"):
+        make_copy(project, "briareo-1", dict(os.environ))
+    assert list(elsewhere.iterdir()) == []

@@ -10,7 +10,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from .agents import WATCHED
+from .agents import WATCHED, find_program
 from .files import read_file
 from .names import visible
 from .processes import QUIETLY
@@ -23,7 +23,8 @@ OURS = (".briareo", "worktrees")
 # connect, whatever the configuration says.
 NO_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 # Nor may it run what a repository chooses to run when files are written.
-INERT = {"core.hooksPath": os.devnull, "core.fsmonitor": "false", "submodule.recurse": "false", "core.protectHFS": "true"}
+INERT = {"core.hooksPath": os.devnull, "core.fsmonitor": "false", "submodule.recurse": "false", "core.protectHFS": "true",
+         "core.protectNTFS": "true"}
 
 
 MOST_LINK = 4096  # characters of the file where git says where the rest is
@@ -116,9 +117,16 @@ def _bare(env: dict[str, str], settings: dict[str, str] | None = None) -> dict[s
             | NO_FETCH | {"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": str(len(settings))} | pairs)
 
 
+def _git(env: dict[str, str]) -> str:
+    """Where git is. Looking for it by its name, Windows would begin by the folder that Briareo was opened from."""
+    if (git := find_program("git", env)) is None:
+        raise FileNotFoundError
+    return git
+
+
 def _run(folder: Path, env: dict[str, str], settings: dict[str, str], *args: str) -> str:
     try:
-        done = subprocess.run(["git", "-C", str(folder), *args], env=_bare(env, settings), cwd="/", **QUIETLY, stdin=subprocess.DEVNULL,
+        done = subprocess.run([_git(env), "-C", str(folder), *args], env=_bare(env, settings), cwd="/", **QUIETLY, stdin=subprocess.DEVNULL,
                               capture_output=True, timeout=COPY_TIMEOUT)
     except FileNotFoundError:
         raise ValueError("Git was not found.") from None
@@ -157,7 +165,7 @@ def make_copy(folder: Path, name: str, env: dict[str, str]) -> Path:
     try:
         for place in (copy.parent.parent, copy.parent):
             place.mkdir(exist_ok=True)
-            if place.is_symlink():
+            if place.is_symlink() or place.is_junction():
                 raise ValueError(f"{visible(str(place))} is a link to somewhere else.")
         try:
             with (copy.parent.parent / ".gitignore").open("x") as file:
@@ -196,7 +204,7 @@ def why_no_copy(folder: Path, env: dict[str, str]) -> str:
     env = _bare(env)
 
     def fails(what: str) -> int:
-        return subprocess.run(["git", "-C", os.path.abspath(folder), "rev-parse", "--quiet", "--verify", what],
+        return subprocess.run([_git(env), "-C", os.path.abspath(folder), "rev-parse", "--quiet", "--verify", what],
                               env=env, cwd="/", **QUIETLY, stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT).returncode
 
     try:
