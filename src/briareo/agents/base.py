@@ -17,29 +17,43 @@ from dataclasses import dataclass
 
 def find_program(name: str, env: dict[str, str]) -> str | None:
     """Where a program is. Never in the folder of a project, so relative places are skipped."""
+    found = find_command(name, env)
+    return found[0] if found else None
+
+
+def find_command(name: str, env: dict[str, str]) -> tuple[str, ...]:
+    """What to run for a program, or nothing if it is not there. On Windows it can be another one that runs it."""
     places = [place for place in env.get("PATH", "").split(os.pathsep) if os.path.isabs(place)]
     if sys.platform == "win32":
-        return _windows_program(name, places)
-    return shutil.which(name, path=os.pathsep.join(places)) if places else None
+        return _on_windows(name, places)
+    found = shutil.which(name, path=os.pathsep.join(places)) if places else None
+    return (found,) if found else ()
 
 
-def _windows_program(name: str, places: list[str]) -> str | None:
-    """Always a real program. What npm leaves there is a script for cmd.exe, which would read the arguments again."""
+def _on_windows(name: str, places: list[str]) -> tuple[str, ...]:
+    """Always a real program. What npm leaves is a script for cmd.exe, which would read the arguments again.
+
+    It says there which one it runs, or which file it gives to Node.
+    """
     if os.path.isabs(name):
-        return name if name.lower().endswith(".exe") and os.path.isfile(name) else None
+        return (name,) if name.lower().endswith(".exe") and os.path.isfile(name) else ()
     for place in places:
         base = os.path.join(place, name)
         for file in (base, f"{base}.exe"):
             if file.lower().endswith(".exe") and os.path.isfile(file):
-                return file
+                return (file,)
         try:
             with open(f"{base}.cmd", encoding="utf-8", errors="replace") as script:
-                inside = re.search(r"%(?:~dp0|dp0%)\\?([^\"%\n]{1,300}\.exe)\"", script.read(10_000))
+                inside = re.search(r"%(?:~dp0|dp0%)\\?([^\"%\n]{1,300}\.(?:exe|[cm]?js))\"\s+%\*", script.read(10_000))
         except OSError:
             continue
-        if inside and os.path.isfile(real := os.path.normpath(os.path.join(place, inside[1]))):
-            return real
-    return None
+        if not inside or not os.path.isfile(real := os.path.normpath(os.path.join(place, inside[1]))):
+            continue
+        if real.lower().endswith(".exe"):
+            return (real,)
+        if node := _on_windows("node.exe", [place, *places]):
+            return (*node, real)
+    return ()
 
 
 @dataclass(frozen=True)

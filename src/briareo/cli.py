@@ -22,6 +22,11 @@ def main() -> None:
 
         begin(named(sys.argv[2]), sys.argv[3], sys.argv[4:])
         return
+    if len(sys.argv) >= 4 and sys.argv[1] == "--run":
+        from .agents import named
+        from .agents.terminal import run
+
+        sys.exit(run(named(sys.argv[2]), sys.argv[3], sys.argv[4:]))
     if len(sys.argv) == 3 and sys.argv[1] == "--end":
         from .agents.terminal import end
 

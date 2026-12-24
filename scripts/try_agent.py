@@ -1,6 +1,8 @@
-"""The real Claude Code in Briareo, with a stand-in for its model: no account and nothing out of this computer.
+"""The real Claude Code or OpenCode in Briareo, with a stand-in for its model: no account and nothing out of this computer.
 
-uv run python scripts/try_agent.py
+uv run python scripts/try_agent.py claude
+uv run python scripts/try_agent.py opencode
+uv run python scripts/try_agent.py claude typed    # by its name, in a terminal
 
 The model asks for a command that looks dangerous, which only names a folder that does not exist.
 It is rejected in Briareo, and the model has to hear so.
@@ -15,16 +17,19 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from briareo.agents import CLAUDE
+from briareo.agents import CLAUDE, OPENCODE, shell
 from briareo.agents.base import find_program
 from briareo.events import WAITING
 from briareo.hub import Hub
 
 WINDOWS = sys.platform == "win32"
 ROOT = Path(tempfile.mkdtemp()).resolve()
-COMMANDS = [("Bash", "rm -rf ~/briareo-is-not-here")]
-if WINDOWS:
-    COMMANDS.append(("PowerShell", "Remove-Item -Recurse -Force ~/briareo-is-not-here"))
+AGENT = {"claude": CLAUDE, "opencode": OPENCODE}[sys.argv[1]]
+UNIX, POWERSHELL = "rm -rf ~/briareo-is-not-here", "Remove-Item -Recurse -Force ~/briareo-is-not-here"
+if AGENT is OPENCODE:
+    COMMANDS = [("shell", POWERSHELL if WINDOWS else UNIX)]
+else:
+    COMMANDS = [("Bash", UNIX), *([("PowerShell", POWERSHELL)] if WINDOWS else [])]
 heard, offered = {}, set()  # what came back of each command
 steps = []
 
@@ -50,7 +55,7 @@ class Model(BaseHTTPRequestHandler):
         block = {"type": "text", "text": "Done."}
         last = asked["messages"][-1]["content"]
         results = [part for part in last if part.get("type") == "tool_result"] if isinstance(last, list) else []
-        if tools & {"Bash", "PowerShell"}:
+        if tools & {tool for tool, _ in COMMANDS}:
             heard.update((one["tool_use_id"], json.dumps(one.get("content"))) for one in results)
             if steps:
                 name, tool, command = steps.pop(0)
@@ -89,11 +94,18 @@ place = str(project).replace("\\", "/")
     "hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": [KEY[-20:]], "rejected": []},
     "projects": {place: {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}), "utf-8")
 os.environ.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}", ANTHROPIC_API_KEY=KEY,
+                  **{f"XDG_{one}_HOME": str(ROOT / one.lower()) for one in ("CONFIG", "DATA", "STATE", "CACHE")},
                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", CLAUDE_CODE_USE_POWERSHELL_TOOL="1")
 
+(ROOT / "config" / "opencode").mkdir()
+(ROOT / "config" / "opencode" / "opencode.json").write_text(json.dumps({
+    "model": "anthropic/claude-sonnet-4-5", "update": False, "share": "disabled",
+    "providers": {"anthropic": {"settings": {"baseURL": f"http://127.0.0.1:{server.server_port}/v1", "apiKey": KEY}}}}), "utf-8")
+
 hub = Hub(ROOT / "state")
-print("claude:", find_program("claude", hub._environment()), CLAUDE.problem(hub._environment()))
-agent = hub.add(project, provider=CLAUDE)
+print(AGENT.name, find_program(AGENT.argv[0], hub._environment()), AGENT.problem(hub._environment()))
+TYPED = "typed" in sys.argv
+agent = hub.add(project, provider=shell(hub._environment()) if TYPED else AGENT)
 agent.safe = False
 text = []
 put = agent.output.put
@@ -118,9 +130,13 @@ def events():
 
 
 hub.start(agent.id, 110, 35)
-until(lambda: any(event["event"] == "SessionStart" for event in events()), "the hooks, at the start")
+if TYPED:
+    until(lambda: agent.state == "open" and text, "the terminal")
+    time.sleep(4)
+    hub.write(agent.id, f"{AGENT.argv[0]}\r")
+until(lambda: agent.provider is AGENT and agent.state == "idle", "the hooks, at the start")
 print("the hooks work")
-time.sleep(2)
+time.sleep(4)
 for tool, danger in COMMANDS:
     name = f"toolu_{tool}"
     steps.append((name, tool, danger))
@@ -134,8 +150,14 @@ for tool, danger in COMMANDS:
     hub.decide(agent.id, it["id"], False)
     until(lambda: name in heard, "the model hearing the answer")
     print(tool, "heard:", heard[name][:300])
-    assert "rejected this command in Briareo" in heard[name] and tool in heard[name]
+    assert "rejected this command in Briareo" in heard[name] and (tool in heard[name] or AGENT is OPENCODE)
     until(lambda: agent.state == "idle", "the end of the turn")
-print("offered:", sorted(offered & {"Bash", "PowerShell"}))
+print("offered:", sorted(offered & {"Bash", "PowerShell", "shell", "bash"}))
+if TYPED:
+    hub.write(agent.id, "/exit")
+    time.sleep(1)
+    hub.write(agent.id, "\r")
+    until(lambda: agent.provider is agent.shell and agent.state == "open", "the terminal, back")
+    print("it is a terminal again")
 hub.close_all()
 print("It works")

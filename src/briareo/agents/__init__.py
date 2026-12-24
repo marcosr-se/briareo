@@ -8,7 +8,7 @@ import shlex
 import sys
 
 from ..names import clean
-from .base import Provider, find_program
+from .base import Provider, find_command, find_program
 from .claude import CLAUDE
 from .opencode import OPENCODE
 from .terminal import notices, terminal
@@ -30,7 +30,7 @@ def named(program: object) -> Provider | None:
 
 def shell(env: dict[str, str]) -> Provider:
     """A plain terminal with your shell."""
-    return terminal(env, (*(one.argv[0] for one in WATCHED), *OTHERS))
+    return terminal(env, [one.argv[0] for one in WATCHED], OTHERS)
 
 
 def notices_agents(env: dict[str, str]) -> bool:
@@ -46,7 +46,7 @@ def find(provider_id: object) -> Provider | None:
 def installed(env: dict[str, str]) -> list[Provider]:
     """The agents that are on this computer, with the watched ones first."""
     watched = [one for one in WATCHED if find_program(one.argv[0], env)]
-    others = [Provider(program, name, (place,)) for program, name in OTHERS.items() if (place := find_program(program, env))]
+    others = [Provider(program, name, found) for program, name in OTHERS.items() if (found := find_command(program, env))]
     return watched + sorted(others, key=lambda one: one.name.casefold())
 
 
@@ -68,12 +68,12 @@ def custom(command: object, env: dict[str, str]) -> Provider:
         raise ValueError("That is not the name of a program.")
     program = os.path.expanduser(words[0])
     if os.path.isabs(program):
-        place = program if os.path.isfile(program) and os.access(program, os.X_OK) else None
+        found = (program,) if os.path.isfile(program) and os.access(program, os.X_OK) else ()
     elif os.sep in program:
         # It would depend on the folder of the project, which could put its own program there.
         raise ValueError("Type the full path of the program, or only its name.")
     else:
-        place = find_program(program, env)
-    if place is None:
+        found = find_command(program, env)
+    if not found:
         raise ValueError(f"{clean(words[0]) or 'That program'} was not found.")
-    return Provider("other", clean(os.path.basename(program)) or "Other command", (place, *words[1:]))
+    return Provider("other", clean(os.path.basename(program)) or "Other command", (*found, *words[1:]))

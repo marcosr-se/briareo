@@ -67,7 +67,13 @@ jobs:
             pictures
 
   agent:
-    name: Claude Code in Briareo
+    name: ${{ matrix.agent }} in Briareo
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { agent: claude, package: "@anthropic-ai/claude-code@latest" }
+          - { agent: opencode, package: "@opencode/cli@latest" }
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -79,7 +85,9 @@ jobs:
           enable-cache: false
       - name: Install what uv.lock says
         run: uv sync --locked
-      - name: Install Claude Code
-        run: npm install --global @anthropic-ai/claude-code@latest
+      - name: Install the agent
+        run: npm install --global ${{ matrix.package }}
       - name: Use it
-        run: uv run --no-sync python -X utf8 scripts/try_agent.py
+        run: uv run --no-sync python -X utf8 scripts/try_agent.py ${{ matrix.agent }}
+      - name: Type its name in a terminal
+        run: uv run --no-sync python -X utf8 scripts/try_agent.py ${{ matrix.agent }} typed

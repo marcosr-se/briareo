@@ -57,6 +57,13 @@ def own_program() -> str:
     return str(Path(sys.executable).with_name("briareo-hook.exe" if sys.platform == "win32" else "briareo-hook")) if getattr(sys, "frozen", False) else sys.executable
 
 
+def own_programs() -> tuple[str, ...]:
+    """The program that calls Briareo back and, on Windows, the one that its Python opens in its place without the app."""
+    if sys.platform == "win32" and not getattr(sys, "frozen", False):
+        return sys._base_executable, own_program()
+    return (own_program(),)
+
+
 def own_words(*args: str | Path) -> list[str]:
     """How an agent calls Briareo back."""
     # Isolated (-I), so Python loads nothing from the project the agent works in.

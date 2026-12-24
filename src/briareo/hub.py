@@ -15,13 +15,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import processes
-from .agents import CLAUDE, WATCHED, Provider, custom, find, find_program, installed, named, notices_agents, shell
+from .agents import CLAUDE, WATCHED, Provider, custom, find, find_command, installed, named, notices_agents, shell
 from .card import rows
 from .channel import Refused
 from .copies import is_there, main_of, make_copy, project_of, root_of, territory, why_no_copy
 from .events import (
     ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, STARTING, UNANSWERED, WAITING, WORKING,
-    append, checked, conversation_after, critical_reason, default_log_dir, own_program, state_after,
+    append, checked, conversation_after, critical_reason, default_log_dir, own_programs, state_after,
 )
 from .listener import Listener, Question
 from .logs import delete_all, make_private, size, tidy
@@ -589,14 +589,14 @@ class Hub:
             copy = f"briareo-{agent.id}" if agent.copying else ""
             argv = self.command or agent.provider.launch(self._listener.address, agent.session, copy, agent.safe)
             # Found before entering the folder, which could have its own program with that name.
-            program = find_program(argv[0], env)
-            if program is None:
+            program = find_command(argv[0], env)
+            if not program:
                 self._exited(agent, 1, {"title": "Not started.", "text": f"{agent.provider.name} was not found. Install it and open it again.", "button": "Try again"})
                 agent.stale = True
                 return
             agent.launched = time.monotonic()
             agent.process = PtyProcess(
-                [program, *argv[1:]], str(agent.folder), agent.provider.environment(self._listener.address, env), *agent.size,
+                [*program, *argv[1:]], str(agent.folder), agent.provider.environment(self._listener.address, env), *agent.size,
                 on_output=lambda data: agent.output.put(data),
                 on_exit=lambda code: self._exited(agent, code),
                 # What you leave running from your own terminal is your business.
@@ -916,10 +916,11 @@ class Hub:
         """Whether what asks was run by the shell of the terminal itself, and not by a program in it."""
         if agent.shell is None or agent.process is None or agent.process.root not in asker:
             return False
-        if not _same_file(processes.program(asker[0]), own_program()):
+        if not any(_same_file(processes.program(asker[0]), one) for one in own_programs()):
             return False
-        between = asker[1:asker.index(agent.process.root)]  # the shell copies itself to run some things
-        return not between or {processes.program(one) for one in between} == {processes.program(agent.process.root)}
+        between = {processes.program(one) for one in asker[1:asker.index(agent.process.root)]}
+        # The shell copies itself to run some things.
+        return between <= {processes.program(agent.process.root), *own_programs()[1:]}
 
     def _ended(self, agent_id: str, question: Question, event: object) -> None:
         """Who asked about a danger no longer waits. It may say why before it goes."""

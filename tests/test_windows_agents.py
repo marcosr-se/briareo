@@ -12,7 +12,7 @@ if sys.platform != "win32":
     pytest.skip("only for Windows", allow_module_level=True)
 
 from briareo.agents import custom, installed, shell
-from briareo.agents.base import find_program
+from briareo.agents.base import find_command, find_program
 from briareo.agents.claude import CLAUDE, ClaudeCode, settings_for
 from briareo.agents.opencode import OPENCODE
 from briareo.copies import make_copy, why_no_copy
@@ -115,6 +115,10 @@ def test_finds_the_real_program_and_never_a_script(tmp_path):
     (npm / "other.cmd").write_text("@echo off\r\nnode x.js %*\r\n")
     env = {"PATH": f".;{npm}"}
     assert os.path.samefile(find_program("tool", env), real / "tool.exe")
+    (npm / "script.cmd").write_text('@ECHO off\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\x\\it.js" %*\r\n')
+    (npm / "node_modules" / "x" / "it.js").touch()
+    (npm / "node.exe").touch()
+    assert [os.path.basename(one) for one in find_command("script", env)] == ["node.exe", "it.js"]
     assert find_program("other", env) is None and find_program("missing", env) is None
     provider = custom(f'"{PYTHON}" -c "print(1)" C:\\a\\b', {})
     assert provider.argv == (PYTHON, "-c", "print(1)", "C:\\a\\b")
