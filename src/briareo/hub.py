@@ -32,6 +32,7 @@ from .names import clean, readable, unique, visible
 from .rules import redact
 from .saved import MAX_CONVERSATIONS, MOST_PLACES, Conversation, Saved, is_layout, is_setting
 from .titles import Titles
+from .yours import MOST_RULES, valid
 from .usage import merge, read_usage, save, spent, to_warn, usage_path
 
 if sys.platform == "win32":
@@ -266,7 +267,7 @@ class Hub:
             # Until 1.1 it was not said, but those that you had not named had the name of the folder.
             yours = found.named if found.named is not None else not re.fullmatch(re.escape(default_name(found.folder)) + r"( \d+)?", name)
             self.offers[uuid.uuid4().hex[:8]] = Offer(found.folder, found.session, name, find(found.provider), place=found.place, named=yours).look()
-        self._listener = Listener(log_dir / "channel", self._owner, self.hear, self._ended, self._cut)
+        self._listener = Listener(log_dir / "channel", self._owner, self.hear, self._ended, self._cut, self._saved.yours)
         threading.Thread(target=self._tick, daemon=True).start()
 
     def send(self, kind: str, **data) -> None:
@@ -288,7 +289,7 @@ class Hub:
             for line in (line for lines in self._recent.values() for line in lines):  # the new page has not seen them
                 self._mailbox.put_line(line["id"], line | {"old": True})
             return {"page": self._mailbox.page, "usage": self._usage, "offers": self._describe_offers(),
-                    "choices": self._describe_choices(), "quiet": self.quiet, "settings": self._saved.settings(),
+                    "choices": self._describe_choices(), "quiet": self.quiet, "settings": self._saved.settings(), "yours": self._saved.yours(),
                     "update": self.update, "layout": self._saved.layout(), "agents": [agent.describe() for agent in self.agents.values()]}
 
     def poll(self, page: int, timeout: float = 1.0) -> list[dict] | None:
@@ -537,6 +538,26 @@ class Hub:
             if is_setting(name, value):
                 self._saved.save_setting(name, value)
                 self.send("settings", settings=self._saved.settings())
+
+    def add_rule(self, text: object) -> str:
+        """Ask you about this too, from the next command on. Returns why not, if it cannot be."""
+        rule = valid(text)
+        if not rule:
+            return "Write at least two letters or numbers."
+        with self._lock:
+            rules = self._saved.yours()
+            if rule.casefold() in (one.casefold() for one in rules):
+                return "It is already in the list."
+            if len(rules) >= MOST_RULES:
+                return f"There is room for {MOST_RULES}. Remove one first."
+            self._saved.save_yours([*rules, rule])
+            self.send("yours", yours=self._saved.yours())
+        return ""
+
+    def remove_rule(self, rule: object) -> None:
+        with self._lock:
+            self._saved.save_yours([one for one in self._saved.yours() if one != rule])
+            self.send("yours", yours=self._saved.yours())
 
     def _describe_offers(self) -> list[dict]:
         return [{"id": id, "name": offer.name, "folder": shown_path(offer.folder), "copy": bool(project_of(offer.folder)),

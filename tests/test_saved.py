@@ -206,3 +206,16 @@ def test_who_chose_the_name_lasts(tmp_path):
 def test_what_is_not_known_of_a_name_is_not_made_up(tmp_path):
     (tmp_path / "state.json").write_text(json.dumps({"agents": [GOOD, GOOD | {"folder": "/z", "named": 1}]}))
     assert [one.named for one in Saved(tmp_path).conversations()] == [None, None]
+
+
+def test_your_rules_last(tmp_path):
+    saved = Saved(tmp_path)
+    assert saved.yours() == []
+    saved.save_yours(["git push"])
+    assert reopen(saved).yours() == ["git push"]
+
+
+@pytest.mark.parametrize("wrong, kept", [(None, []), ("git push", []), ([1, "a", "git push", "git  push", {}], ["git push"])])
+def test_a_rule_that_cannot_be_is_ignored(tmp_path, wrong, kept):
+    (tmp_path / "state.json").write_text(json.dumps({"yours": wrong}))
+    assert Saved(tmp_path).yours() == kept

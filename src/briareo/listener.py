@@ -103,14 +103,17 @@ def _sweep(folder: Path) -> None:
 class Listener:
     def __init__(self, folder: Path, owner: Callable[[list[Process]], str | None],
                  hear: Callable[[str, dict, Question], bool],
-                 ended: Callable[[str, Question, dict | None], None], cut: Callable[[], None]) -> None:
+                 ended: Callable[[str, Question, dict | None], None], cut: Callable[[], None],
+                 yours: Callable[[], list[str]] = list) -> None:
         """What it needs to know, always in a thread of its own.
 
         owner says which agent is in a line of ancestors. hear takes an event, and returns whether
         its question waits for you. ended says that it no longer does, and the last thing it said.
-        cut says that for a moment nobody could connect.
+        cut says that for a moment nobody could connect. yours gives your own rules, which the
+        agent has to know before it says anything: only its end sees the whole command.
         """
         self._owner, self._hear, self._ended, self._cut = owner, hear, ended, cut
+        self._yours = yours
         self._path = _place(folder)
         self.address = address_of(self._path, find(os.getpid()))
         self._talking: dict[str, list[asyncio.Task]] = {}
@@ -227,7 +230,7 @@ class Listener:
         try:
             async with asyncio.timeout(TALK_TIME):
                 word, now = secrets.token_hex(16), time.time_ns() // 1000
-                say(word=word)
+                say(word=word, yours=self._yours())
                 said = json.loads(await reader.readline(), parse_constant=_no_number)
             # It has said the word, so whoever did was there after now. If it started before, it is
             # still the same process, and not another one that got its number.

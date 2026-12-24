@@ -1513,6 +1513,19 @@ def assess(tool_input: dict, folder: str | os.PathLike[str] | None = None, tool:
     return sorted((Finding(rule, *RULES[rule]) for rule in rules), key=lambda f: -_ORDER[f.level])
 
 
+def places(tool_input: dict) -> list[str]:
+    """The commands, paths and addresses that a tool is given, without the contents that it writes."""
+    names = {*_PROGRAMS, *_ARGUMENTS, *_COMMANDS, *_PATHS, *_FOLDERS, "url"}
+    found = []
+    for given in (tool_input, *_inside(tool_input)[0]):
+        for name, value in given.items():
+            if name in names and isinstance(value, (str, list)):
+                found.append(value if isinstance(value, str) else " ".join(one for one in value if isinstance(one, str)))
+            elif name in ("patchText", "patch", "input") and isinstance(value, str):
+                found += re.findall(r"(?m)^\*\*\* (?:\w+ File|Move to): (.+)$", value)
+    return found
+
+
 def left_waiting(tool_input: dict, folder: str | os.PathLike[str] | None = None, tool: str = "Bash") -> str:
     """The interpreter that a command opens with nothing to run, for an agent that does not say what it gives it afterwards."""
     return next((name for language in _languages(tool) for name in _read(tool_input, folder, language).waits), "")

@@ -10,6 +10,7 @@ import json
 import os
 import re
 import unicodedata
+from collections.abc import Sequence
 
 from .names import hidden
 from .rules import command_of, critical_parts
@@ -34,7 +35,8 @@ def _all_of(tool_input: dict) -> str:
     return "\n".join(found)
 
 
-def whole(tool_input: dict, folder: str | os.PathLike[str] | None, unsandboxed: bool = False, tool: str = "Bash") -> dict:
+def whole(tool_input: dict, folder: str | os.PathLike[str] | None, unsandboxed: bool = False, tool: str = "Bash",
+          more: Sequence[tuple[int, int]] = ()) -> dict:
     """What a tool is about to do, in parts that say whether they are dangerous, and how much was left out."""
     command = command_of(tool_input)
     only = bool(command) and set(tool_input) <= ASIDE
@@ -43,9 +45,11 @@ def whole(tool_input: dict, folder: str | os.PathLike[str] | None, unsandboxed: 
     spots = critical_parts(tool_input, folder, tool) if only and isinstance(tool_input["command"], str) else []
     lines = text.split("\n", MOST_LINES)
     end = min(MOST_TEXT, len(text) - len(lines[MOST_LINES]) if len(lines) > MOST_LINES else len(text))
+    if text is command:
+        spots = sorted([*spots, *more])
     parts, at = [], 0
     for start, stop in spots:
-        start, stop = min(start, end), min(stop, end)
+        start, stop = min(max(start, at), end), min(max(stop, at), end)
         parts += [[text[at:start], False], [text[start:stop], True]]
         at = stop
     parts.append([text[at:end], False])

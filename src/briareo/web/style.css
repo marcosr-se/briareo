@@ -177,6 +177,16 @@ h2 { font-size: 19px; font-weight: 600; }
 #options li:first-child { border-top: 0; }
 #options b { display: block; font-weight: 600; }
 #options small { font-size: 12.5px; color: var(--muted); }
+#options #yours { display: block; }
+#yours small { display: block; }
+#options #yours-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; border: 0; }
+#options #yours-list:empty { display: none; }
+#options #yours-list li { padding: 0 2px 0 9px; gap: 2px; border: 1px solid var(--line); border-radius: 8px; }
+#yours-list code { font: 12.5px var(--mono); overflow-wrap: anywhere; }
+#yours-list button { border: 0; padding: 2px 7px; font-size: 15px; color: var(--muted); }
+#yours-form { display: flex; gap: 8px; margin-top: 10px; }
+#yours-text { flex: 1; min-width: 0; padding: 7px 10px; font: 13px var(--mono); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; user-select: text; }
+#yours-problem { color: var(--amber); }
 #options .switch { padding: 6px; border-color: transparent; }
 #font { display: flex; align-items: center; gap: 8px; }
 #font button { width: 30px; padding: 4px 0; }

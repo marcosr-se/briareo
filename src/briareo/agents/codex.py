@@ -22,6 +22,7 @@ from ..channel import Line, Refused, say
 from ..events import APART, APART_ANSWERED, RESUMED, critical_reason, own_command, own_words, summarize
 from ..processes import QUIETLY
 from ..rules import CRITICAL, assess, left_waiting, redact
+from ..yours import apply
 from .base import Provider, find_command
 
 MINIMUM_VERSION = (0, 180, 0)  # the first one that Briareo has been tried with
@@ -198,6 +199,11 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
                 say(address, event)
             return
         with Line(address) as line:
+            given = payload.get("tool_input")
+            given = given if isinstance(given, dict) else {"command": str(given or "")}
+            folder = payload["cwd"] if isinstance(payload.get("cwd"), str) else ""
+            tool = str(payload.get("tool_name", ""))[:MAX_NAME]
+            apply(line.yours, event, {"patch": str(given.get("command") or "")} if tool == "apply_patch" else given, folder, tool)
             asked = line.tell(event)
             if not (reason := critical_reason(event)):
                 if event["tool"] == "AskUserQuestion":

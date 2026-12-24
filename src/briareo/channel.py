@@ -77,6 +77,7 @@ class Line:
     """An open conversation with Briareo, about one event."""
 
     def __init__(self, address: str, patience: float | None = None) -> None:
+        self.yours: list[str] = []  # your own rules, which nobody else could say here
         self.safe = True  # how Briareo says that an agent has to open, once it has been told of one
         who, _, path = address.partition(":")
         try:
@@ -97,7 +98,7 @@ class Line:
                     problem = "Another program has taken the place of Briareo."
                 elif "why" not in said:
                     # From here on that end is always Briareo's, because it gives it to nobody.
-                    self._word = said["word"]
+                    self._word, self.yours = said["word"], list(said.get("yours", []))
                     return
                 else:
                     problem, deadline = str(said["why"]), 0

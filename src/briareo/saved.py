@@ -16,6 +16,7 @@ from .agents import CLAUDE, find
 from .files import read_file, take, write_file
 from .names import clean
 from .usage import is_number
+from .yours import MOST_RULES, valid
 
 MAX_SIZE = 1_000_000
 MAX_CONVERSATIONS = 50
@@ -92,6 +93,8 @@ class Saved:
         # The projects whose agents are not safe. What is wrong in it leaves them safe.
         standard = found.get("standard")
         self._standard = [one for one in standard if isinstance(one, str) and os.path.isabs(one)][-MAX_STANDARD:] if isinstance(standard, list) else []
+        yours = found.get("yours")
+        self._yours = list(dict.fromkeys(rule for one in yours if (rule := valid(one))))[:MOST_RULES] if isinstance(yours, list) else []
         layout = found.get("layout")
         self._layout = layout if is_layout(layout) else LAYOUT
         warned = found.get("warned")
@@ -127,6 +130,14 @@ class Saved:
         self._standard = list(projects)[-MAX_STANDARD:]
         self._write()
 
+    def yours(self) -> list[str]:
+        """What you want to be asked about, apart from what Briareo stops by itself."""
+        return list(self._yours)
+
+    def save_yours(self, rules: list[str]) -> None:
+        self._yours = list(rules)
+        self._write()
+
     def layout(self) -> dict:
         return dict(self._layout)
 
@@ -159,7 +170,7 @@ class Saved:
 
     def _write(self) -> None:
         agents = [one._asdict() | {"folder": str(one.folder)} for one in self._conversations]
-        data = {"agents": agents, "quiet": self._quiet, "settings": self._settings, "warned": self._warned, "standard": self._standard, "layout": self._layout}
+        data = {"agents": agents, "quiet": self._quiet, "settings": self._settings, "warned": self._warned, "standard": self._standard, "layout": self._layout, "yours": self._yours}
         if self._lock is None or data == self._written:
             return
         try:

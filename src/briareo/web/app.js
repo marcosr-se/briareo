@@ -706,6 +706,25 @@ async function readHistory(name) {
   try { bytes = await ask(name); } catch (error) { console.error(name, error); }
   renderHistory(bytes ?? undefined);
 }
+// Your own rules. They only add questions.
+function renderYours({ yours }) {
+  $("yours-list").replaceChildren(...yours.map((rule) => {
+    const item = document.createElement("li");
+    const away = Object.assign(document.createElement("button"), { type: "button", textContent: "×", title: "Remove" });
+    away.setAttribute("aria-label", `Remove ${rule}`);
+    away.onclick = () => { call("remove_rule", rule); $("yours-text").focus(); };
+    item.append(Object.assign(document.createElement("code"), { textContent: rule }), away);
+    return item;
+  }));
+}
+$("yours-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const problem = await ask("add_rule", $("yours-text").value);
+  $("yours-problem").textContent = problem;
+  if (!problem) $("yours-text").value = "";
+};
+$("yours-text").oninput = () => { $("yours-problem").textContent = ""; };
+
 $("history-ask").onclick = () => { renderHistory(0, true); $("history-cancel").focus(); };
 $("history-cancel").onclick = () => readHistory("history").then(() => $("history-ask").focus());
 $("history-delete").onclick = () => readHistory("delete_history").then(() => $("options-done").focus());
@@ -727,6 +746,7 @@ const handlers = {
   agent: ({ agent }) => update(agent),
   removed: ({ id }) => remove(id),
   activity: log,
+  yours: renderYours,
 };
 
 // Draw everything from a snapshot, then keep it up to date with the messages that follow it.
@@ -739,6 +759,7 @@ async function listen() {
       page = snapshot.page;
       for (const id of [...agents.keys()]) remove(id);
       handlers.settings(snapshot);
+      renderYours(snapshot);
       renderUpdate(snapshot.update);
       arrangeAs(snapshot.layout);
       for (const agent of snapshot.agents) add(agent);

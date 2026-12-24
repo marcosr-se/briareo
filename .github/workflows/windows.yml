@@ -24,7 +24,7 @@ jobs:
           - name: window
             files: tests/test_windows_window.py
           - name: rules
-            files: tests/test_rules.py tests/test_powershell.py tests/test_names.py tests/test_titles.py tests/test_usage.py tests/test_signed.py tests/test_updates.py tests/test_install.py
+            files: tests/test_rules.py tests/test_powershell.py tests/test_names.py tests/test_titles.py tests/test_yours.py tests/test_usage.py tests/test_signed.py tests/test_updates.py tests/test_install.py
     runs-on: windows-latest
     timeout-minutes: 15
     steps:

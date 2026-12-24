@@ -23,6 +23,7 @@ from ..card import whole
 from ..events import critical_reason, own_words, summarize
 from ..processes import QUIETLY
 from ..rules import assess, redact
+from ..yours import apply
 from .base import Provider, find_program
 
 PLUGIN = Path(__file__).parent.parent / "opencode"
@@ -93,6 +94,7 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
         event["card"] = whole(tool_input, payload.get("folder"), tool=str(payload.get("tool")))
     try:
         with Line(address) as line:
+            apply(line.yours, event, tool_input, payload.get("folder"), str(payload.get("tool")))
             asked = line.tell(event)
             if not (reason := critical_reason(event)):
                 _answer("allow", "")

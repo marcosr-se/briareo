@@ -19,6 +19,7 @@ from ..card import whole
 from ..processes import QUIETLY
 from ..events import MAX_DETAIL, UNANSWERED, critical_reason, default_log_dir, own_command, own_words, summarize
 from ..rules import assess, redact
+from ..yours import apply
 from .base import Provider, find_program
 
 # What a skill carries runs while it loads, without being a call of a tool, and it can only be blocked.
@@ -217,6 +218,11 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
     try:
         event = build_event(payload)
         with Line(address) as line:
+            if payload["hook_event_name"] in CHECKED:
+                here = payload["cwd"] if isinstance(payload.get("cwd"), str) else ""
+                tool_input = payload.get("tool_input") or {}
+                apply(line.yours, event, {"workdir": here} | tool_input, os.environ.get("CLAUDE_PROJECT_DIR") or here,
+                      event["tool"], tool_input.get("dangerouslyDisableSandbox") is True)
             asked = line.tell(event)
             if not (reason := critical_reason(event)):
                 return

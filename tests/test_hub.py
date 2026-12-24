@@ -2015,3 +2015,14 @@ def test_the_places_come_back_with_the_conversations(hub, tmp_path):
     assert [agent.place for agent in hub.agents.values()] == [1, 0]
     hub.arrange(mine | {"yours": False}, [])
     assert [agent.place for agent in hub.agents.values()] == [-1, -1]
+
+
+def test_your_rules_are_added_and_removed(hub):
+    page = hub.snapshot()["page"]
+    assert hub.add_rule(" git  push ") == "" and "already" in hub.add_rule("GIT push") and "two" in hub.add_rule("a")
+    assert [message["yours"] for message in drain(hub, page) if message["kind"] == "yours"] == [["git push"]]
+    for n in range(49):
+        assert hub.add_rule(f"rule {n}") == ""
+    assert "room" in hub.add_rule("one more")
+    hub.remove_rule("git push")
+    assert len(hub.snapshot()["yours"]) == 49 and "git push" not in hub.snapshot()["yours"]

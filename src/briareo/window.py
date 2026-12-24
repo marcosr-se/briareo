@@ -256,6 +256,12 @@ class Api:
     def rename(self, agent_id: str, name: str) -> None:
         self._hub.rename(agent_id, name)
 
+    def add_rule(self, text: str) -> str:
+        return self._hub.add_rule(text)
+
+    def remove_rule(self, rule: str) -> None:
+        self._hub.remove_rule(rule)
+
     def resume(self, offer_id: str) -> None:
         self._hub.resume(offer_id)
 

@@ -34,6 +34,7 @@ const answers = {
   quote: async (id, text) => `From ${id}:\\n\\n${text.trim()}`,
   screen_reader: async () => window.reader ?? false,
   dropped: async () => { calls.push(["dropped"]); return window.paths ?? ""; },
+  add_rule: async (text) => { calls.push(["add_rule", text]); return text === "a" ? "Too short." : ""; },
   history: async () => 2_400_000,
   delete_history: async () => { calls.push(["delete_history"]); return 0; },
   hand_over: async (...args) => { calls.push(["hand_over", ...args]); return window.refusal ?? ""; },
@@ -66,7 +67,7 @@ def spin(done, seconds=10):
 
 class Page:
     def __init__(self, *agents, size=(1240, 780), windows=0, **start):
-        start = {"page": 1, "agents": agents, "usage": {}, "offers": [], "choices": [], "quiet": False,
+        start = {"page": 1, "agents": agents, "usage": {}, "offers": [], "choices": [], "quiet": False, "yours": [],
                  "settings": {"font": 13, "warn_usage": True, "awake": True, "updates": True},
                  "update": {}, "layout": {"all": True, "yours": False, "big": 0.56, "rows": []}} | start
         self.start = start
@@ -1096,3 +1097,17 @@ def test_the_folder_is_said_when_the_name_does_not(page):
     assert it.js("agents.get('a').button.lastElementChild.textContent") == "Claude Code · idle · web"
     assert it.js("agents.get('a').head.children[2].textContent") == "Claude Code · web"
     assert it.js("agents.get('b').button.lastElementChild.textContent") == "Claude Code · idle"
+
+
+def test_your_rules_in_the_settings(page):
+    it = page(info("a"))
+    it.receive("yours", yours=["git push", "<img src=x>"])
+    it.click("#settings")
+    assert it.js("[...document.querySelectorAll('#yours-list code')].map((one) => one.textContent)") == ["git push", "<img src=x>"]
+    it.js("[...document.querySelectorAll('#yours-list button')][0].click()")
+    it.until("calls.some(([name, rule]) => name === 'remove_rule' && rule === 'git push')")
+    it.js("void ($('yours-text').value = 'a', $('yours-add').click())")
+    it.until("$('yours-problem').textContent === 'Too short.' && $('yours-text').value === 'a'")
+    it.js("void ($('yours-text').value = 'npm publish', $('yours-add').click())")
+    it.until("$('yours-text').value === '' && $('yours-problem').textContent === ''")
+    assert it.calls("add_rule")[-1][-1] == "npm publish"

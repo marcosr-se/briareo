@@ -16,6 +16,8 @@ RISKY = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "1
 class Confused:
     """A Briareo that says yes to something it did not ask you about."""
 
+    yours = []
+
     def __init__(self, address):
         pass
 

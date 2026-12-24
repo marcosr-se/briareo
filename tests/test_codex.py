@@ -140,6 +140,8 @@ def ask(monkeypatch, capsys):
     """Run the hook, with a Briareo that answers this."""
     def run(sent, answer="deny", asked=True, error=None):
         class Line:
+            yours = ["npm publish"]
+
             def __init__(self, address):
                 if error:
                     raise error
@@ -180,6 +182,9 @@ def test_only_a_yes_lets_it_run(ask):
         code, out, error = ask(danger, **how)
         assert (code, out) == (2, "") and said in error
     assert ask(payload(tool_input={"command": "ls"}), error=Refused("x"))[0] == 2
+    code, _, error = ask(payload(tool_input={"command": "npm publish"}))
+    assert code == 2 and "You asked Briareo to stop here" in error  # with a rule of yours
+    assert ask(payload(tool_input={"command": "npm publish"}), "allow") == (0, "", "")
     for broken in ("", "[]", "{}", "{"):
         assert ask(broken)[0] == 2
     assert ask(payload("Stop"), error=Refused("x"))[:2] == (1, "")

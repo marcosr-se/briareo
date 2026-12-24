@@ -215,6 +215,21 @@ if AGENT is CODEX:
     until(lambda: agent.state == "idle", "the end of the review")
     assert agent.session == session, "the conversation to go back to is that of the review"
     print("the review ended:", [event["event"] for event in events()][-6:])
+assert hub.add_rule("echo briareo-yours") == ""  # nothing dangerous, but you want to be asked
+for tool, _ in COMMANDS:
+    name = f"yours_{tool}"
+    steps.append((name, tool, "echo briareo-yours"))
+    hub.write(agent.id, "Now say it")
+    time.sleep(0.5)
+    hub.write(agent.id, "\r")
+    until(lambda: agent.dangers, f"the card of your rule in {tool}")
+    (it,) = agent.dangers.values()
+    assert "You asked Briareo to stop here" in it["why"], it["why"]
+    hub.decide(agent.id, it["id"], False)
+    until(lambda: name in heard, "the model hearing the answer to your rule")
+    assert "rejected this command in Briareo" in heard[name], heard[name]
+    until(lambda: agent.state == "idle", "the end of the turn")
+    print(tool, "stops with your rule")
 if AGENT is not CODEX:  # it does not say it
     until(lambda: agent.name == SUBJECT, "the name of the conversation")
     print("its name:", agent.name)
