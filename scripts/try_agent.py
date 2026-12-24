@@ -14,6 +14,7 @@ It is rejected in Briareo, and the model has to hear so.
 import json
 import os
 import shlex
+import subprocess
 import sys
 import tempfile
 import threading
@@ -114,6 +115,8 @@ server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 project, config = ROOT / "a project ñ", ROOT / "config"
 project.mkdir()
+subprocess.run(["git", "init", "-q"], cwd=project, check=False)  # what it can review
+(project / "a.txt").write_text("hello")
 config.mkdir()
 KEY = "sk-ant-api03-" + "x" * 40
 place = str(project).replace("\\", "/")
@@ -193,6 +196,21 @@ for tool, danger in COMMANDS:
     print(tool, "heard:", heard[name][:300])
     assert "rejected this command in Briareo" in heard[name] and (tool in heard[name] or AGENT is not CLAUDE)
     until(lambda: agent.state == "idle", "the end of the turn")
+if AGENT is CODEX:
+    session = agent.session
+    steps.append(("review", "Bash", "git status"))
+    hub.write(agent.id, "/review")
+    time.sleep(1)
+    hub.write(agent.id, "\r")
+    time.sleep(2)
+    hub.write(agent.id, "\x1b[B")  # what is not committed yet
+    time.sleep(1)
+    hub.write(agent.id, "\r")
+    until(lambda: agent.state == "working", "the review")
+    until(lambda: "review" in heard, "its command")
+    until(lambda: agent.state == "idle", "the end of the review")
+    assert agent.session == session, "the conversation to go back to is that of the review"
+    print("the review ended:", [event["event"] for event in events()][-6:])
 print("offered:", sorted(offered & {"Bash", "PowerShell", "shell", "bash"}))
 if TYPED:
     hub.write(agent.id, "/exit")

@@ -19,7 +19,7 @@ from collections.abc import Sequence
 
 from ..card import whole
 from ..channel import Line, Refused, say
-from ..events import RESUMED, critical_reason, own_command, own_words, summarize
+from ..events import APART, APART_ANSWERED, RESUMED, critical_reason, own_command, own_words, summarize
 from ..processes import QUIETLY
 from ..rules import CRITICAL, assess, left_waiting, redact
 from .base import Provider, find_command
@@ -30,8 +30,10 @@ VERSION_TIMEOUT = 10
 HOOK_TIMEOUT, ANSWER_TIMEOUT = 600, 540
 # What Codex gives at most to the last two.
 TIMEOUTS = {"PreToolUse": HOOK_TIMEOUT, "Interrupt": 3, "SessionEnd": 3}
-HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostModelRequest",
+HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreModelRequest", "PostModelRequest",
                "Interrupt", "Stop", "SubagentStop", "SessionEnd")
+# It does not wait for this one, which is only about its reviews and comes before each request to its model.
+UNHURRIED = {"PreModelRequest"}
 MAX_ERROR = MAX_NAME = 300
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # Where it takes what is given in its arguments to be, which is part of the name of each hook.
@@ -79,7 +81,7 @@ def settings_for(address: str, safe: bool = False) -> list[str]:
     """The arguments that connect it to Briareo."""
     settings, approved = {"features.hooks": True}, {}
     for event in HOOK_EVENTS:
-        hook = {"type": "command", "command": _command(address), "timeout": TIMEOUTS.get(event, 10), "async": False}
+        hook = {"type": "command", "command": _command(address), "timeout": TIMEOUTS.get(event, 10), "async": event in UNHURRIED}
         if event == "PreToolUse":
             hook["onFailure"] = "block"  # if the check itself fails, the tool does not run
         settings[f"hooks.{event}"] = [{"hooks": [hook]}]
@@ -127,6 +129,12 @@ def _checked(tool: str, tool_input: dict, folder: str) -> tuple[dict, str, list[
     return tool_input, name, findings
 
 
+def _apart(payload: dict) -> bool:
+    """Whether it comes from a review, which has its own thread and is not a subagent."""
+    thread = payload.get("thread_id")
+    return bool(thread) and thread != payload.get("session_id") and not payload.get("agent_id") and payload.get("kind") == "sampling"
+
+
 def build_event(payload: dict) -> dict | None:
     name = payload["hook_event_name"]
     event = {"event": name}
@@ -155,11 +163,13 @@ def build_event(payload: dict) -> dict | None:
             return None  # it goes on with what it was doing
         case "SessionStart":
             event["source"] = str(payload.get("source") or "")
+        case "PreModelRequest":
+            return event | {"event": APART} if _apart(payload) else None
         case "PostModelRequest":
             if payload.get("kind") == "background_compaction":
                 return None
             if not (error := payload.get("error")):
-                return event | {"event": RESUMED}
+                return event | {"event": APART_ANSWERED if _apart(payload) and payload.get("status") == "completed" else RESUMED}
             text = error if isinstance(error, str) else error.get("message") if isinstance(error, dict) else ""
             return event | {"event": "StopFailure", "error": "", "detail": redact(str(text or "The model did not answer."))[:MAX_ERROR]}
     return event

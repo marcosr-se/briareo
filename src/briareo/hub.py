@@ -20,7 +20,7 @@ from .card import rows
 from .channel import Refused
 from .copies import is_there, main_of, make_copy, project_of, root_of, territory, why_no_copy
 from .events import (
-    ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, READY, STARTING, UNANSWERED, WAITING, WORKING,
+    ANSWERED, APART_ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, READY, STARTING, UNANSWERED, WAITING, WORKING,
     append, checked, conversation_after, critical_reason, default_log_dir, own_programs, state_after,
 )
 from .listener import Listener, Question
@@ -45,6 +45,7 @@ PASTE_PAUSE = 0.3  # seconds from the text to its Enter
 # Seconds until an agent that waits calls you, in case it stops waiting by itself, and
 # between calls for the same reason while you have not looked at it.
 CALL_DELAY, CALL_PAUSE = 1, 30
+APART_DELAY = 5  # seconds without a tool or another request after which what works apart is over
 RETRY_DELAY = 20  # the same for an error, in an agent that then tries again by itself
 # What you press to answer when an agent asks in its terminal, whichever it is.
 ANSWER_KEYS = frozenset({"\r", "\x1b", "\x03", *"123456789"})
@@ -193,6 +194,7 @@ class Agent:
         self.finished = False  # its last turn ended and you have not seen it
         self.reason = ""  # why it waits for you, apart from the dangers: ASKING, FINISHED or nothing
         self.due: float | None = None  # when to call you about it, if that is still to be done
+        self.apart: float | None = None  # when to take what works apart as over
         self.called: dict[str, float] = {}  # when it last did for each reason, since you looked
 
     def describe(self) -> dict:
@@ -1001,6 +1003,10 @@ class Hub:
                             and time.monotonic() - agent.launched > WATCH_TIMEOUT):
                         self._settle(agent, NOT_WATCHED)
                         self._changed(agent)
+                    if agent.apart is not None and time.monotonic() > agent.apart:
+                        agent.apart = None
+                        if agent.state == WORKING:
+                            self._handle(agent, {"event": "Stop", "ts": time.time()}, None)
                     try:
                         self._call(agent)
                     except Exception:
@@ -1072,6 +1078,8 @@ class Hub:
             new = {"id": question.id, "call": event.get("id", ""), "agent": agent.name, "subagent": subagent,
                    "detail": event["detail"], "why": reason, **self._shown(agent, event)}
             agent.dangers[question.id], agent.questions[question.id] = new, question
+        if not subagent:
+            agent.apart = time.monotonic() + APART_DELAY if name == APART_ANSWERED else None
         self._follow_place(agent, event)
         self._follow_conversation(agent, event)
         if name in ("PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"):

@@ -94,6 +94,15 @@ def test_events():
     assert (state_after(resumed, FAILED), state_after(resumed, IDLE)) == (WORKING, IDLE)
     assert build_event(payload("PostModelRequest", error="x", kind="background_compaction")) is None
     assert build_event(payload("SessionStart", source="compact")) is None
+    # What a review asks its model has another thread, and a subagent says that it is one.
+    apart = {"thread_id": "another", "kind": "sampling", "status": "completed", "error": None}
+    assert build_event(payload("PreModelRequest", **apart))["event"] == "Apart"
+    assert build_event(payload("PostModelRequest", **apart))["event"] == "ApartAnswered"
+    for own in ({"thread_id": SESSION}, {"agent_id": "sub"}, {"kind": "background_compaction"}):
+        assert build_event(payload("PreModelRequest", **apart | own)) is None
+        assert (build_event(payload("PostModelRequest", **apart | own)) or {}).get("event") in ("Resumed", None)
+    assert build_event(payload("PostModelRequest", **apart | {"status": "cancelled"}))["event"] == "Resumed"
+    assert build_event(payload("PostModelRequest", **apart | {"status": "failed", "error": "x"}))["event"] == "StopFailure"
     failed = build_event(payload("PostModelRequest", error={"message": "token sk-" + "a" * 40}, tool_use_id=None))
     assert failed["event"] == "StopFailure" and "aaaa" not in failed["detail"] and state_after(failed, WORKING) == FAILED
     assert build_event(payload("Stop", agent_id="sub", tool_use_id=None))["subagent"] == "sub"
@@ -238,6 +247,26 @@ def test_its_subagents_do_not_leave_it_working_for_ever(quiet):
     assert happens(hub, agent, "Stop") == IDLE
     assert happens(hub, agent, "PreToolUse", subagent="two", id="1") == WORKING
     assert happens(hub, agent, "SubagentStop", subagent="two") == IDLE
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there is no cat")
+def test_a_review_ends_when_nothing_follows_its_last_answer(quiet, monkeypatch):
+    from briareo import hub as module
+    monkeypatch.setattr(module, "APART_DELAY", 0.3)
+    hub, agent = quiet
+    happens(hub, agent, "UserPromptSubmit")
+    for follows in ("PreToolUse", "Apart"):  # however long the tool or the model takes
+        assert happens(hub, agent, "ApartAnswered") == WORKING
+        happens(hub, agent, follows, id="1")
+        time.sleep(1)
+        assert agent.state == WORKING
+    happens(hub, agent, "ApartAnswered")
+    happens(hub, agent, "SubagentStop", subagent="one")  # it has nothing to do with it
+    time.sleep(1)
+    assert agent.state == IDLE and agent.finished
+    assert happens(hub, agent, "UserPromptSubmit") == WORKING
+    time.sleep(1)
+    assert agent.state == WORKING
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="there is no cat")

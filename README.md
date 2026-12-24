@@ -134,7 +134,6 @@ Other risky commands only get a warning, and so does a command that Briareo coul
 
 - What it types in a program that is already open doesn't go through Briareo, nor do its web searches. That is why opening `bash`, `python` or another interpreter with nothing to run stops it. A program of another kind that takes orders, such as a database client, is not noticed.
 - What you have allowed for ever in its own rules (`~/.codex/rules`) runs out of its sandbox, but Briareo still checks it.
-- At the end of a `/review` it can still say that it is working until your next message.
 - The way in which Briareo approves its hooks is not documented by OpenAI. If a new version changes it, the agent is marked as not watched.
 
 **Safe mode only limits the commands that the agent runs.**

@@ -38,6 +38,9 @@ BEGIN, END = "TerminalAgentBegin", "TerminalAgentEnd"
 UNANSWERED = "Unanswered"
 # What had stopped by an error has gone on by itself.
 RESUMED = "Resumed"
+# What works apart from the conversation, like a review, asks its model for something or has its answer. Nothing says that it is over,
+# but after the last answer there is neither a tool nor another request.
+APART, APART_ANSWERED = "Apart", "ApartAnswered"
 # You have answered in the terminal what the agent asked there. Not every agent says it.
 ANSWERED = "Answered"
 # What watched the agent is no longer in it.
@@ -98,7 +101,7 @@ def state_after(event: dict, current: str) -> str:
     match event.get("event"):
         case "PreToolUse" if critical_reason(event):
             return WAITING
-        case "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" | "Answered":
+        case "UserPromptSubmit" | "Apart" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" | "Answered":
             return WORKING
         case "Resumed" if current == FAILED:
             return WORKING
