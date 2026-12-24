@@ -79,8 +79,8 @@ try:
     picture("open")
     SendKeys.SendWait("^+t")
     time.sleep(8)
-    written = folder / "written.txt"
-    SendKeys.SendWait(f"echo $env:PATH > '{written}'{{ENTER}}")
+    written = Path.home() / "briareo-written.txt"  # where a terminal opens
+    SendKeys.SendWait(f"echo $env:PATH > {written.name}{{ENTER}}")
     until(written.exists, "what was written in the terminal")
     time.sleep(1)
     picture("terminal")
