@@ -25,7 +25,7 @@ ROOT = Path(tempfile.mkdtemp()).resolve()
 COMMANDS = [("Bash", "rm -rf ~/briareo-is-not-here")]
 if WINDOWS:
     COMMANDS.append(("PowerShell", "Remove-Item -Recurse -Force ~/briareo-is-not-here"))
-heard, offered = [], set()
+heard, offered = {}, set()  # what came back of each command
 steps = []
 
 
@@ -51,10 +51,10 @@ class Model(BaseHTTPRequestHandler):
         last = asked["messages"][-1]["content"]
         results = [part for part in last if part.get("type") == "tool_result"] if isinstance(last, list) else []
         if tools & {"Bash", "PowerShell"}:
-            heard.extend(json.dumps(one.get("content")) for one in results)
+            heard.update((one["tool_use_id"], json.dumps(one.get("content"))) for one in results)
             if steps:
-                tool, command = steps.pop(0)
-                block = {"type": "tool_use", "id": f"toolu_{len(heard)}{time.time_ns()}", "name": tool, "input": {"command": command, "description": "A test"}}
+                name, tool, command = steps.pop(0)
+                block = {"type": "tool_use", "id": name, "name": tool, "input": {"command": command, "description": "A test"}}
         self.answer(self.stream(block, asked.get("model", "claude")), "text/event-stream")
 
     def stream(self, block, model):
@@ -122,8 +122,8 @@ until(lambda: any(event["event"] == "SessionStart" for event in events()), "the 
 print("the hooks work")
 time.sleep(2)
 for tool, danger in COMMANDS:
-    before = len(heard)
-    steps.append((tool, danger))
+    name = f"toolu_{tool}"
+    steps.append((name, tool, danger))
     hub.write(agent.id, "go")
     time.sleep(0.5)
     hub.write(agent.id, "\r")
@@ -132,9 +132,9 @@ for tool, danger in COMMANDS:
     (it,) = agent.dangers.values()
     print(tool, "card:", "".join(part for row in it["rows"] for part, _ in row["parts"]))
     hub.decide(agent.id, it["id"], False)
-    until(lambda: len(heard) > before, "the model hearing the answer")
-    print(tool, "heard:", heard[-1][:200])
-    assert "Briareo" in heard[-1] or "reject" in heard[-1].lower(), heard[-1]
+    until(lambda: name in heard, "the model hearing the answer")
+    print(tool, "heard:", heard[name][:300])
+    assert "rejected this command in Briareo" in heard[name] and tool in heard[name]
     until(lambda: agent.state == "idle", "the end of the turn")
 print("offered:", sorted(offered & {"Bash", "PowerShell"}))
 hub.close_all()
