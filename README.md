@@ -2,7 +2,7 @@
 
 # Briareo
 
-A macOS app for running several coding agents at once, from any maker, and keeping an eye on what they execute.
+An app for macOS and Windows for running several coding agents at once, from any maker, and keeping an eye on what they execute.
 
 <img src="assets/screenshot.png" alt="Three example agents side by side, and Briareo stopping a dangerous command of one of them until you answer">
 
@@ -10,17 +10,21 @@ A macOS app for running several coding agents at once, from any maker, and keepi
 - **It stops dangerous commands.** When an agent it watches wants to do something like `rm -rf ~` or `curl … | bash`, it stops and Briareo shows you the whole command until you press **Reject** or **Allow**.
 - **Do something else meanwhile.** You get a notification when an agent waits for you, and only then.
 - **Any agent.** Briareo watches Claude Code and OpenCode. Any other works too, always marked as **not watched**, because there it can't see or stop anything.
-- **Private.** Briareo has no server and no account, and what it keeps stays on your Mac. Each agent still talks to its own maker, as always.
+- **Private.** Briareo has no server and no account, and what it keeps stays on your computer. Each agent still talks to its own maker, as always.
 
 It is a help, not a guarantee: read its [limits](#limits) before you trust it with something important.
 
 ## Install
 
-You need macOS 13.3 or later and at least one coding agent. Briareo watches [Claude Code](https://code.claude.com/docs) from version 2.1.332 and [OpenCode](https://opencode.ai) from version 2.6.7.
+You need macOS 13.3 or later, or Windows 11, and at least one coding agent. Briareo watches [Claude Code](https://code.claude.com/docs) from version 2.1.332 and [OpenCode](https://opencode.ai) from version 2.6.7.
 
-Download it from [Releases](https://github.com/marcosr-se/briareo/releases): `apple` for a Mac with an Apple chip (M1 or later) and `intel` for the others. Open the zip and move Briareo to your Applications folder.
+Download it from [Releases](https://github.com/marcosr-se/briareo/releases): `apple` for a Mac with an Apple chip (M1 or later), `intel` for the other Macs and `windows` for a PC.
+
+**On a Mac**, open the zip and move Briareo to your Applications folder.
 
 Briareo isn't signed with a paid Apple account, so the first time macOS says that it can't check it. Close that message, go to **System Settings → Privacy & Security** and, near the end, press **Open Anyway**. macOS only asks once for each version.
+
+**On Windows**, extract the zip to a folder of yours where it can stay, such as `%LOCALAPPDATA%\Programs`, and open `Briareo.exe` in it. It isn't signed either, so Windows says that it protected your PC: press **More info** and then **Run anyway**. If your PC has Smart App Control on, Windows doesn't let you open it.
 
 What you download was built by GitHub from the code in this repository. You can check it with [GitHub's program](https://cli.github.com):
 
@@ -34,16 +38,29 @@ To build it yourself, you also need [uv](https://docs.astral.sh/uv/):
 git clone https://github.com/marcosr-se/briareo.git
 cd briareo
 uv run pyinstaller --noconfirm Briareo.spec
-cp -R dist/Briareo.app /Applications/
+cp -R dist/Briareo.app /Applications/  # on Windows it is the folder dist\Briareo
 ```
 
 To run it without building the app: `uv run briareo ~/project-a ~/project-b`.
 
-Briareo doesn't look for new versions by itself: you can **Watch** this repository to know of them. To update it, quit Briareo, move the old app to the Trash and install the new one in the same way. Don't copy it over the old one, or macOS may not open it. What it keeps stays.
+Briareo doesn't look for new versions by itself: you can **Watch** this repository to know of them. To update it, quit Briareo, move the old app to the Trash and install the new one in the same way. Don't copy it over the old one, or macOS may not open it. On Windows, quit it and put the new folder in place of the old one. What it keeps stays.
 
-To uninstall it, move the app to the Trash and delete `~/.local/state/briareo` and `~/.cache/briareo`. The isolated copies stay in your projects until you remove them, because your work may be in them.
+To uninstall it, move the app to the Trash and delete `~/.local/state/briareo` and `~/.cache/briareo`. On Windows, delete its folder and `%LOCALAPPDATA%\Briareo`. The isolated copies stay in your projects until you remove them, because your work may be in them.
 
 `⌘T` starts an agent, `⇧⌘T` opens a terminal, `⌘1` to `⌘9` switch between them, `⌘J` goes to the dangerous command that waits (then `Tab` to the answers), `⌘D` turns Quiet on or off, and `⌘,` opens the settings.
+
+On Windows they are `Ctrl+Shift+N`, `Ctrl+Shift+T`, `Ctrl+1` to `Ctrl+9`, `Ctrl+Shift+J`, `Ctrl+Shift+D` and `Ctrl+,`. In a terminal, `Ctrl+C` copies if something is selected and otherwise goes to the agent, and `Ctrl+V` pastes.
+
+## On Windows
+
+It does the same as on a Mac, with these differences:
+
+- Closing the window leaves Briareo by the clock, where its icon brings it back. To quit, right-click that icon.
+- There is **no safe mode**, because the sandbox of Claude Code doesn't work on Windows. Briareo still stops the dangerous commands that it recognises, in PowerShell, `cmd` and Bash, but nothing else holds the rest.
+- **New terminal** opens PowerShell, and an agent is noticed there when you type its name.
+- Agents inside WSL are not watched.
+- What it stores is in `%LOCALAPPDATA%\Briareo`.
+- It is new, and has been tried much less than on a Mac.
 
 ## Everything it does
 
@@ -51,7 +68,7 @@ To uninstall it, move the app to the Trash and delete `~/.local/state/briareo` a
 - Each time you open a folder you choose the agent: one of those you have installed, or any other command. Briareo **watches** Claude Code and OpenCode, so it sees their commands and can stop them. The rest, such as Codex or Gemini CLI, work as in any terminal, always under a notice that they are **not watched**.
 - Select text in a terminal and **Send to…** takes it to another agent, with a message of yours if you want. You see all of it first. If Briareo doesn't watch that agent, it leaves the text there and you press Enter. In programs that use the mouse, such as OpenCode, hold ⌥ to select.
 - **−** takes an agent out of the way, to the bottom left, while it goes on working. Click it there to bring it back, or **×** to close it. Its warnings show up all the same.
-- **New terminal** opens your own shell in your home folder, without an agent. **Terminal**, in the list of agents, opens it in the folder you chose. Briareo neither checks nor records what you do there. If you type the name of an agent, such as `claude`, that terminal becomes the agent until it ends, and it is watched if it can be. This works in zsh and bash.
+- **New terminal** opens your own shell in your home folder, without an agent. **Terminal**, in the list of agents, opens it in the folder you chose. Briareo neither checks nor records what you do there. If you type the name of an agent, such as `claude`, that terminal becomes the agent until it ends, and it is watched if it can be. This works in zsh and bash, and in PowerShell on Windows.
 - Up to four agents are in sight at once: a big one on the left and the rest on its right. Drag the title of a panel onto another to swap them, or the space between them to change their size. **Reset layout** lets Briareo place them again, and **One** shows only the agent you are using.
 - Claude Code opens in **safe mode**: its commands can only change files in the project. You can turn it off for a project in the list where you choose the agent, and the window shows **Safe** or **Standard** next to the name. OpenCode has no safe mode.
 - Click the name of an agent, above its terminal, to change it. If you open an agent in a project where another one is at work, Briareo offers an **isolated copy**, so that they don't overwrite each other's files.
@@ -75,6 +92,8 @@ In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
 | `window.py`, `web/` | The window, the Dock icon and the notifications, with pywebview and xterm.js |
 | `hub.py` | Starts the agents, hears what they do and passes on your answers |
 | `channel.py`, `listener.py` | The two ends of the way between an agent and Briareo, where each one checks who is at the other |
+| `windows/` | What is done in another way on Windows: the terminals, the channel, the processes and the window |
+| `powershell.py` | Reads the commands of PowerShell and `cmd` for the rules |
 | `processes.py` | Asks the system which process is which, and which one started it |
 | `mailbox.py` | Holds the warnings, the activity and the terminal output until the window takes them |
 | `pty_process.py` | Runs each agent in a pseudo-terminal |
@@ -83,7 +102,7 @@ In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
 | `events.py` | What the events of an agent mean and the log where they are kept, the same for any agent |
 | `logs.py` | Who can read the logs and how long they are kept |
 | `saved.py` | Keeps the list of conversations to offer next time and your settings |
-| `awake.py` | Keeps the Mac from sleeping while an agent works |
+| `awake.py` | Keeps the computer from sleeping while an agent works |
 | `names.py` | Makes the names of the agents short, visible and different from each other |
 | `copies.py` | Tells when two agents would share their files, and makes the isolated copies |
 | `usage.py` | Reads the usage that the agents report |
@@ -126,7 +145,7 @@ Two agents share their files if they are in the same git repository, also throug
 - When Briareo makes a copy, git runs no hook or filter, so nothing of the project is executed. That is why files kept with Git LFS are only pointers in it, until you run `git lfs pull` there, and submodules are empty.
 - You may want `.claude/worktrees/` in your `.gitignore`, so that the copies are not listed as untracked files.
 
-The hooks talk to Briareo through a local socket that only your user can open, and each end asks macOS who is at the other one. An agent only takes an answer from the Briareo that opened it, and Briareo only listens to what runs inside its agents, so nothing that an agent runs can approve its own commands. If a hook cannot reach Briareo, or something else answers it, the tool does not run. The same happens in an agent that you send to the background, because it no longer runs inside Briareo: open it again to go on. What runs inside an agent can still send false events about that agent, but they cannot approve anything or take a warning away.
+The hooks talk to Briareo through a local socket, or a named pipe on Windows, that only your user can open, and each end asks the system who is at the other one. An agent only takes an answer from the Briareo that opened it, and Briareo only listens to what runs inside its agents, so nothing that an agent runs can approve its own commands. If a hook cannot reach Briareo, or something else answers it, the tool does not run. The same happens in an agent that you send to the background, because it no longer runs inside Briareo: open it again to go on. What runs inside an agent can still send false events about that agent, but they cannot approve anything or take a warning away.
 
 What Briareo stores is in `~/.local/state/briareo`, readable only by you:
 
@@ -138,7 +157,7 @@ If you don't answer a warning within nine minutes, Claude Code's own permission 
 
 ## Limits
 
-In a terminal, an agent is only noticed when you type its name: not by its full path, nor from an alias or a function of yours, a script or another shell. It works in zsh and bash.
+In a terminal, an agent is only noticed when you type its name: not by its full path, nor from an alias or a function of yours, a script or another shell. It works in zsh, bash and PowerShell.
 
 Briareo only checks the commands of watched agents. It can neither see nor stop those of the others.
 
