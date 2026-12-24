@@ -79,6 +79,13 @@ def steps(page, api):
     time.sleep(1.5)
     said["still"] = js("connected")
     said["no code"] = js("window.pywebview.api.call('no', 'terminal', []); 1")
+    from System.Windows.Forms import SendKeys
+    js("window.keys = []; addEventListener('keydown', (e) => keys.push([e.key, e.code, e.ctrlKey, e.shiftKey]), true); window.addEventListener('focus', () => keys.push('focus'))")
+    said["focus"] = [js("document.hasFocus()"), js("document.activeElement.tagName"), here(lambda: native._it.form.ContainsFocus), user.GetForegroundWindow() == here(native._handle)]
+    SendKeys.SendWait("a")
+    SendKeys.SendWait("^+j")
+    time.sleep(1)
+    said["keys"] = js("keys")
     # A terminal, from the page to the shell and back.
     js("openTerminal()")
     until(lambda: js("agents.size") == 1)
@@ -90,12 +97,12 @@ def steps(page, api):
     # A danger, with the window put away.
     form = native._it.form
     user.PostMessageW(ctypes.c_void_p(here(native._handle)), 0x112, ctypes.c_void_p(0xF060), None)  # what its button does
-    until(lambda: not here(lambda: form.Visible))
+    until(lambda: not here(native._visible))
     said["alive"] = js("connected")
     front = user.GetForegroundWindow()
     api._alarm(1, {"agent": "a", "why": "why"})
-    until(lambda: here(lambda: form.Visible))
-    said["minimized"] = str(here(lambda: form.WindowState))
+    until(lambda: here(native._visible))
+    said["minimized"] = bool(user.IsIconic(ctypes.c_void_p(here(native._handle))))
     said["front is the same"] = user.GetForegroundWindow() == front
     said["tray"] = here(lambda: native._it.tray.Text)
     area = here(lambda: __import__("System.Windows.Forms", fromlist=["Screen"]).Screen.PrimaryScreen.WorkingArea)
@@ -105,7 +112,7 @@ def steps(page, api):
     until(lambda: here(lambda: native._it.tray.Text) == "Briareo")
     # Another Briareo only brings this one.
     said["another"] = native.another_is_open(Path(sys.argv[1]))
-    until(lambda: str(here(lambda: form.WindowState)) == "Normal")
+    until(lambda: not user.IsIconic(ctypes.c_void_p(here(native._handle))))
     api.copy_install("claude")
     time.sleep(0.5)
     from System.Windows.Forms import Clipboard
@@ -145,7 +152,7 @@ def test_it_fits_in_the_screen(said):
 
 
 def test_closing_puts_it_away_and_a_danger_brings_its_button_back(said):
-    assert said["alive"] is True and said["minimized"] == "Minimized" and said["front is the same"]
+    assert said["alive"] is True and said["minimized"] is True and said["front is the same"]
     assert said["tray"] == "Briareo: something needs you" and said["badge"] is True
 
 

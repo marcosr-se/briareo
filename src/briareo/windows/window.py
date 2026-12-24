@@ -22,7 +22,8 @@ TITLE, TEXT = 63, 255  # what fits in a notification
 # From <dwmapi.h>. The colours, as 0x00BBGGRR, are those of the page.
 DARK, CAPTION, CAPTION_TEXT, BACKGROUND, FOREGROUND = 20, 35, 36, 0x0011130B, 0x00E4EDE9
 # From <winuser.h>.
-SHOW_MINIMIZED_WITHOUT_FOCUS, FLASH_STOP, FLASH_BUTTON, FLASH_UNTIL_SEEN = 7, 0, 2, 12
+HIDE, SHOW, SHOW_MINIMIZED_WITHOUT_FOCUS, RESTORE = 0, 5, 7, 9
+FLASH_STOP, FLASH_BUTTON, FLASH_UNTIL_SEEN = 0, 2, 12
 ERROR_ALREADY_EXISTS, FOREVER, ANY_PROCESS = 183, 0xFFFFFFFF, 0xFFFFFFFF
 
 
@@ -161,12 +162,17 @@ def _in_the_window(what: Callable[[], None]) -> None:
 
 
 def _bring() -> None:
-    from System.Windows.Forms import FormWindowState
-
-    _it.form.Show()
-    if _it.form.WindowState == FormWindowState.Minimized:
-        _it.form.WindowState = FormWindowState.Normal
+    _show(RESTORE if ctypes.WinDLL("user32").IsIconic(wintypes.HWND(_handle())) else SHOW)
     _it.form.Activate()
+
+
+def _show(how: int) -> None:
+    """Always asked to Windows, because .NET cannot show it without giving it the keys, and would not know of it."""
+    ctypes.WinDLL("user32").ShowWindow(wintypes.HWND(_handle()), how)
+
+
+def _visible() -> bool:
+    return bool(ctypes.WinDLL("user32").IsWindowVisible(wintypes.HWND(_handle())))
 
 
 def _quit() -> None:
@@ -186,7 +192,7 @@ def _closing(form, sender, args) -> None:
 
     if args.CloseReason == CloseReason.UserClosing and not _it.leaving and _it.tray is not None:
         args.Cancel = True
-        form.Hide()
+        _show(HIDE)
         if not _it.said:
             _it.said = True
             _tell("Briareo is still open", "Click its icon by the clock to bring it back, or right-click it to quit.")
@@ -281,8 +287,8 @@ class Taskbar:
     def bounce(self, once: bool = False) -> None:
         """Flash its button until you open the window, or only once. If it was put away, it comes back to the bar."""
         def flash() -> None:
-            if not _it.form.Visible:
-                ctypes.WinDLL("user32").ShowWindow(wintypes.HWND(_handle()), SHOW_MINIMIZED_WITHOUT_FOCUS)
+            if not _visible():
+                _show(SHOW_MINIMIZED_WITHOUT_FOCUS)
                 if self._alert:
                     _badge(_handle(), _icon("alert.ico").Handle.ToInt64())
             _flash(FLASH_BUTTON | (0 if once else FLASH_UNTIL_SEEN), 3 if once else 0)
