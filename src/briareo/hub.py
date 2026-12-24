@@ -200,6 +200,7 @@ class Agent:
         self.due: float | None = None  # when to call you about it, if that is still to be done
         self.apart: float | None = None  # when to take what works apart as over
         self.turn = ""  # the one that you asked for, if it says which
+        self.asked_at = float("-inf")  # when it last asked something in the terminal, without its subagents
         self.answered: deque[str] = deque(maxlen=20)  # what its model has already answered there
         self.called: dict[str, float] = {}  # when it last did for each reason, since you looked
 
@@ -237,6 +238,7 @@ class Hub:
         self.viewed: frozenset[str] = frozenset()  # the agents you have in sight, as far as the page has said
         self.agents: dict[str, Agent] = {}
         self._mailbox = Mailbox(page=0)
+        self._recent: deque[dict] = deque(maxlen=200)  # the last lines of the activity
         self._lock = threading.RLock()
         self._env: dict[str, str] | None = None
         self._looking = False  # for an agent that you may have just installed
@@ -269,8 +271,10 @@ class Hub:
             self._mailbox = Mailbox(self._mailbox.page + 1)
             self.viewed = frozenset()  # until the new page says so
             for agent in self.agents.values():
-                agent.output.close()
-                agent.output = Output()
+                old, agent.output = agent.output, Output(agent.output.modes())
+                old.close()
+            for line in self._recent:  # the new page has not seen them
+                self._mailbox.put_line(line["id"], line | {"old": True})
             return {"page": self._mailbox.page, "usage": self._usage, "offers": self._describe_offers(),
                     "choices": self._describe_choices(), "quiet": self.quiet, "settings": self._saved.settings(),
                     "agents": [agent.describe() for agent in self.agents.values()]}
@@ -297,7 +301,7 @@ class Hub:
 
     def _after_a_gap(self, agent: Agent, lost: int) -> None:
         """The output has stopped, and part of it was skipped: say so and have the screen repainted."""
-        self._mailbox.put_line(agent.id, {
+        self._note_activity({
             "id": agent.id, "agent": agent.name, "ts": time.time(), "tool": "", "findings": [],
             "detail": f"Briareo skipped {lost / 1e6:.1f} MB of terminal output: there was too much to show",
         })
@@ -306,6 +310,10 @@ class Hub:
         if len(agent.repaints) < MOST_REPAINTS:
             agent.repaints.append(now)
             self._redraw(agent)
+
+    def _note_activity(self, line: dict) -> None:
+        self._recent.append(line)
+        self._mailbox.put_line(line["id"], line)
 
     def _redraw(self, agent: Agent) -> None:
         if agent.process:
@@ -332,6 +340,7 @@ class Hub:
 
     def delete_history(self) -> int:
         delete_all(self.log_dir)
+        self._recent.clear()
         return self.history()
 
     def _is_safe(self, agent: Agent) -> bool:
@@ -840,6 +849,8 @@ class Hub:
     def _prompted(self, agent: Agent, id: str, asked: dict) -> None:
         """The agent asks this in its terminal."""
         agent.asked[id] = asked
+        if not asked["subagent"]:
+            agent.asked_at = time.monotonic()
         if asked["tool"] not in ("AskUserQuestion", "question"):  # they approve nothing
             agent.prompts[id] = None
         for kept in (agent.asked, agent.prompts):
@@ -1090,8 +1101,9 @@ class Hub:
             agent.turn = event.get("turn", "")
         if name in (APART, APART_ANSWERED) and event.get("turn", "") != agent.turn:
             return  # not what you asked for: Codex has others that work for it, like the one that reviews its permissions
-        if name == APART and event.get("id") in agent.answered:
-            return  # nobody waits for the one that says it, so it can come late
+        if name == APART and (event.get("id") in agent.answered or not subagent and any(not call["subagent"] for call in agent.asked.values())
+                              and time.monotonic() - agent.asked_at < 2):
+            return  # nobody waits for the one that says it, so it can come late: after its answer, or after what its tool asks you
         if name == APART:
             self._release(agent, lambda asker: not asker)  # it only asks again once its tools have ended
         if name in (APART_ANSWERED, RESUMED, "StopFailure") and event.get("id"):
@@ -1107,7 +1119,7 @@ class Hub:
                 agent.calls[event.get("id", "")] = {"subagent": subagent, "tool": event["tool"], "detail": event["detail"]}
                 if len(agent.calls) > MOST_CALLS:
                     del agent.calls[next(iter(agent.calls))]
-                self._mailbox.put_line(agent.id, {
+                self._note_activity({
                     "id": agent.id, "agent": agent.name, "ts": event["ts"], "tool": event["tool"],
                     "detail": event["detail"][:300], "findings": event["findings"]})
             case "PostToolUse" | "PostToolUseFailure" | "PermissionDenied":

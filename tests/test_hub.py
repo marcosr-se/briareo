@@ -193,6 +193,18 @@ def test_a_new_page_starts_from_the_snapshot(hub, tmp_path):
     assert [d["id"] for d in changes[-1]["agent"]["dangers"]] == ["1", "2"]
 
 
+def test_a_new_page_gets_the_last_activity(hub, tmp_path):
+    agent, page = hub.add(tmp_path), hub.snapshot()["page"]
+    tell(hub, agent, tool("git push --force", "1"))
+    until(lambda: hub._recent)
+    (seen,) = [message["lines"] for message in drain(hub, page) if message["kind"] == "activity"]
+    page = hub.snapshot()["page"]
+    (again,) = [message["lines"] for message in drain(hub, page) if message["kind"] == "activity"]
+    assert again == [seen[0] | {"old": True}] and "old" not in seen[0]
+    hub.delete_history()
+    assert not [message for message in drain(hub, hub.snapshot()["page"]) if message["kind"] == "activity"]
+
+
 def test_a_change_is_in_the_snapshot_or_in_a_message_but_not_in_both(hub, tmp_path):
     taken = []
     reload = threading.Thread(target=lambda: taken.append(hub.snapshot()))

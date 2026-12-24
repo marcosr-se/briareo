@@ -298,6 +298,13 @@ def test_a_review_that_ends_in_another_way(quiet, monkeypatch):
     happens(hub, agent, "SubagentStop", subagent="one")
     time.sleep(0.8)
     assert agent.state == IDLE
+    # Its request is heard after what its tool asks you.
+    happens(hub, agent, "UserPromptSubmit", turn="five")
+    happens(hub, agent, "PreToolUse", id="6")
+    assert happens(hub, agent, "PermissionRequest") == ASKING
+    assert happens(hub, agent, "Apart", id="6", turn="five") == ASKING
+    agent.asked_at -= 5
+    assert happens(hub, agent, "Apart", id="7", turn="five") == WORKING
     # What Codex asks by itself is not the review that you asked for.
     happens(hub, agent, "UserPromptSubmit", turn="four")
     happens(hub, agent, "PreToolUse", id="4")

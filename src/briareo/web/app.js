@@ -397,9 +397,9 @@ function log({ lines }) {
 }
 
 // What has stopped the agent is not here: it had a card of its own.
-function warn({ id, detail, findings }) {
+function warn({ id, detail, findings, old }) {
   const agent = agents.get(id);
-  if (!agent || !$("activity").hidden || !findings.length || findings.some(({ level }) => level === "critical")) return;
+  if (!agent || old || !$("activity").hidden || !findings.length || findings.some(({ level }) => level === "critical")) return;
   const why = findings.map((finding) => finding.why).join(" ");
   Object.assign(agent.warned, { hidden: false, textContent: why, title: `${why}\n${detail}\nClick to see its activity` });
 }
@@ -683,6 +683,7 @@ async function listen() {
       const before = { active, away: [...agents].filter(([, { minimized }]) => minimized).map(([id]) => id) };
       page = snapshot.page;
       for (const id of [...agents.keys()]) remove(id);
+      $("log").replaceChildren();  // the last lines come again
       handlers.settings(snapshot);
       for (const agent of snapshot.agents) add(agent);
       for (const id of before.away) if (agents.has(id)) putAway(id);

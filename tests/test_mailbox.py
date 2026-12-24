@@ -92,3 +92,13 @@ def test_closing_lets_go_whoever_waits():
         box.close()
         waiting.join(5)
         assert not waiting.is_alive()
+
+
+def test_a_new_terminal_is_as_the_one_before():
+    old = Output()
+    old.put(b"a\x1b[?2004;1006h\x1b[?1049h\x1b[?20")
+    assert old.take(0)
+    old.put(b"26hb\x1b[?1049l")  # cut in two, and in the middle of a drawing
+    new = Output(old.modes())
+    assert new.take(0) == b"\x1b[?2004h\x1b[?1006h\x1b[?1049l" and new.modes() == old.modes()
+    assert Output(Output().modes()).take(0) == b""

@@ -20,6 +20,9 @@ LULL = 0.3  # seconds of silence after which the output has stopped
 CLEAN_START = re.compile(rb"[\x1b\n]")
 MODES = re.compile(rb"\x1b\[\?([0-9]{1,4}(?:;[0-9]{1,4}){0,15})([hl])")
 # Ends any half-written sequence, and goes back to plain text without moving the cursor.
+# This one only lasts while a program draws, and left on by itself it would stop the terminal.
+PASSING = b"2026"
+LONGEST_MODE = 100  # bytes, more than what one of those takes
 PLAIN = b"\x18\x1b7\x1b[r\x1b8\x1b[m\x1b(B\x0f"
 
 
@@ -87,8 +90,12 @@ class Mailbox:
 class Output:
     """What a program has printed for one terminal of the page. If it is too much, the oldest goes."""
 
-    def __init__(self) -> None:
-        self._data = bytearray()
+    def __init__(self, modes: bytes = b"") -> None:
+        """With the modes that the terminal had, if it is a new one for a program that is already running."""
+        self._data = bytearray(modes)
+        self._now: dict[bytes, bytes] = {}  # the modes at the end of all that has come
+        self._tail = b""
+        self._note(modes)
         self._gap = False  # whether something was dropped just before the data
         self._modes: dict[bytes, bytes] = {}
         self._lost = 0
@@ -100,9 +107,23 @@ class Output:
             if self._closed:
                 return
             self._data += data
+            self._note(data)
             if len(self._data) > MOST_OUTPUT:
                 self._drop()
             self._news.notify_all()
+
+    def _note(self, data: bytes) -> None:
+        data = self._tail + data
+        self._tail = data[-LONGEST_MODE:]
+        for modes, value in MODES.findall(data):  # those of the tail are seen twice, in the same order
+            for mode in modes.split(b";"):
+                self._now.pop(mode, None)
+                self._now[mode] = value
+
+    def modes(self) -> bytes:
+        """What sets a new terminal as this one is. The program will not repeat it."""
+        with self._news:
+            return b"".join(b"\x1b[?%s%s" % mode for mode in self._now.items() if mode[0] != PASSING)
 
     def _drop(self) -> None:
         end = len(self._data) - MOST_OUTPUT // 2

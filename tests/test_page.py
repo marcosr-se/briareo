@@ -957,6 +957,8 @@ def test_tab_goes_from_the_dangerous_command_to_its_answers(page):
 def test_an_old_warning_goes_once_you_have_seen_the_activity(page):
     it = page(info("a"), info("b"))
     line = {"id": "b", "agent": "b", "ts": 0, "tool": "Bash", "detail": "x", "findings": [{"rule": "x", "level": "warning", "why": "Why."}]}
+    it.receive("activity", lines=[line | {"old": True}])  # that of a page that is gone
+    assert it.js("agents.get('b').warned.hidden") is True and it.js("$('log').children.length") == 1
     it.receive("activity", lines=[line])
     assert it.js("agents.get('b').warned.hidden") is False
     it.js("seeAll(false)")
