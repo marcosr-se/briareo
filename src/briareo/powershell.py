@@ -581,6 +581,8 @@ def powershell_program(reader: _Reader, args: list[str], given: str | None) -> s
                                                                "-workingdirectory", "-psconsolefile", "-settingsfile")) or arg in ("-ep", "-ex", "-w", "-wd", "-v"):
             at += 1
     rest = args[at:]
+    if not rest and not given:
+        reader.waits.append("PowerShell")
     if not rest:
         return reader.powershell(given) if given else _UNKNOWN
     if rest[0] == "-":
@@ -689,6 +691,8 @@ def cmd_program(reader: _Reader, args: list[str], given: str | None) -> str:
     for at, arg in enumerate(args):
         if found := re.match(r"(?i)/{1,2}[ckr](.*)", arg, re.DOTALL):
             return cmd(reader, " ".join([found[1], *(f'"{one}"' if " " in one and at + 2 < len(args) else one for one in args[at + 1:])]).strip())
+    if not given and "/?" not in args:
+        reader.waits.append("cmd")
     return cmd(reader, given) if given else _UNKNOWN
 
 

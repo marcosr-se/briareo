@@ -45,6 +45,7 @@ PASTE_PAUSE = 0.3  # seconds from the text to its Enter
 # Seconds until an agent that waits calls you, in case it stops waiting by itself, and
 # between calls for the same reason while you have not looked at it.
 CALL_DELAY, CALL_PAUSE = 1, 30
+RETRY_DELAY = 20  # the same for an error, in an agent that then tries again by itself
 # What you press to answer when an agent asks in its terminal, whichever it is.
 ANSWER_KEYS = frozenset({"\r", "\x1b", "\x03", *"123456789"})
 # What an agent runs can also send events, so there is a limit to what is kept of one agent,
@@ -172,8 +173,8 @@ class Agent:
         self.size = (80, 24)
         self.tried = False  # an agent is launched once, whether that works or not
         self.launched: float | None = None
-        # Whether the line that you are writing is a message for it, if it has not said anything yet.
-        self.writing: bool | None = None
+        self.writing = ""  # the line that you are writing to it, if it has not said anything yet
+        self.over = False  # whether its turn has ended, though its subagents may still be at work
         # What went wrong, or that it ended: a title, what to do, and the button that opens it again.
         self.notice: dict[str, str] | None = None
         self.stale = False  # whether what is known of your computer may have to be looked at again
@@ -644,7 +645,7 @@ class Hub:
             agent.process.write(text.encode())
             if agent.state == READY:
                 self._first_message(agent, text)
-            if agent.prompts and text in ANSWER_KEYS:
+            if agent.prompts and (text in ANSWER_KEYS or text in agent.provider.answers):
                 with self._lock:
                     agent.prompts.pop(next(iter(agent.prompts), None), None)
             if agent.asked and text in agent.provider.answers:
@@ -653,14 +654,20 @@ class Hub:
     def _first_message(self, agent: Agent, text: str) -> None:
         """From your first message on, one that said nothing until then has to be heard like any other."""
         with self._lock:
+            pasted = text.startswith("\x1b[200~") or len(text) > 1 and text[0] != "\x1b"
             if text == "\r":
-                if agent.writing and agent.state == READY:
+                # Its own orders and the options of its menus are not a message.
+                line, agent.writing = agent.writing.strip(), ""
+                if line and line[0] not in "/!" and not (len(line) == 1 and line.isdigit()) and agent.state == READY:
                     agent.launched = time.monotonic()
                     self._settle(agent, STARTING)
                     self._changed(agent)
-                agent.writing = None
-            elif agent.writing is None and (text.startswith("\x1b[200~") or text.isprintable() and text):
-                agent.writing = text[0] not in "/0123456789"  # those are its own orders and menus
+            elif text in ("\x7f", "\x08"):
+                agent.writing = agent.writing[:-1]
+            elif text in ("\x15", "\x03", "\x1b"):
+                agent.writing = ""
+            elif pasted or text.isprintable():
+                agent.writing = (agent.writing + text.removeprefix("\x1b[200~").removesuffix("\x1b[201~"))[:200]
 
     def quote(self, agent_id: str, text: str) -> str:
         """What another agent would get if you sent it this text of yours."""
@@ -686,13 +693,16 @@ class Hub:
                 return f"That is too long. The most is {MOST_SENT} characters."
             if agent.dangers or agent.asked:
                 return f"{agent.name} is waiting for your answer. Answer it first."
-            enter = agent.provider.watched and agent.state in CAN_ENTER and not agent.prompts
+            can_enter = CAN_ENTER if agent.provider.tells_questions else (WORKING,)
+            enter = agent.provider.watched and agent.state in can_enter and not agent.prompts
             process = agent.process
         process.write(b"\x1b[200~" + whole.encode() + b"\x1b[201~")
+        if agent.state == READY:
+            self._first_message(agent, whole)
         if enter:
             time.sleep(PASTE_PAUSE)  # together with the text it would be one more line of it
             with self._lock:
-                enter = not agent.dangers and not agent.asked and not agent.prompts and agent.state in CAN_ENTER
+                enter = not agent.dangers and not agent.asked and not agent.prompts and agent.state in can_enter
         # If its shell is who reads, it would run the text: the agent is no longer there, or never was.
         if enter and not (agent.shell and process.at_the_shell()):
             process.write(b"\r")
@@ -786,7 +796,7 @@ class Hub:
         if (reason := agent.why_waiting()) != agent.reason:
             agent.reason, agent.due = reason, None
             if reason and agent.id not in self.viewed:
-                agent.due = max(time.monotonic() + CALL_DELAY, agent.called.get(reason, float("-inf")) + CALL_PAUSE)
+                agent.due = max(time.monotonic() + (RETRY_DELAY if reason == FAILED and agent.provider.retries else CALL_DELAY), agent.called.get(reason, float("-inf")) + CALL_PAUSE)
 
     def _call(self, agent: Agent) -> None:
         """Say once that an agent waits for you, but never over a dangerous command."""
@@ -1021,7 +1031,9 @@ class Hub:
             agent.inside = provider
             agent.session, agent.launched = "", time.monotonic()
             self._settle(agent, first_state(provider) if provider.watched and event.get("watched") is True else NOT_WATCHED)
-            agent.writing = None
+            agent.writing, agent.over = "", False
+            if event.get("told") is True and agent.state == READY:
+                self._settle(agent, STARTING)
             cwd = event.get("cwd")
             if isinstance(cwd, str) and os.path.isabs(cwd) and os.path.isdir(cwd):
                 agent.folder, agent.territory = Path(cwd), territory(Path(cwd))
@@ -1099,7 +1111,14 @@ class Hub:
                 self._release(agent)
         # What was pending has its own place, so that its state does not outlive it.
         before = agent.beneath
-        self._settle(agent, state_after(event, before))
+        after = state_after(event, before)
+        if name in ("Stop", "Interrupt") and not subagent:
+            agent.over = True
+        elif not subagent and name != "SubagentStop":
+            agent.over = False
+        elif name == "SubagentStop" and agent.over and not agent.provider.subagents_wake:
+            after = IDLE
+        self._settle(agent, after)
         if agent.state != FAILED:
             agent.notice = None
         if name == "Stop":

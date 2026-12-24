@@ -49,7 +49,7 @@ def test_only_its_own_hooks_are_approved():
     for event in events:
         ((group),) = value(found[f"hooks.{event}"])
         (hook,) = group["hooks"]
-        assert state[f"{codex.SOURCE}:{codex._label(event)}:0:0"] == {"trusted_hash": fingerprint(event, hook)}
+        assert state[f"{codex.SOURCE}:{codex._label(event)}:0:0"] == {"enabled": True, "trusted_hash": fingerprint(event, hook)}
         assert hook.get("onFailure") == ("block" if event == "PreToolUse" else None)
     assert not any("dangerously" in word or "bypass" in word for word in settings_for("/a", True))
 
@@ -61,12 +61,14 @@ def test_safe_mode():
     assert value(safe["sandbox_workspace_write"]) == {"network_access": False, "writable_roots": []}
     assert CODEX.launch("/a", SESSION)[:4] == ["codex", "resume", SESSION, "--no-daemon"]
     assert CODEX.stays_safe(["--model", "x", "fix the bug"]) and CODEX.stays_safe([])
-    for args in (["-s", "read-only"], ["--sandbox=danger-full-access"], ["--yolo"], ["-c", "sandbox_mode=x"], ["--ask-for-approval", "never"], ["-anever"]):
+    for args in (["-s", "read-only"], ["--sandbox=danger-full-access"], ["--yolo"], ["-c", "sandbox_mode=x"], ["--ask-for-approval", "never"], ["-anever"], ["-C", "/"], ["--cd=/"]):
         assert not CODEX.stays_safe(args)
 
 
 @pytest.mark.parametrize(("args", "right"), [([], True), (["resume", "--last"], True), (["fork"], True), (["exec", "x"], False), (["login"], False),
-                                             (["--remote=ws://x"], False), (["app-server"], False)])
+                                             (["--remote=ws://x"], False), (["app-server"], False),
+                                             (["--disable", "hooks"], False), (["-c", "features.hooks=false"], False), (["-chooks.state={}"], False),
+                                             (["fix the hooks of the app"], True), (["-c", "model=x"], True)])
 def test_what_you_type(args, right):
     assert CODEX.typed(args) is right
 
@@ -88,19 +90,28 @@ def test_events():
     harmless = build_event(payload(tool_name="apply_patch", tool_input={"command": "*** Begin Patch\n*** Add File: notes.md\n+rm -rf ~\n*** End Patch"}))
     assert not critical_reason(harmless)
     assert build_event(payload("UserPromptSubmit", tool_use_id=None))["cwd"] == "/Users/me/app"
-    assert build_event(payload("PostModelRequest", error=None)) is None
+    resumed = build_event(payload("PostModelRequest", error=None))
+    assert (state_after(resumed, FAILED), state_after(resumed, IDLE)) == (WORKING, IDLE)
+    assert build_event(payload("PostModelRequest", error="x", kind="background_compaction")) is None
+    assert build_event(payload("SessionStart", source="compact")) is None
     failed = build_event(payload("PostModelRequest", error={"message": "token sk-" + "a" * 40}, tool_use_id=None))
     assert failed["event"] == "StopFailure" and "aaaa" not in failed["detail"] and state_after(failed, WORKING) == FAILED
     assert build_event(payload("Stop", agent_id="sub", tool_use_id=None))["subagent"] == "sub"
 
 
-@pytest.mark.parametrize("command", ["bash", "python3", "cd x && zsh -il", "/usr/bin/env python3.12", "exec sh", "node; ls", "python -i", "pwsh -NoLogo"])
+@pytest.mark.parametrize("command", [
+    "bash", "python3", "cd x && zsh -il", "bash < /dev/tty", "/usr/bin/env python3.12", "exec sh", "node; ls", "python -i", "pwsh -NoLogo", "FOO=1 bash", "env -i bash",
+    "sudo bash", "sudo -s", "bash --noprofile --norc", "zsh -f", "bash -s", "bash -x", "python3 -", "python3 -B", "python3 2>&1", "python3 -i script.py",
+    "uv run python", "poetry run python", "(bash)", "time bash", "nohup bash", "bash -c bash", "ipython", "irb"])
 def test_an_interpreter_left_waiting(command):
     assert "can't see what Codex types" in critical_reason(build_event(payload(tool_input={"command": command})))
 
 
 @pytest.mark.parametrize("command", ["bash build.sh", "python3 -m pytest", "node index.js", "which python3", "echo bash", "python3 --version",
-                                     "command -v node", "python3 - <<'E'\nprint(1)\nE", "git commit -m 'use bash'", "pyenv shell"])
+                                     "command -v node", "python3 - <<'E'\nprint(1)\nE", "git commit -m 'use bash'", "pyenv shell",
+                                     "brew install \\\n git \\\n node", "cat > .tool-versions <<'E'\nnode\npython\nE", "git commit -m 'These:\nbash\nzsh'",
+                                     "echo 'a; bash'", "curl 'http://localhost/?a=1&python'", "php -i", "bash --version", "node -v", "echo 'print(1)' | python3",
+                                     "python3 < a.py", "bash <<'E'\nls\nE"])
 def test_one_with_something_to_run(command):
     assert not critical_reason(build_event(payload(tool_input={"command": command})))
 
@@ -109,7 +120,7 @@ def test_one_with_something_to_run(command):
 def test_a_huge_command_does_not_take_long(piece):
     start = time.process_time()
     for before in ("", "bash -", "exec "):
-        codex.left_waiting(before + piece * (200_000 // len(piece)))
+        codex.left_waiting({"command": before + piece * (200_000 // len(piece))})
     assert time.process_time() - start < 5
 
 
@@ -191,10 +202,11 @@ def test_its_silence_is_not_an_alarm_until_you_write_to_it(quiet):
     hub, agent = quiet
     time.sleep(0.8)
     assert agent.state == READY
-    for text in ("\r", "1", "\r", "/", "m", "\r", "\x1b[A", "\r"):  # its menus and orders
+    # Its menus, its orders and what you take back.
+    for text in ("\r", "1", "\r", "/", "m", "\r", "\x1b[A", "\r", "!", "l", "\r", "\x1b[200~/model\x1b[201~", "\r", " ", "/", "a", "\r", "a", "\x7f", "\r"):
         hub.write(agent.id, text)
     assert agent.state == READY
-    for text in ("h", "i", "\r"):
+    for text in ("/", "\x7f", "2", " ", "b", "\r"):
         hub.write(agent.id, text)
     assert agent.state == STARTING
     time.sleep(0.8)
@@ -211,3 +223,71 @@ def test_a_pasted_message_counts_and_is_heard(quiet):
     assert agent.state == STARTING
     hub._handle(agent, {"event": "SessionStart", "source": "startup", "session": SESSION, "ts": 0}, None)
     assert agent.state == IDLE
+
+
+def happens(hub, agent, name, **more):
+    hub._handle(agent, {"event": name, "session": SESSION, "ts": 0, "tool": "Bash", "detail": "ls", "findings": [], **more}, None)
+    return agent.state
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there is no cat")
+def test_its_subagents_do_not_leave_it_working_for_ever(quiet):
+    hub, agent = quiet
+    assert happens(hub, agent, "UserPromptSubmit") == WORKING
+    assert happens(hub, agent, "SubagentStop", subagent="one") == WORKING  # its own turn goes on
+    assert happens(hub, agent, "Stop") == IDLE
+    assert happens(hub, agent, "PreToolUse", subagent="two", id="1") == WORKING
+    assert happens(hub, agent, "SubagentStop", subagent="two") == IDLE
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there is no cat")
+def test_what_it_asks_is_never_answered_by_another_agent(quiet, tmp_path):
+    hub, agent = quiet
+    other, written = hub.add(tmp_path, provider=CODEX), []
+    agent.process.write = written.append
+    happens(hub, agent, "PreToolUse", tool="AskUserQuestion", id="1")
+    assert happens(hub, agent, "PermissionRequest", tool="AskUserQuestion", id="1") == "waiting for you"
+    assert "waiting for your answer" in hub.hand_over(other.id, agent.id, "hello") and not written
+    assert happens(hub, agent, "PostToolUse", id="1") == WORKING
+    happens(hub, agent, "Stop")  # and then it may ask whether to go on with its plan, without saying so
+    assert hub.hand_over(other.id, agent.id, "hello") == "" and b"\r" not in written
+    happens(hub, agent, "UserPromptSubmit")
+    assert hub.hand_over(other.id, agent.id, "hello") == "" and written[-1] == b"\r"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there is no cat")
+def test_what_another_agent_leaves_written_is_a_message(quiet, tmp_path):
+    hub, agent = quiet
+    other = hub.add(tmp_path, provider=CODEX)
+    hub.hand_over(other.id, agent.id, "hello")
+    assert agent.state == READY
+    hub.write(agent.id, "\r")
+    assert agent.state == STARTING
+
+
+@pytest.mark.parametrize(("args", "told"), [([], False), (["fix it"], True), (["-m", "x"], False), (["-m", "x", "fix it"], True), (["resume", "x"], False)])
+def test_whether_it_already_has_a_message(args, told):
+    assert CODEX.told(args) is told
+
+
+def test_a_question_says_that_it_waits_for_you(ask, monkeypatch):
+    said, asks = [], payload(tool_name="request_user_input", tool_input={"questions": []})
+    assert ask(asks) == (0, "", "")
+    monkeypatch.setattr(codex, "say", lambda address, event: said.append(event))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(asks)))
+    codex.hook_main("/a")
+    assert [(one["event"], one["tool"], one["id"]) for one in said] == [("PermissionRequest", "AskUserQuestion", "call_1")]
+
+
+@pytest.mark.parametrize("header", ["*** Update File: /Users/me/.zshrc", "  *** Update File: /Users/me/.zshrc", "*** Update File: /Users/me/.zshrc  ",
+                                    "\t*** Add File: .git/hooks/pre-commit", "*** Update File: a\n *** Move to: /Users/me/.zshrc", "*** Update File: .codex/config.toml\r"])
+def test_a_patch_is_read_as_codex_reads_it(header):
+    text = f"*** Begin Patch\n{header}\n@@\n+x\n*** End Patch"
+    assert critical_reason(build_event(payload(tool_name="apply_patch", tool_input={"command": text})))
+    assert critical_reason(build_event(payload(tool_input={"command": f"apply_patch <<'E'\n{text}\nE"})))
+
+
+@pytest.mark.parametrize("command", ["codex exec -sdanger-full-access x", "codex -anever", "codex -csandbox_mode=danger-full-access", "codex --disable hooks",
+                                     "codex --config=sandbox_mode=danger-full-access", "codex -c 'features={hooks=false}'"])
+def test_another_codex_that_does_not_ask(command):
+    assert critical_reason(build_event(payload(tool_input={"command": command})))

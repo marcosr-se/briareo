@@ -85,7 +85,7 @@ def _opening(provider: Provider, address: str, args: Sequence[str]) -> tuple[lis
     try:
         with Line(address) as line:
             line.tell({"event": BEGIN, "provider": provider.id, "cwd": os.getcwd(), "watched": watched and not problem,
-                       "safe": provider.stays_safe(args)})
+                       "safe": provider.stays_safe(args), "told": provider.told(args)})
             safe = line.safe
     except Refused as error:
         # It still opens with what Briareo needs, so if it cannot be watched it does not run anything.

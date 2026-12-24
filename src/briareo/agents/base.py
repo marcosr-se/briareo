@@ -71,6 +71,10 @@ class Provider:
     can_be_safe = False
     # Whether it says something as soon as it opens. If not, until your first message nothing is known of it.
     speaks_first = True
+    # Whether it takes another turn when a subagent ends, and whether it says all that it asks you.
+    subagents_wake = tells_questions = True
+    # Whether an error that it tells may be followed by another try.
+    retries = False
     # Where it keeps its isolated copies inside a project, if it makes them itself. If not, Briareo does.
     copies = ()
     # What you type in its terminal to answer when it asks for permission.
@@ -107,6 +111,10 @@ class Provider:
     def typed(self, args: Sequence[str]) -> bool:
         """Whether it can be watched when you open it in a terminal with these arguments."""
         return True
+
+    def told(self, args: Sequence[str]) -> bool:
+        """Whether these arguments already have your first message."""
+        return False
 
     def stays_safe(self, args: Sequence[str]) -> bool:
         """Whether what Briareo does to keep it safe still counts with these arguments of yours."""

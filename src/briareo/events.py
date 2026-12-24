@@ -36,6 +36,8 @@ OPEN = "open"
 BEGIN, END = "TerminalAgentBegin", "TerminalAgentEnd"
 # What a hook says when nobody answered it in time, and the agent asks by itself.
 UNANSWERED = "Unanswered"
+# What had stopped by an error has gone on by itself.
+RESUMED = "Resumed"
 # You have answered in the terminal what the agent asked there. Not every agent says it.
 ANSWERED = "Answered"
 # What watched the agent is no longer in it.
@@ -98,6 +100,8 @@ def state_after(event: dict, current: str) -> str:
             return WAITING
         case "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" | "Answered":
             return WORKING
+        case "Resumed" if current == FAILED:
+            return WORKING
         case "Unwatched":
             return NOT_WATCHED
         case "Stop" if event.get("running"):
@@ -158,7 +162,7 @@ def checked(event: object) -> dict:
         elif name == "cost":
             right = type(value) in (int, float)
         else:
-            right = name in ("watched", "safe") and isinstance(value, bool)
+            right = name in ("watched", "safe", "told") and isinstance(value, bool)
         if not right:
             raise ValueError(f"wrong {name[:40]}")
         found[name] = value

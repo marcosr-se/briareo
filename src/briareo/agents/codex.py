@@ -19,9 +19,9 @@ from collections.abc import Sequence
 
 from ..card import whole
 from ..channel import Line, Refused, say
-from ..events import critical_reason, own_command, own_words, summarize
+from ..events import RESUMED, critical_reason, own_command, own_words, summarize
 from ..processes import QUIETLY
-from ..rules import CRITICAL, assess, redact
+from ..rules import CRITICAL, assess, left_waiting, redact
 from .base import Provider, find_command
 
 MINIMUM_VERSION = (0, 180, 0)  # the first one that Briareo has been tried with
@@ -40,13 +40,11 @@ SOURCE = "C:\\<session-flags>\\config.toml" if sys.platform == "win32" else "/<s
 ELSEWHERE = {"agents", "exec", "e", "review", "login", "logout", "mcp", "plugin", "app-server", "remote-control", "app", "completion", "doctor",
              "sandbox", "debug", "execpolicy", "queue", "archive", "delete", "unarchive", "exec-server", "features", "cloud", "update",
              "--remote", "--cloud", "--help", "-h", "--version", "-V"}
+# These are about the hooks, and could take away those of Briareo.
+HOOKS = re.compile(r"^(?:-c|--config=)?\s*(?:hooks|features)\b.*=|^(?:--disable=)?(?:codex_)?hooks$")
 # What you may type that has to do with its sandbox, so it is no longer the one of Briareo.
 LOOSENS = re.compile(r"(?i)-s.*|-a.*|--sandbox|--ask-for-approval|--full-auto|--yolo|--not-so-yolo|--approve-for-me|--auto-review"
-                     r"|--dangerously-.*|--profile|-p.*|--add-dir|.*(?:sandbox|approval|permissions).*")
-# Those that wait for orders when they have nothing to run, and the options that do not give them anything.
-_INTERPRETER = re.compile(r"(?i)(?:ba|z|da|k|fi)?sh|python[\d.]*|node|bun|deno|irb|ruby|perl|php|pwsh|powershell|cmd")
-_OPTION = re.compile(r"(?i)-[ilqua]{1,5}|--login|--interactive|-nologo|-noprofile|-noexit")
-_BEFORE = {"exec", "env", "command"}
+                     r"|--dangerously-.*|--profile(?:=.*)?|-p.*|--add-dir(?:=.*)?|-C.*|--cd(?:=.*)?|--enable|--disable|.*(?:sandbox|approval|permissions).*")
 
 
 def _toml(value: object) -> str:
@@ -85,7 +83,8 @@ def settings_for(address: str, safe: bool = False) -> list[str]:
         if event == "PreToolUse":
             hook["onFailure"] = "block"  # if the check itself fails, the tool does not run
         settings[f"hooks.{event}"] = [{"hooks": [hook]}]
-        approved[f"{SOURCE}:{_label(event)}:0:0"] = {"trusted_hash": fingerprint(event, hook)}
+        # Enabled too, because if you ever turned it off inside Codex it would still be off here.
+        approved[f"{SOURCE}:{_label(event)}:0:0"] = {"enabled": True, "trusted_hash": fingerprint(event, hook)}
     settings["hooks.state"] = approved
     if safe:
         settings |= {"sandbox_mode": "workspace-write", "approval_policy": "on-request", "approvals_reviewer": "user",
@@ -115,19 +114,6 @@ def codex_problem(env: dict[str, str]) -> str | None:
     return None
 
 
-def left_waiting(command: str) -> str:
-    """The interpreter that a command opens without anything to run. What it gets afterwards does not go through the hooks."""
-    for piece in re.split(r"[;&\n]", command):
-        words = piece[:1000].split()
-        while words and words[0].rpartition("/")[2] in _BEFORE:
-            del words[0]
-        if words and all(map(_OPTION.fullmatch, words[1:])):
-            name = re.split(r"[/\\]", words[0].strip("\"'"))[-1].removesuffix(".exe")
-            if _INTERPRETER.fullmatch(name):
-                return name
-    return ""
-
-
 def _checked(tool: str, tool_input: dict, folder: str) -> tuple[dict, str, list[dict]]:
     """What a tool carries, the tool it is for the rules, and what they find in it."""
     if tool == "apply_patch":
@@ -135,7 +121,7 @@ def _checked(tool: str, tool_input: dict, folder: str) -> tuple[dict, str, list[
     # On Windows it says Bash too, whichever shell it uses.
     name = "shell" if tool == "Bash" and sys.platform == "win32" else tool
     findings = [vars(finding) for finding in assess(tool_input, folder, name)]
-    if tool == "Bash" and (waits := left_waiting(str(tool_input.get("command") or ""))):
+    if tool == "Bash" and (waits := left_waiting(tool_input, folder, name)):
         findings.insert(0, {"rule": "unseen", "level": CRITICAL,
                             "why": f"Opens {waits} and leaves it waiting. Briareo can't see what Codex types in it afterwards."})
     return tool_input, name, findings
@@ -158,16 +144,22 @@ def build_event(payload: dict) -> dict | None:
         case "PreToolUse":
             folder = payload["cwd"] if isinstance(payload.get("cwd"), str) else ""
             tool_input, language, findings = _checked(tool, tool_input, folder)
-            event |= {"tool": tool, "detail": summarize(tool_input), "findings": findings}
+            # That one only asks you something, and in this way it is known by what it is.
+            name = "AskUserQuestion" if tool == "request_user_input" else tool
+            event |= {"tool": name, "detail": summarize(tool_input), "findings": findings}
             if critical_reason(event):
                 event["card"] = whole(tool_input, folder, tool=language)
         case "PermissionRequest":
             event |= {"tool": tool, "detail": summarize(tool_input)}
+        case "SessionStart" if payload.get("source") == "compact":
+            return None  # it goes on with what it was doing
         case "SessionStart":
             event["source"] = str(payload.get("source") or "")
         case "PostModelRequest":
-            if not (error := payload.get("error")):
+            if payload.get("kind") == "background_compaction":
                 return None
+            if not (error := payload.get("error")):
+                return event | {"event": RESUMED}
             text = error if isinstance(error, str) else error.get("message") if isinstance(error, dict) else ""
             return event | {"event": "StopFailure", "error": "", "detail": redact(str(text or "The model did not answer."))[:MAX_ERROR]}
     return event
@@ -190,6 +182,8 @@ def hook_main(address: str, timeout: float = ANSWER_TIMEOUT) -> None:
         with Line(address) as line:
             asked = line.tell(event)
             if not (reason := critical_reason(event)):
+                if event["tool"] == "AskUserQuestion":
+                    say(address, {name: event[name] for name in event if name != "findings"} | {"event": "PermissionRequest"})
                 return
             if not asked:
                 raise Refused("Briareo did not ask about it.")
@@ -213,10 +207,13 @@ class Codex(Provider):
     install = "npm install -g @openai/codex" if sys.platform == "win32" else "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
     website = "https://learn.chatgpt.com/docs/codex/cli"
     watched = True
-    speaks_first = False
+    speaks_first = subagents_wake = False
+    tells_questions = False  # whether to go on with a plan, for one
+    retries = True
     can_be_safe = sys.platform != "win32"  # there its sandbox has to be prepared first, as an administrator
-    # What answers a permission in its prompt: Enter, or the letter of an option.
-    answers = frozenset({"\r", "y", "a", "p", "n", "d"})
+    # What answers a permission in its prompt: Enter, or the number or the letter of an option. There
+    # are others, but not in all of its prompts.
+    answers = frozenset({"\r", "y", "a", "n", "r", *"123456789"})
 
     def problem(self, env: dict[str, str]) -> str | None:
         return codex_problem(env)
@@ -226,7 +223,11 @@ class Codex(Provider):
         return ["codex", *(["resume", session] if session else []), "--no-daemon", *settings_for(address, safe)]
 
     def typed(self, args: Sequence[str]) -> bool:
-        return not any(arg.partition("=")[0] in ELSEWHERE for arg in args)
+        return not any(arg.partition("=")[0] in ELSEWHERE or HOOKS.search(arg) for arg in args)
+
+    def told(self, args: Sequence[str]) -> bool:
+        # What comes after an option may be its value, and then this only waits for what you write.
+        return any(arg[:1] != "-" and (at == 0 or args[at - 1][:1] != "-") for at, arg in enumerate(args)) and args[0] not in ("resume", "fork")
 
     def stays_safe(self, args: Sequence[str]) -> bool:
         return not any(LOOSENS.fullmatch(arg) for arg in args)

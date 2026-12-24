@@ -132,8 +132,9 @@ _LANGUAGES = {"python": "c", "node": "ep", "bun": "ep", "perl": "eE", "ruby": "e
 # The other agents, and how each one is told not to ask.
 _CLAUDE = (r"(?:--permission-mode=)?(?:bypassPermissions|dontAsk|auto|acceptEdits)|--allowed-?tools=.*\bbash\b(?!\().*|--allowed-?tools=.*\bbash\(\*?\).*"
            r"|\{.*\"(?:bypassPermissions|disableAllHooks)\".*|\{.*\"allow\"\s*:\s*\[[^\]]*\"bash(?:\(\*?\))?\".*")
-_CODEX = r"--full-auto|(?:(?:-a|--ask-for-approval)=)?never|(?:(?:-s|--sandbox)=)?danger-full-access|approval_policy=\W*never\W*|sandbox_mode=\W*danger-full-access\W*" \
-         r"|--approve-for-me|--not-so-yolo|--auto-review|approvals_reviewer=\W*auto.*|features\.hooks=\W*false\W*|hooks\..*|default_permissions=.*danger.*"
+_CODEX = r"--full-auto|(?:(?:-a|--ask-for-approval)=?)?never|(?:(?:-s|--sandbox)=?)?danger-full-access|(?:(?:-c|--config)=?)?(?:approval_policy=\W*never\W*|sandbox_mode=\W*danger-full-access\W*" \
+         r"|approvals_reviewer=\W*auto.*|features\.hooks=\W*false\W*|features=.*hooks\W*false.*|hooks\..*|default_permissions=.*danger.*)" \
+         r"|--approve-for-me|--not-so-yolo|--auto-review|--disable=hooks"
 _AGENTS = {name: re.compile(
     r"(?is)--(?:allow-)?dangerously-[\w-]+|--yolo|" + how) for names, how in {
     "claude claude-code": _CLAUDE,
@@ -165,6 +166,9 @@ _DELETING = {"rm", "shred", "rimraf"}
 _HOME_VARIABLE = re.compile(r"\$(?:ENV\{['\"]?HOME['\"]?\}|\{process\.env\.HOME\}|\{?HOME\}?)|#\{(?:Dir\.home|ENV\[['\"]HOME['\"]\])\}")
 _BODY = re.compile(r"\s*+(\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*+\})*+\})*+\}|\((?:[^()]|\((?:[^()]|\([^()]*+\))*+\))*+\))")  # of a function
 _STDIN = {"-", "/dev/stdin"}
+_ONLY_SAYS = {"--version", "--help"}
+# They only take orders, or do so when nothing else is said.
+_CONSOLES = {"irb", "ipython", "bpython", "pry"}
 _EVERYTHING = {"*", "*.*", "**", ".*", ".?*", "?*", ".[!.]*", ".[^.]*"}
 _ANY_HOME = re.compile(r"/(?:users/(?!shared(?:/|$))[^/]+|home/[^/]+|root|var/root)(?=/|$)")
 # The first disk of Windows, as Windows writes it, and as the shells that come from Unix do.
@@ -274,6 +278,7 @@ class _Reader:
             self.variables["USERPROFILE"] = "~"
             if getattr(sys, "frozen", False):  # there it can be in any folder
                 self.installed = self._place(_rooted(os.path.dirname(sys.executable)))
+        self.waits: list[str] = []  # what it leaves open without anything to run, waiting for orders
         self.files: dict[str, str] = {}
         self.functions: dict[str, str] = {}
         self.calling: set[str] = set()
@@ -465,7 +470,9 @@ class _Reader:
         if _REMOTE.match(target):
             self._find("reverse-shell")
         if operator == "<":
-            return self._contents(target)
+            contents = self._contents(target)
+            # Something it is, though not known what, unless it is what you or the agent write.
+            return "" if contents is None and target[:5] != "/dev/" else contents
         self._write(target)
         if number in ("", "1"):
             targets.append(target)
@@ -750,7 +757,7 @@ class _Reader:
             self._find("git-hook")
 
     def _xargs(self, options: list[str], words: list[str], stdin: str | None) -> str:
-        given = _UNKNOWN if stdin is None else stdin
+        given = stdin or _UNKNOWN
         self._spend(len(given) + len(words))
         items = given.split()
         words = words or ["echo"]
@@ -794,6 +801,8 @@ class _Reader:
             self._find("download-and-run")
         if name in _LANGUAGES:
             return self._language(name, args, stdin)
+        if name in _CONSOLES and stdin is None and not _operands(args) and _ONLY_SAYS.isdisjoint(args):
+            self.waits.append(name)
         if name in _AGENTS and self._does_not_ask(name, args):
             self._find("agent-without-permissions")
         if name[:4] == "mkfs" or name[:5] == "newfs":
@@ -984,6 +993,8 @@ class _Reader:
             contents = self._contents(rest[0])
             return _UNKNOWN if contents is None else self.run(contents, stdin)
         self._arguments(rest)
+        if stdin is None and _ONLY_SAYS.isdisjoint(args):
+            self.waits.append("a shell")
         out = _SHELL if stdin is None else self.run(stdin)
         return _SHELL if "i" in letters else out
 
@@ -1010,6 +1021,9 @@ class _Reader:
             for arg in args:
                 self._write(arg)
         text = "\n".join(code) if code else self._contents(script) if script else stdin
+        informs = not _ONLY_SAYS.isdisjoint(args) or not {"-V", "-v", "-h"}.isdisjoint(args) or name == "php" and "-i" in args
+        if text is None and not script and stdin is None and not informs or name in ("python", "node") and "-i" in args:
+            self.waits.append(name)
         return self._code(name, text or "", None)
 
     def _code(self, language: str, code: str, stdin: str | None) -> str:
@@ -1063,6 +1077,8 @@ class _Reader:
             return True
         if name[:8] == "opencode":
             return '"allow"' in self.variables.get("OPENCODE_PERMISSION", "")
+        if name == "codex":
+            return ("--disable", "hooks") in zip(args, args[1:])
         return name[:6] == "claude" and any(
             _ALLOWING.fullmatch(option) and _ANY_ORDER.search(value) for option, value in zip(args, args[1:]))
 
@@ -1212,9 +1228,10 @@ class _Reader:
             self._find("git-discard")
 
     def _patch(self, text: str) -> None:
-        for file in re.findall(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", text, re.MULTILINE):
-            self._open(file)
-            self._write(file)
+        for line in text.splitlines():  # whatever goes around it is left out, as the agents do
+            if found := re.match(r"\*\*\* (?:Add File|Update File|Delete File|Move to):(.+)", line.strip()):
+                self._open(found[1].strip())
+                self._write(found[1].strip())
 
     # Places
 
@@ -1270,6 +1287,8 @@ class _Reader:
                 self.powershell(self.whole)
             else:
                 self.run(self.whole)
+        if isinstance(command, str) and isinstance(more := tool_input.get("args"), list):
+            self._judge([command, *(str(word).translate(_CONTROL) for word in more)], None)
         # Each tool names what it runs in its own way.
         for given in (tool_input, *(value for value in tool_input.values() if isinstance(value, dict))):
             for key in _COMMANDS if given is tool_input else ("command", *_COMMANDS):
@@ -1341,6 +1360,11 @@ def assess(tool_input: dict, folder: str | os.PathLike[str] | None = None, tool:
     if "unread" in rules:
         rules["unread"] = rules.pop("unread")
     return sorted((Finding(rule, *RULES[rule]) for rule in rules), key=lambda f: -_ORDER[f.level])
+
+
+def left_waiting(tool_input: dict, folder: str | os.PathLike[str] | None = None, tool: str = "Bash") -> str:
+    """The interpreter that a command opens with nothing to run, for an agent that does not say what it gives it afterwards."""
+    return next((name for language in _languages(tool) for name in _read(tool_input, folder, language).waits), "")
 
 
 def critical_parts(tool_input: dict, folder: str | os.PathLike[str] | None = None, tool: str = "Bash") -> list[tuple[int, int]]:
