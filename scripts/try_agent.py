@@ -3,6 +3,7 @@
 uv run python scripts/try_agent.py claude
 uv run python scripts/try_agent.py opencode
 uv run python scripts/try_agent.py claude typed    # by its name, in a terminal
+uv run python scripts/try_agent.py claude hook=dist/Briareo/briareo-hook.exe    # with the program of the app
 
 The model asks for a command that looks dangerous, which only names a folder that does not exist.
 It is rejected in Briareo, and the model has to hear so.
@@ -10,6 +11,7 @@ It is rejected in Briareo, and the model has to hear so.
 
 import json
 import os
+import shlex
 import sys
 import tempfile
 import threading
@@ -17,12 +19,19 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from briareo.agents import CLAUDE, OPENCODE, shell
+from briareo import events as events_module, hub as hub_module
+from briareo.agents import CLAUDE, OPENCODE, claude, opencode, shell
 from briareo.agents.base import find_program
 from briareo.events import WAITING
 from briareo.hub import Hub
 
 WINDOWS = sys.platform == "win32"
+for hook in (str(Path(arg[5:]).resolve()) for arg in sys.argv if arg.startswith("hook=")):
+    for module in (events_module, claude, opencode, sys.modules["briareo.agents.terminal"]):
+        module.own_words = lambda *args: [hook, *map(str, args)]
+        module.own_command = lambda *args: shlex.join([hook, *map(str, args)])
+    hub_module.own_programs = lambda: (hook,)
+    print("with", hook)
 ROOT = Path(tempfile.mkdtemp()).resolve()
 AGENT = {"claude": CLAUDE, "opencode": OPENCODE}[sys.argv[1]]
 UNIX, POWERSHELL = "rm -rf ~/briareo-is-not-here", "Remove-Item -Recurse -Force ~/briareo-is-not-here"

@@ -1,9 +1,9 @@
 name: Windows
 
-# Briareo is being taken to Windows, one part at a time. This tests the parts that are already there.
+# What is done in another way on Windows, the app that is built there, and real agents in it.
 on:
   push:
-    branches: ["windows/**"]
+    branches: [main, "windows/**"]
 
 permissions:
   contents: read
@@ -91,3 +91,10 @@ jobs:
         run: uv run --no-sync python -X utf8 scripts/try_agent.py ${{ matrix.agent }}
       - name: Type its name in a terminal
         run: uv run --no-sync python -X utf8 scripts/try_agent.py ${{ matrix.agent }} typed
+      - name: Build the app
+        run: uv run --no-sync pyinstaller --noconfirm Briareo.spec
+      - name: Use it with the program of the app
+        run: |
+          uv run --no-sync python -X utf8 scripts/try_agent.py ${{ matrix.agent }} hook=dist/Briareo/briareo-hook.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv run --no-sync python -X utf8 scripts/try_agent.py ${{ matrix.agent }} typed hook=dist/Briareo/briareo-hook.exe
