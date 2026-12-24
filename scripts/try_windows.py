@@ -4,6 +4,7 @@ uv run python scripts/try_windows.py Briareo.zip pictures
 """
 
 import ctypes
+import ctypes.wintypes
 import os
 import subprocess
 import sys
@@ -47,12 +48,25 @@ def until(condition, what, timeout=60):
     return found
 
 
+def green(window: int) -> bool:
+    """Whether the page is there, with its logo."""
+    area = ctypes.wintypes.RECT()
+    user.GetWindowRect(window, ctypes.byref(area))
+    screen = user.GetDC(None)
+    try:
+        return any(ctypes.WinDLL("gdi32").GetPixel(screen, x, y) == 0x6FD42B
+                   for x in range(area.left, area.left + 100, 3) for y in range(area.top + 30, area.top + 130, 3))
+    finally:
+        user.ReleaseDC(None, screen)
+
+
 state = folder / "local"
 state.mkdir()
 briareo = subprocess.Popen([app / "Briareo.exe"], env=os.environ | {"LOCALAPPDATA": str(state)})
 try:
     window = until(lambda: user.FindWindowW(None, "Briareo"), "the window")
-    time.sleep(6)
+    until(lambda: green(window), "the page")
+    time.sleep(1)
     assert briareo.poll() is None, "it has closed"
     user.SetForegroundWindow(window)
     picture("open")
@@ -71,6 +85,15 @@ try:
     SendKeys.SendWait("{ESC}")
     second = subprocess.run([app / "Briareo.exe"], env=os.environ | {"LOCALAPPDATA": str(state)}, timeout=60)
     assert second.returncode == 0 and briareo.poll() is None
+    SendKeys.SendWait("%{F4}")
+    until(lambda: not user.IsWindowVisible(window), "putting it away")
+    assert briareo.poll() is None, "closing the window has closed Briareo"
+    time.sleep(2)
+    picture("closed")
+    subprocess.run([app / "Briareo.exe"], env=os.environ | {"LOCALAPPDATA": str(state)}, timeout=60)
+    until(lambda: user.IsWindowVisible(window), "bringing it back")
+    time.sleep(1)
+    picture("back")
     hook = subprocess.run([app / "briareo-hook.exe", "--hook", "claude", "4.1:briareo-none"], input=b"{}", capture_output=True, timeout=30)
     print(hook.returncode, hook.stdout, hook.stderr[-300:])
     assert hook.returncode or b"deny" in hook.stdout, "without Briareo it has to say no"

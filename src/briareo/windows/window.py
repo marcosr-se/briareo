@@ -188,7 +188,7 @@ def _closing(form, sender, args) -> None:
         form.Hide()
         if not _it.said:
             _it.said = True
-            _it.tray.ShowBalloonTip(5000, "Briareo is still open", "Click its icon by the clock to bring it back, or right-click it to quit.", 0)
+            _tell("Briareo is still open", "Click its icon by the clock to bring it back, or right-click it to quit.")
 
 
 def outlive_the_window(window) -> None:
@@ -221,6 +221,16 @@ def dress(window) -> None:
             value = ctypes.c_int(value)  # those that do not know the colours only ignore them
             ctypes.WinDLL("dwmapi").DwmSetWindowAttribute(wintypes.HWND(_handle()), wintypes.DWORD(what), ctypes.byref(value), wintypes.DWORD(4))
 
+        # All of it has to be on the screen, also on a small one.
+        form = _it.form
+        place = Screen.FromControl(form).WorkingArea
+        if form.Width > place.Width or form.Height > place.Height:
+            form.MinimumSize = Size(min(form.MinimumSize.Width, place.Width), min(form.MinimumSize.Height, place.Height))
+            form.Bounds = Rectangle.Intersect(Rectangle(place.X, place.Y, form.Width, form.Height), place)
+
+    from System.Drawing import Rectangle, Size
+    from System.Windows.Forms import Screen
+
     _it.form = window.native
     _in_the_window(change)
 
@@ -237,11 +247,14 @@ def _icon(name: str):
 
 
 def notify(title: str, message: str) -> None:
-    def show() -> None:
-        if _it.tray is not None:
-            _it.tray.ShowBalloonTip(10_000, title[:TITLE], message[:TEXT] or " ", 0)
+    _in_the_window(lambda: _tell(title, message))
 
-    _in_the_window(show)
+
+def _tell(title: str, message: str) -> None:
+    from System.Windows.Forms import ToolTipIcon
+
+    if _it.tray is not None:
+        _it.tray.ShowBalloonTip(10_000, title[:TITLE], message[:TEXT] or " ", getattr(ToolTipIcon, "None"))
 
 
 class Taskbar:

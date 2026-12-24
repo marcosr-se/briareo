@@ -72,7 +72,7 @@ def steps(page, api):
     said["terminal"] = True
     # A danger, with the window put away.
     form = native._it.form
-    said["closed"] = here(lambda: form.Close())
+    user.PostMessageW(ctypes.c_void_p(here(native._handle)), 0x10, None, None)  # what its button does
     until(lambda: not here(lambda: form.Visible))
     said["alive"] = js("connected")
     front = user.GetForegroundWindow()
@@ -81,6 +81,8 @@ def steps(page, api):
     said["minimized"] = str(here(lambda: form.WindowState))
     said["front is the same"] = user.GetForegroundWindow() == front
     said["tray"] = here(lambda: native._it.tray.Text)
+    area = here(lambda: __import__("System.Windows.Forms", fromlist=["Screen"]).Screen.PrimaryScreen.WorkingArea)
+    said["fits"] = here(lambda: form.RestoreBounds.Width <= area.Width and form.RestoreBounds.Height <= area.Height)
     said["badge"] = here(lambda: native._badge(native._handle(), native._icon("alert.ico").Handle.ToInt64()))
     api._alarm(0, None)
     until(lambda: here(lambda: native._it.tray.Text) == "Briareo")
@@ -107,6 +109,7 @@ def said(tmp_path_factory):
     print(done.stdout[-3000:], done.stderr[-9000:])
     said = json.loads((folder / "said.json").read_text("utf-8"))
     print(said)
+    assert "The window:" not in done.stderr, done.stderr[-3000:]
     assert "error" not in said, said["error"]
     return said
 
@@ -118,6 +121,10 @@ def test_the_page_opens_and_nothing_takes_its_place(said):
 
 def test_a_terminal_works_from_the_page(said):
     assert said["terminal"]
+
+
+def test_it_fits_in_the_screen(said):
+    assert said["fits"]
 
 
 def test_closing_puts_it_away_and_a_danger_brings_its_button_back(said):
