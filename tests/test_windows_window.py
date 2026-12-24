@@ -17,6 +17,7 @@ from briareo import window
 from briareo.windows import window as native
 
 window.default_log_dir = lambda: Path(sys.argv[1])
+faulthandler.enable()
 faulthandler.dump_traceback_later(90, exit=True)  # if it hangs, it says where
 
 class Said(dict):
@@ -26,6 +27,22 @@ class Said(dict):
 
 said = Said()
 user = ctypes.WinDLL("user32")
+
+def traced(name):
+    real = getattr(native, name)
+    def does(*args):
+        try:
+            print(name, "starts", flush=True)
+            return real(*args)
+        except BaseException:
+            traceback.print_exc()
+            raise
+        finally:
+            print(name, "ends", [(str(a.CloseReason), a.Cancel) for a in args if hasattr(a, "CloseReason")], flush=True)
+    setattr(native, name, does)
+
+for name in ("_closing", "_tell", "_badge", "_flash", "_bring", "leave"):
+    traced(name)
 
 def until(condition, timeout=20):
     end = time.monotonic() + timeout
@@ -106,7 +123,7 @@ def said(tmp_path_factory):
     done = subprocess.run([sys.executable, "-X", "utf8", str(folder / "it.py"), str(folder / "state"), str(folder / "said.json")],
                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=150,
                           env=os.environ | {"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER": "C:\\nothing"})
-    print(done.stdout[-3000:], done.stderr[-9000:])
+    print(done.returncode, done.stdout[-3000:], done.stderr[-9000:])
     said = json.loads((folder / "said.json").read_text("utf-8"))
     print(said)
     assert "The window:" not in done.stderr, done.stderr[-3000:]

@@ -68,7 +68,14 @@ try:
     until(lambda: green(window), "the page")
     time.sleep(1)
     assert briareo.poll() is None, "it has closed"
-    user.SetForegroundWindow(window)
+    area = ctypes.wintypes.RECT()
+    user.GetWindowRect(window, ctypes.byref(area))
+    print("in front:", user.GetForegroundWindow() == window)
+    user.SetCursorPos(area.left + 300, area.top + 15)  # its title
+    for what in (2, 4):  # press and release
+        user.mouse_event(what, 0, 0, 0, 0)
+    time.sleep(1)
+    print("in front after a click:", user.GetForegroundWindow() == window)
     picture("open")
     SendKeys.SendWait("^+t")
     time.sleep(8)

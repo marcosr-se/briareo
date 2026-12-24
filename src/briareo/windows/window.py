@@ -101,6 +101,7 @@ def keep_the_page() -> None:
         if not getattr(self, "told", False):
             self.told = True
             loaded(self, sender, args)
+            self.webview.Focus()  # so that the keys work without a click first
 
     def never(self, sender, args) -> None:
         args.Cancel = True
