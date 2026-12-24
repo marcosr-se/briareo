@@ -240,7 +240,7 @@ HUGE = 200_000
 
 
 @pytest.mark.parametrize("piece", ["a", "a ", "; ", "$a", "$(", "(", "{", "@{", "'", '"', '"$(', "`", "| ", "& ", "[", "a,", "-a ", "$a=$a$a;", "iex ", "#", "<#", "@'\n",
-                                   "'' ", "a|b;", "%a%", "cmd /c ", "powershell -c ", "if(1){a} ", "\u201c", ". ", "..", "\\", "C:\\a ", "briareo", ".SendKeys", "::setenvironmentvariable('path' "])
+                                   "'' ", "a|b;", "%a%", "cmd /c ", "wsl ", "wsl -e ", "powershell -c ", "if(1){a} ", "\u201c", ". ", "..", "\\", "C:\\a ", "briareo", ".SendKeys", "::setenvironmentvariable('path' "])
 def test_a_huge_command_does_not_take_long(monkeypatch, piece):
     monkeypatch.setattr(rules, "_MISTAKES", ())
 

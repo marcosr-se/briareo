@@ -599,7 +599,7 @@ _PERCENT = re.compile(r"%([^%\s:]{1,60})(?::[^%\n]{0,60})?%|!([^!\s]{1,60})!")
 
 def cmd(reader: _Reader, text: str) -> str:
     """Judge what cmd.exe would run."""
-    reader._spend(len(text))
+    reader._spend(4 * len(text))  # it takes longer to read than the rest
     reader._deeper()
 
     def known(name: re.Match[str]) -> str:
@@ -728,6 +728,7 @@ def windows_program(reader: _Reader, name: str, args: list[str], given: str | No
         case "setx" if "path" in low[:-1]:
             reader._find("path")
         case "wsl":
+            reader._spend(4 * sum(map(len, args)))
             at, whole = 0, False
             while at < len(args) and args[at][:1] == "-":
                 whole = low[at] in ("-e", "--exec")

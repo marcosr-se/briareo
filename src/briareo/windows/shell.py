@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from ..agents.base import find_program
 
@@ -15,7 +16,9 @@ def as_claude_does(command: str) -> dict:
     env = dict(os.environ)
     bash = env.get("CLAUDE_CODE_GIT_BASH_PATH", "")
     if not os.path.isfile(bash) and (git := find_program("git", env)):
-        bash = os.path.join(os.path.dirname(os.path.dirname(git)), "bin", "bash.exe")
+        # It has its programs in cmd, in bin and in mingw64/bin, and any of them can be the first of the PATH.
+        places = (os.path.join(place, "bin", "bash.exe") for place in map(str, Path(git).parents[:3]))
+        bash = next(filter(os.path.isfile, places), "")
     if os.path.isfile(bash):
         return {"args": [bash, "-c", command]}
     if not (shell := find_program("powershell", env)):

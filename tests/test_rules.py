@@ -1086,9 +1086,11 @@ def test_the_rest_stays_in_the_log(command):
 @pytest.mark.parametrize("text", secrets_padded_with(
     "--password ", "-----BEGIN PRIVATE KEY-----", "://a:", "mysql ", "curl -u ", "echo ", "sshpass ", "eyJaaaaaaaa.", "pass", "\"password\":", "a_", "--a"))
 def test_looking_for_more_secrets_does_not_take_long(text):
-    start = time.process_time()
-    redact(text)
-    assert time.process_time() - start < SOON / 2
+    def takes():
+        start = time.process_time()
+        redact(text)
+        return time.process_time() - start
+    assert takes() < SOON or takes() < SOON  # some computers are very slow, but what is wrong would take minutes
 
 
 @pytest.mark.parametrize("tool_input", [

@@ -182,12 +182,14 @@ def test_the_programs_of_the_folder_are_never_the_ones_that_run(tmp_path, monkey
     assert os.path.dirname(shell(nothing).argv[0]) != str(tmp_path)
 
 
-def test_your_status_line_runs_as_claude_does(tmp_path, monkeypatch):
+@pytest.mark.parametrize("place", ["cmd", "mingw64\\bin"])
+def test_your_status_line_runs_as_claude_does(tmp_path, monkeypatch, place):
     from briareo.usage import own_status_line
 
     (tmp_path / "settings.json").write_text(json.dumps({"statusLine": {"type": "command", "command": "cat | tr a-z A-Z; planted"}}))
     (tmp_path / "planted.bat").write_text("@echo it was run> ran.txt")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("PATH", f"C:\\Program Files\\Git\\{place};{os.environ['PATH']}")
     monkeypatch.chdir(tmp_path)
     assert own_status_line("hello ñ").startswith("HELLO")
     assert not (tmp_path / "ran.txt").exists()
