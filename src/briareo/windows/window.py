@@ -340,6 +340,13 @@ def _badge(window: int, icon: int) -> bool:
         method(2)(bar)
 
 
+def screen_reader() -> bool:
+    """Whether one has told Windows that it is there. Those that people install do."""
+    there = wintypes.BOOL()
+    ctypes.WinDLL("user32").SystemParametersInfoW(wintypes.UINT(0x46), wintypes.UINT(0), ctypes.byref(there), wintypes.UINT(0))  # SPI_GETSCREENREADER
+    return bool(there.value)
+
+
 def copy(text: str) -> None:
     from System.Windows.Forms import Clipboard
 

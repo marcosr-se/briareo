@@ -198,6 +198,7 @@ _SECRETS = re.compile(
 _KEYCHAIN = re.compile(r"\blibrary/keychains/", re.IGNORECASE)
 # Before and after a redirection that is alone.
 _AT_THE_START = re.compile(r"(?:^|[;&|\n]|(?<![\w-])(?:until|while|if|then|do|!))[ \t]*$")
+_NOTHING_GIVEN = re.compile(r"(?:^|[;&|\n(])[ \t]*cat[ \t]*<[ \t]*/dev/null[ \t]*$")
 _NOTHING_MORE = re.compile(r"(?:[ \t]*+2?>[ \t]*+(?:&1|/dev/null)(?=[\s;&|)]|$))*+[ \t]*+(?:\|\||&&|[;)\n]|$)")
 _REMOTE = re.compile(r"/dev/(?:tcp|udp)/(?!localhost/|127\.)")
 
@@ -215,6 +216,9 @@ _GIVES_A_SHELL = re.compile(r"\bdup2\b|\bpty\.spawn\b|['\"](?:/bin/)?(?:ba|z)?sh
 _DELETES = re.compile(r"\b(?:rmtree|rmSync|rmdirSync|removeSync|rm_rf|rm_r|rimraf|fs(?:p|\.promises)?\.rm)\b")
 _HOME_IN_CODE = re.compile(r"\b(?:Path\.home|homedir)\(\)|\bHOME\b|" + _TEXT)
 _WRITES = re.compile(r"write|append|copy|rename|\.dump\(|,\s*['\"][wax]b?\+?['\"]")
+# open("this") only reads it, and so does open("this", "r").
+_READS_BEFORE = re.compile(r"(?<![\w.])(?:open|(?:fs\.)?readFileSync)\(\s*$")
+_READS_AFTER = re.compile(r"\s*+(?:,\s*+(?:encoding\s*+=\s*+)?['\"](?:rb?|rt|utf-?8)['\"]\s*+)*+\)")
 _RUNS_HIDDEN = re.compile(r"\b(?:exec|eval)\s*+\([^\n]{0,200}?(?:(?P<decoded>b64decode|atob|fromhex|base64)|urlopen|requests\.get)")
 
 
@@ -487,7 +491,8 @@ class _Reader:
         if redirect[1]:
             return False
         if redirect[2] == ">":
-            return words in (["echo"], [":"]) and words[0] not in self.functions
+            return words[:1] not in ([one] for one in self.functions) and (
+                words in (["echo"], [":"]) or words == ["cat"] and bool(_NOTHING_GIVEN.search(self.text[max(0, at - 60):at])))
         return redirect[2] == "<" and not words and not closing and bool(_AT_THE_START.search(self.text[max(0, at - 20):at]))
 
     def _redirect(self, number: str, operator: str, stdin: str | None, targets: list[str], only_looks: bool) -> str | None:
@@ -1100,7 +1105,7 @@ class _Reader:
         writes = bool(_WRITES.search(code))
         for literal in _LITERAL.finditer(code):
             self._open(literal["text"])
-            if writes:
+            if writes and not (_READS_AFTER.match(code, literal.end()) and _READS_BEFORE.search(code[max(0, literal.start() - 40):literal.start()])):
                 self._write(literal["text"])
         for call in _DELETES.finditer(code):
             where = re.split(r"[;\n]", code[call.end():call.end() + 300], maxsplit=1)[0]

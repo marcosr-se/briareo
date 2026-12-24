@@ -32,6 +32,7 @@ const answers = {
   poll: async () => { if (!waiting.length) await new Promise((then) => { deliver = then; }); return waiting.splice(0); },
   output: () => new Promise(() => {}),
   quote: async (id, text) => `From ${id}:\\n\\n${text.trim()}`,
+  screen_reader: async () => window.reader ?? false,
   history: async () => 2_400_000,
   delete_history: async () => { calls.push(["delete_history"]); return 0; },
   hand_over: async (...args) => { calls.push(["hand_over", ...args]); return window.refusal ?? ""; },
@@ -879,3 +880,29 @@ def test_a_page_that_always_falls_is_left(monkeypatch):
     assert [window.may_load_again(times) for _ in range(5)] == [True] * 3 + [False] * 2
     now[0] = 100
     assert window.may_load_again(times)
+
+
+def test_the_sizes_change_with_the_keyboard(page):
+    it = page(info("a"), info("b"), info("c"))
+    press = lambda at, key: it.js(f"void document.querySelectorAll('.divider')[{at}].dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', bubbles: true }}))")
+    before = rect(it, "c")[2]
+    press(0, "ArrowLeft")
+    assert rect(it, "c")[2] == pytest.approx(before - 0.05, abs=0.01)
+    press(1, "ArrowDown")
+    assert rect(it, "b")[3] == pytest.approx(0.55, abs=0.01)
+    assert it.js("[...document.querySelectorAll('.divider')].map((one) => one.getAttribute('aria-valuenow'))")[:2] == ["51", "55"]
+    for _ in range(30):
+        press(0, "ArrowRight")
+    press(0, "a")
+    assert rect(it, "c")[2] < 0.76 and it.shown("#reset")
+
+
+def test_the_terminals_can_be_read_aloud_when_something_does_it(page):
+    it = page(info("a"))
+    assert it.js("agents.get('a').term.options.screenReaderMode") is False
+    assert it.js("agents.get('a').term.textarea.getAttribute('aria-label')") == "Terminal of a"
+    it.js("window.reader = true")
+    it.js("window.dispatchEvent(new Event('focus'))")
+    it.until("agents.get('a').term.options.screenReaderMode")
+    it.receive("added", agent=info("b"))
+    assert it.js("agents.get('b').term.options.screenReaderMode") is True

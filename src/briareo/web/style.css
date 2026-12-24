@@ -149,6 +149,7 @@ h2 { font-size: 19px; font-weight: 600; }
 .head button:not(.warned) { border: 0; padding: 0 8px; font-size: 16px; line-height: 22px; color: var(--muted); }
 .several .strip { margin: 0; padding: 5px 12px; font-size: 12px; border-top: 0; }
 .divider { position: absolute; z-index: 2; top: 0; width: 8px; height: 100%; cursor: col-resize; }
+.divider:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; border-radius: 4px; }
 .divider.row { width: auto; right: 0; height: 8px; cursor: row-resize; }
 #view { flex: none; display: flex; gap: 2px; }
 #view button, #reset { flex: none; border: 0; padding: 3px 9px; border-radius: 6px; font-size: 12.5px; color: var(--muted); }
@@ -261,6 +262,7 @@ body.danger #choice, body.danger #picker, body.danger #send, body.danger #option
 #activity { height: 148px; flex: none; display: flex; flex-direction: column; border-top: 1px solid var(--line); padding: 10px 8px 0 20px; }
 #activity h3 { font-size: 12.5px; font-weight: 500; color: var(--muted); margin-bottom: 4px; }
 #log { flex: 1; overflow-y: auto; font: 12.5px/1.75 var(--mono); user-select: text; }
+#log:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; border-radius: 4px; }
 #log .row { display: grid; grid-template-columns: 62px 140px 1fr; column-gap: 10px; white-space: nowrap; }
 #log time { color: var(--muted); }
 #log span { overflow: hidden; text-overflow: ellipsis; }

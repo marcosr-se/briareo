@@ -247,6 +247,14 @@ class Api:
     def set(self, name: str, value: object) -> None:
         self._hub.set(name, value)
 
+    def screen_reader(self) -> bool:
+        """Whether something reads aloud what is on the screen."""
+        if sys.platform == "win32":
+            return native.screen_reader()
+        import AppKit
+
+        return bool(AppKit.NSWorkspace.sharedWorkspace().isVoiceOverEnabled())
+
     def history(self) -> int:
         return self._hub.history()
 

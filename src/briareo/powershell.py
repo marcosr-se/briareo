@@ -689,6 +689,8 @@ def powershell_program(reader: _Reader, args: list[str], given: str | None) -> s
 # cmd
 
 _CMD_WORD = re.compile(r"(?:\^.|\"[^\"\n]*\"?|[^\s&|<>()^\",;=])+", re.DOTALL)
+# for, with its options, its variable and what it goes through.
+_LOOP = re.compile(r"(?i)(?<![\w\"/.-])for((?:[ \t]+/[dflr](?:[ \t]+(?:\"[^\"\n]{0,300}\"|[^\s%\"/(][^\s%\"(]{0,300}))?){0,3})[ \t]+%{1,2}([a-z])[ \t]+in[ \t]*\(([^()]{0,5000})\)[ \t\r\n]*do\b")
 _PERCENT = re.compile(r"%([^%\s:]{1,60})(?::[^%\n]{0,60})?%|!([^!\s]{1,60})!")
 
 
@@ -700,6 +702,23 @@ def cmd(reader: _Reader, text: str) -> str:
     def known(name: re.Match[str]) -> str:
         env = f"env:{(name[1] or name[2]).lower()}"
         return reader.shell_variables.get(env, _VARIABLES.get(env, {"env:cd": reader.here}.get(env, _UNKNOWN)))
+
+    if loop := _LOOP.search(text):
+        out = cmd(reader, text[:loop.start()]) if text[:loop.start()].strip(" \t\r\n@&(") else ""
+        options, items = loop[1].lower(), loop[3]
+        if "/f" in options and items.strip()[:1] in ("'", "`"):
+            cmd(reader, re.sub(r"\^(.)", r"\1", items.strip().strip("'`")))
+            items = _UNKNOWN
+        # Only once for each, because the rest is read again for all of them.
+        known_items = list(dict.fromkeys(_clean(one[0]) for one in _CMD_WORD.finditer(items))) or [_UNKNOWN]
+        if "/r" in options and (root := re.search(r'(?i)/r\s+("[^"]*"|[^\s"/]\S*)', loop[1])):
+            known_items = [f"{_clean(root[1])}\\{one}" for one in known_items]
+        for one in known_items:
+            reader._spend(len(text) - loop.end())
+            again = re.compile(rf"%{{1,2}}(?:~[a-z]*)?{re.escape(loop[2])}(?![a-z0-9]*%)")
+            out = cmd(reader, again.sub(lambda _: one, text[loop.end():]))
+        reader.depth -= 1
+        return out
 
     given: str | None = None
     out = ""

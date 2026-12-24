@@ -65,7 +65,7 @@ function add(info) {
   box.append(head, unwatched, notice, screen);
   box.addEventListener("focusin", () => focusOn(info.id));
   $("terminals").append(box);
-  const term = new Terminal({ theme: THEME, fontFamily: 'Menlo, "Cascadia Mono", Consolas, monospace', ...(WINDOWS && { windowsPty: { backend: "conpty", buildNumber: WINDOWS } }), fontSize: settings.font, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false, macOptionClickForcesSelection: true,
+  const term = new Terminal({ theme: THEME, fontFamily: 'Menlo, "Cascadia Mono", Consolas, monospace', ...(WINDOWS && { windowsPty: { backend: "conpty", buildNumber: WINDOWS } }), fontSize: settings.font, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false, macOptionClickForcesSelection: true, screenReaderMode: readsAloud,
     linkHandler: { activate() {} } });  // an agent can write any link
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -143,11 +143,20 @@ function minimize(agent, minimized) {
   label(agent);
 }
 
-function label({ info, button, side, minimized }) {
+// The terminals are drawn in a way that a screen reader cannot read, unless they are told that there is one.
+let readsAloud = false;
+async function listenForReader() {
+  try { readsAloud = await ask("screen_reader") === true; } catch (error) { console.error("screen_reader", error); }
+  for (const { term } of agents.values()) if (term.options.screenReaderMode !== readsAloud) term.options.screenReaderMode = readsAloud;
+}
+window.addEventListener("focus", () => { if (connected) listenForReader(); });
+
+function label({ info, button, side, minimized, term }) {
   const { name, provider, state, copy, terminal } = info;
   button.lastElementChild.textContent = terminal && state === "open" ? provider : minimized ? state : [provider, state, ...(copy ? ["copy"] : [])].join(" · ");
   button.title = minimized ? `${provider}: click to bring it back` : state === "ready" ? `${provider} says nothing until your first message` : "";
   side.title = minimized ? `Close ${terminal ? "terminal" : "agent"}` : "Minimize: it keeps working";
+  term.textarea?.setAttribute("aria-label", `Terminal of ${name}`);
   side.setAttribute("aria-label", `${minimized ? "Close" : "Minimize"} ${name}`);
 }
 
@@ -678,6 +687,7 @@ async function listen() {
       for (const id of before.away) if (agents.has(id)) putAway(id);
       if (agents.has(before.active)) show(before.active);
       connected = true;
+      listenForReader();
       looking = undefined;  // Briareo starts each snapshot without knowing
       look();
       render();

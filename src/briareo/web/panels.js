@@ -60,6 +60,7 @@ function place(fit = true) {
   const dividers = [...document.querySelectorAll(".divider")];
   dividers.forEach((divider, at) => {
     divider.hidden = !several || at >= stacked;
+    if (!divider.hidden) divider.setAttribute("aria-valuenow", Math.round(100 * (at ? panels.rows[at - 1] : panels.big)));
     if (at === 0) divider.style.left = `calc(${percent(panels.big)} - 4px)`;
     else {
       divider.style.left = `calc(${percent(panels.big)} + 4px)`;
@@ -103,23 +104,36 @@ function follow(handle, down, move, up) {
   };
 }
 
-// The sizes. The terminals are only told at the end, so that the agents repaint once.
+// The sizes, as a fraction of the whole: that of the big one, or that of one of the others, taken from the next.
+function resizePanel(at, size) {
+  panels.yours = true;
+  if (at === 0) { panels.big = Math.min(0.75, Math.max(0.25, size)); return; }
+  const both = panels.rows[at - 1] + panels.rows[at];
+  const least = Math.min(0.15, both / 2);
+  panels.rows[at - 1] = Math.min(both - least, Math.max(least, size));
+  panels.rows[at] = both - panels.rows[at - 1];
+}
+
+// The terminals are only told at the end, so that the agents repaint once.
 for (let at = 0; at < MOST - 1; at++) {
   const divider = document.createElement("div");
   divider.className = at ? "divider row" : "divider";
   divider.hidden = true;
+  divider.tabIndex = 0;
+  divider.setAttribute("role", "separator");
+  divider.setAttribute("aria-orientation", at ? "horizontal" : "vertical");
+  divider.setAttribute("aria-label", at ? "Height of the agent above" : "Width of the big agent");
+  divider.onkeydown = ({ key }) => {
+    const step = (at ? { ArrowUp: -0.05, ArrowDown: 0.05 } : { ArrowLeft: -0.05, ArrowRight: 0.05 })[key];
+    if (!step) return;
+    resizePanel(at, (at ? panels.rows[at - 1] : panels.big) + step);
+    place();
+  };
   $("terminals").append(divider);
   follow(divider, null, ({ clientX, clientY }) => {
     const { left, top, width, height } = $("terminals").getBoundingClientRect();
-    panels.yours = true;
-    if (at === 0) panels.big = Math.min(0.75, Math.max(0.25, (clientX - left) / width));
-    else {
-      const before = panels.rows.slice(0, at - 1).reduce((sum, row) => sum + row, 0);
-      const both = panels.rows[at - 1] + panels.rows[at];
-      const least = Math.min(0.15, both / 2);
-      panels.rows[at - 1] = Math.min(both - least, Math.max(least, (clientY - top) / height - before));
-      panels.rows[at] = both - panels.rows[at - 1];
-    }
+    if (at === 0) resizePanel(0, (clientX - left) / width);
+    else resizePanel(at, (clientY - top) / height - panels.rows.slice(0, at - 1).reduce((sum, row) => sum + row, 0));
     place(false);
   }, () => place());
 }
