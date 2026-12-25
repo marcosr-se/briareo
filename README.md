@@ -1,6 +1,6 @@
 <img src="assets/logo.svg" alt="A colossus with many arms watching three terminals" width="180">
 
-# Briareo
+# `>briareo_`
 
 A desktop app for macOS and Windows that runs several coding agents side by side, such as Claude Code, OpenCode and Codex, and stops their dangerous commands until you answer.
 
@@ -202,3 +202,7 @@ To report a security problem, follow [SECURITY.md](SECURITY.md). Please don't op
 [MIT](LICENSE). [xterm.js](https://xtermjs.org) is included under its own MIT license.
 
 In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
+
+---
+
+Made by [`>mr_`](https://github.com/marcosr-se)
