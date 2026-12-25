@@ -31,6 +31,7 @@ function add(info) {
   button.append(document.createElement("i"), document.createElement("b"), document.createElement("small"));
   button.className = "open";
   button.onclick = () => goTo(info.id);
+  button.ondblclick = () => rename(info.id);
   const side = document.createElement("button");
   side.className = "side";
   const row = document.createElement("div");
@@ -158,7 +159,7 @@ window.addEventListener("focus", () => { if (connected) listenForReader(); });
 function label({ info, button, side, minimized, term }) {
   const { id, name, provider, state, copy, terminal, project } = info;
   button.lastElementChild.textContent = terminal && state === "open" ? provider : minimized ? state : [provider, state, ...(copy ? ["copy"] : []), ...(project ? [project] : [])].join(" · ");
-  button.title = agents.get(id)?.warned.hidden === false ? agents.get(id).warned.title : minimized ? `${provider}: click to bring it back` : state === "ready" ? `${provider} says nothing until your first message` : "";
+  button.title = agents.get(id)?.warned.hidden === false ? agents.get(id).warned.title : minimized ? `${provider}: click to bring it back` : state === "ready" ? `${provider} says nothing until your first message` : "Double-click to rename";
   side.title = minimized ? `Close ${terminal ? "terminal" : "agent"}` : "Minimize: it keeps working";
   term.textarea?.setAttribute("aria-label", `Terminal of ${name}`);
   side.setAttribute("aria-label", `${minimized ? "Close" : "Minimize"} ${name}`);
@@ -385,6 +386,32 @@ $("name").onkeydown = (event) => {
   $("name").blur();
   agents.get(active)?.term.focus();
 };
+
+// The same in the list, over the name that you double-click.
+function rename(id) {
+  const { row, info: { name } } = agents.get(id);
+  if (row.querySelector(".naming")) return;
+  const field = Object.assign(document.createElement("input"), { className: "naming", value: name, maxLength: 80, spellcheck: false, autocomplete: "off" });
+  field.setAttribute("aria-label", `New name of ${name}`);
+  let over = false;
+  const end = (keep) => {
+    if (over) return;  // taking it away also takes the focus from it
+    over = true;
+    field.remove();
+    if (keep && field.value !== name) call("rename", id, field.value);
+  };
+  field.onblur = () => { if (document.hasFocus()) end(true); };
+  field.onkeydown = (event) => {
+    event.stopPropagation();  // no shortcuts here
+    if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+    event.preventDefault();
+    end(event.key === "Enter");
+    agents.get(active)?.term.focus();
+  };
+  row.append(field);
+  field.focus();
+  field.select();
+}
 
 // Each agent has its own activity, and the one on screen is that of the agent in front.
 function log({ lines }) {

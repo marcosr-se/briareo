@@ -658,6 +658,24 @@ def test_the_effort_is_next_to_the_name_and_in_the_title_of_its_panel(page):
     assert not it.shown("#effort") and "effort" not in it.js("agents.get('b').head.children[2].textContent")
 
 
+def test_a_double_click_in_the_list_renames_agents_and_terminals(page):
+    it = page(info("a"), info("b"), info("t", terminal=True, provider="Terminal", watched=False, usage=""))
+    def edit(id, name, end):
+        it.js(f"void (() => {{ const it = agents.get('{id}').button; it.click(); it.click(); it.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }})) }})()")
+        assert it.js("[active, document.activeElement.className, document.activeElement.value]") == [id, "naming", id]
+        it.receive("agent", agent=info(id, state="working", terminal=id == "t"))  # what happens meanwhile does not end it
+        it.js(f"void (() => {{ const it = document.activeElement; it.value = {name!r}; {end} }})()")
+        assert it.js("document.querySelectorAll('.naming').length") == 0
+    key = "it.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{}', bubbles: true }}))".format
+    edit("a", "api", key("Enter"))
+    edit("t", "server", key("Enter"))
+    edit("b", "no", key("Escape"))
+    edit("b", "b", key("Enter"))  # the same
+    assert it.calls("rename") == [["a", "api"], ["t", "server"]]
+    edit("b", "docs", "it.blur()")
+    assert it.calls("rename")[2:] == ([["b", "docs"]] if it.js("document.hasFocus()") else [])
+
+
 def test_the_picker_says_what_safe_mode_does_and_changes_it(page):
     providers = [{"id": "claude", "name": "Claude Code", "watched": True, "safe": True}, {"id": "opencode", "name": "OpenCode", "watched": True, "safe": False}]
     choice = {"id": "c", "folder": "~/api", "others": None, "provider": "", "problem": "", "error": "", "safe": True, "providers": providers}
@@ -1097,7 +1115,7 @@ def test_each_agent_has_its_own_activity(page):
     risky = "[...document.querySelectorAll('nav .risky')].map((one) => one.querySelector('b').textContent)"
     assert it.js(risky) == ["a"] and "Rewrites the remote." in it.js("agents.get('a').button.title")
     it.js("show('a')")
-    assert "git push" in it.js(seen) and "npm test" not in it.js(seen) and it.js(risky) == [] and it.js("agents.get('a').button.title") == ""
+    assert "git push" in it.js(seen) and "npm test" not in it.js(seen) and it.js(risky) == [] and it.js("agents.get('a').button.title") == "Double-click to rename"
     it.receive("removed", id="a")
     assert "npm test" in it.js(seen) and "git push" not in it.js("$('log').textContent")
 
