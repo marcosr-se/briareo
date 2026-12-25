@@ -133,6 +133,7 @@ h2 { font-size: 19px; font-weight: 600; }
 #name:focus { outline: none; border-color: var(--green); background: var(--panel); }
 #safe { flex: none; color: var(--green); font-size: 12.5px; }
 #safe.off { color: var(--amber); }
+#effort { flex: none; color: var(--muted); font-size: 12.5px; }
 #copy { flex: none; color: var(--green); font-size: 12.5px; }
 #folder { flex: 1; user-select: text; -webkit-user-select: text; min-width: 0; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The end of the path is what tells one copy from another, so the start is what gets cut. */

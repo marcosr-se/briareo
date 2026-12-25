@@ -48,7 +48,7 @@ window.pywebview = { api: { call: async (code, name, args) => {
 
 def info(id, **more):
     return {"id": id, "name": id, "provider": "Claude Code", "watched": True, "terminal": False, "folder": f"~/{id}",
-            "state": "idle", "copy": "", "mode": "", "project": "", "notice": None, "dangers": [], "usage": "plan", "unsaid": False, "spent": None} | more
+            "state": "idle", "copy": "", "mode": "", "project": "", "notice": None, "dangers": [], "usage": "plan", "unsaid": False, "spent": None, "effort": ""} | more
 
 
 def a_danger(agent, command, **more):
@@ -645,6 +645,17 @@ def test_the_usage_is_that_of_the_agent_in_front(page):
     assert "Codex doesn't tell" in it.text("#usage-empty") and not it.shown("#usage-session")
     it.js("void show('t')")
     assert not it.shown("#usage")
+
+
+def test_the_effort_is_next_to_the_name_and_in_the_title_of_its_panel(page):
+    it = page(info("a", mode="safe", effort="high"), info("b", provider="Codex"))
+    it.js("void show('a')")
+    assert it.shown("#effort") and it.text("#effort") == "Effort: high"
+    assert "safe · high effort" in it.js("agents.get('a').head.children[2].textContent")
+    it.receive("agent", agent=info("a", mode="safe", effort="max"))
+    assert it.text("#effort") == "Effort: max"
+    it.js("void show('b')")
+    assert not it.shown("#effort") and "effort" not in it.js("agents.get('b').head.children[2].textContent")
 
 
 def test_the_picker_says_what_safe_mode_does_and_changes_it(page):

@@ -140,7 +140,7 @@ def conversation_after(event: dict, current: str, valid: Callable[[object], str]
 # What an event can say, and how long each text can be. What the agent runs can also send
 # events, so anything else is not accepted.
 TEXTS = {"event": 40, "id": 300, "session": 100, "subagent": 300, "cwd": 4096, "tool": 500, "detail": MAX_DETAIL + 100,
-         "error": 300, "source": 40, "kind": 100, "provider": 40, "turn": 100}
+         "error": 300, "source": 40, "kind": 100, "provider": 40, "turn": 100, "effort": 20}
 MOST_ITEMS = 200
 
 

@@ -221,10 +221,10 @@ function update(info) {
 }
 
 // What the panel of an agent says over its terminal, whether it has your keys or not.
-function drawPanel({ info: { name, project, provider, watched, state, notice: said, copy, mode }, head, unwatched, notice }) {
+function drawPanel({ info: { name, project, provider, watched, state, notice: said, copy, mode, effort }, head, unwatched, notice }) {
   const [, title, who] = head.children;
   title.textContent = title.title = name;
-  who.textContent = [provider, ...(project ? [project] : []), ...(mode ? [mode] : []), ...(copy ? ["copy"] : [])].join(" · ");
+  who.textContent = [provider, ...(project ? [project] : []), ...(mode ? [mode] : []), ...(effort ? [`${effort} effort`] : []), ...(copy ? ["copy"] : [])].join(" · ");
   unwatched.hidden = state !== "not watched";
   unwatched.children[0].textContent = "Not watched.";
   unwatched.children[1].textContent = watched
@@ -288,11 +288,13 @@ function render() {
   renderUsage();
   renderUpdate();
   if (agent) {
-    const { name, folder, copy, terminal, mode } = agent.info;
+    const { name, folder, copy, terminal, mode, effort } = agent.info;
     $("safe").hidden = !mode;
     $("safe").classList.toggle("off", mode === "standard");
     $("safe").textContent = { safe: "Safe", standard: "Standard" }[mode] ?? "";
     $("safe").title = mode === "safe" ? "Its commands can only change files in this project" : "Its commands can change any of your files";
+    $("effort").hidden = !effort;
+    $("effort").textContent = effort ? `Effort: ${effort}` : "";
     $("close").textContent = terminal ? "Close terminal" : "Close agent";
     if (!editing) $("name").value = name;
     $("folder").firstChild.textContent = $("folder").title = folder;

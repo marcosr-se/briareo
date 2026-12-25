@@ -32,7 +32,7 @@ from .names import clean, readable, unique, visible
 from .rules import redact
 from .saved import MAX_CONVERSATIONS, MOST_PLACES, Conversation, Saved, is_layout, is_setting
 from .titles import Titles
-from .usage import merge, read_usage, save, spent, to_warn, usage_path
+from .usage import merge, read_usage, save, spent, still_warned, to_warn, told, usage_path
 
 if sys.platform == "win32":
     from .windows.pty_process import PtyProcess
@@ -203,6 +203,8 @@ class Agent:
         # when it is not, and then an Enter of Briareo's would answer it.
         self.prompts: dict[str, None] = {}
         self.spent: dict | None = None  # what its conversation has cost, if it says so
+        self.figures: dict = {}  # the last usage that it gave
+        self.effort = ""  # how hard its model thinks, if it says so
         self.finished = False  # its last turn ended and you have not seen it
         self.reason = ""  # why it waits for you, apart from the dangers: ASKING, FINISHED or nothing
         self.due: float | None = None  # when to call you about it, if that is still to be done
@@ -217,6 +219,7 @@ class Agent:
         project = default_name(self.folder)
         return {"id": self.id, "name": self.name, "project": "" if self.name.startswith(project) else project, "provider": self.provider.name, "watched": self.provider.watched,
                 "terminal": not self.provider.agent, "usage": self.provider.usage, "unsaid": not self.provider.tells_questions, "spent": self.spent,
+                "effort": self.effort if self.provider.watched and self.state not in (NOT_WATCHED, EXITED) else "",
                 "folder": shown_path(self.folder), "state": state,
                 "place": self.place, "copy": "new" if self.copying else "yes" if project_of(self.folder) else "",
                 "mode": self.mode(), "notice": self.notice, "dangers": [danger | {"agent": self.name} for danger in self.dangers.values()]}
@@ -1046,7 +1049,13 @@ class Hub:
     def _note_limits(self, agent: Agent, event: dict) -> None:
         if agent.provider.usage != "plan":
             return
-        merged = merge(self._usage, event.get("limits", {}), time.time())
+        effort = event.get("effort", "")
+        if effort != agent.effort and re.fullmatch("[a-z]*", effort):
+            agent.effort = effort
+            self._changed(agent)
+        figures = told(event.get("limits", {}), time.time())
+        merged = merge(self._usage, figures, agent.figures, time.time())
+        agent.figures |= figures
         if merged != self._usage:
             self._usage = merged
             self.send("usage", usage=merged)
@@ -1085,6 +1094,8 @@ class Hub:
         """Say once that little is left of a limit, but never over a dangerous command."""
         if self.pending() or not self._saved.settings()["warn_usage"]:
             return
+        if (warned := still_warned(self._saved.warned(), self._usage)) != self._saved.warned():
+            self._saved.save_warned(warned)
         for limit, level, resets in to_warn(self._usage, self._saved.warned(), time.time()):
             self._saved.save_warned(self._saved.warned() | {limit: [level, resets]})
             self.on_usage(limit, level, resets)
@@ -1100,7 +1111,7 @@ class Hub:
             agent.inside = provider
             agent.session, agent.launched = "", time.monotonic()
             self._settle(agent, first_state(provider) if provider.watched and event.get("watched") is True else NOT_WATCHED)
-            agent.writing, agent.over, agent.subject = "", False, ""
+            agent.writing, agent.over, agent.subject, agent.effort, agent.figures = "", False, "", "", {}
             if event.get("told") is True and agent.state == READY:
                 self._settle(agent, STARTING)
             cwd = event.get("cwd")

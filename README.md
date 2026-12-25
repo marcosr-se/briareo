@@ -75,6 +75,7 @@ You can also [build it yourself](#build-it-yourself).
 - **Send to…** appears when you select text in a terminal, and takes it to another agent. You see all of it first. If Briareo doesn't watch that agent, or it is a Codex that isn't working, it leaves the text there and you press Enter. In programs that use the mouse, such as OpenCode, hold `⌥` to select (`Shift` on Windows).
 - **New terminal** opens your own shell. Briareo neither checks nor records what you do there. If you type the name of an agent, such as `claude`, that terminal becomes the agent until it ends, and it is watched if it can be.
 - **Usage.** For Claude Code, how much of your subscription is used in the 5-hour session and in the week, with a notification at 80% and at 95% that you can turn off in **Settings**. For OpenCode, the cost and the tokens of the conversation. Codex doesn't tell it.
+- **Effort.** Next to the name of a Claude Code agent, how hard its model thinks: low, medium, high… It changes as soon as you use `/effort`. The other agents don't tell it.
 - **Quiet** turns off sounds, bouncing and notifications. Dangerous commands still turn the icon and the window orange, and still wait for your answer.
 - **Sleep.** While a watched agent works, Briareo keeps the computer from sleeping by itself, only if it is plugged in. You can turn this off in **Settings**.
 
