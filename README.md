@@ -43,7 +43,7 @@ Download Briareo from [Releases](https://github.com/marcosr-se/briareo/releases)
 The downloads are built by GitHub from the code in this repository. If you have an account there, you can check yours with [GitHub's program](https://cli.github.com), signed in, and the name of your file, for example:
 
 ```sh
-gh attestation verify Briareo-v1.2.2-apple.zip --repo marcosr-se/briareo
+gh attestation verify Briareo-v1.3.0-apple.zip --repo marcosr-se/briareo
 ```
 
 You can also [build it yourself](#build-it-yourself).
