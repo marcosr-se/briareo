@@ -127,8 +127,23 @@ _WRAPPERS = {name: set(options.split()) for name, options in {
     "poetry": "", "pipenv": "", "pipx": "", "bundle": "", "npm": "", "pnpm": "", "yarn": "",
 }.items()}
 _RUNNERS = dict.fromkeys(("uv", "poetry", "pipenv", "pipx", "bundle", "npm", "pnpm", "yarn"), {"run", "exec", "dlx", "x"})
-# The options of each language that are followed by code.
-_LANGUAGES = {"python": "c", "node": "ep", "bun": "ep", "perl": "eE", "ruby": "e", "php": "r", "osascript": "e"}
+# The options of each language that take something: code (!), a file that runs too (+), another value (:), or only what is stuck to them (?).
+# Those of one letter can go together and have it stuck, as in -ne or -e'code'. The ones of JavaScript cannot.
+_JAVASCRIPT = "-e! -p! -pe! --eval! --print! -r+ --require+ --preload+ --import+ --loader+ --experimental-loader+ --env-file: --conditions:"
+_LANGUAGES = {name: {option[:-1]: option[-1] for option in options.split()} for name, options in {
+    "python": "c! m! W: X:", "perl": "e! E! I: :? C? D? F? M? V? i? m? x?", "ruby": "e! r+ C: E: I: X: F? K? T? W? i? x?",
+    "php": "r! B! R! E! F+ f+ z+ S: c: d: t: --run! --process-begin! --process-code! --process-end! --process-file+ --file+", "osascript": "e! l: s:", "lua": "e! l+", "luajit": "e! l+ j:",
+    "node": f"{_JAVASCRIPT} -C: --env-file-if-exists: --input-type: --title:", "tsx": f"{_JAVASCRIPT} -C: --input-type: --tsconfig:",
+    "bun": f"{_JAVASCRIPT} -c: --config: --cwd: -F: --filter: -d: --define: -l: --port: --tsconfig-override:",
+    "ts-node": f"{_JAVASCRIPT} -P: --project: -O: --compilerOptions: -D: -I: -C: --compiler: --cwd:", "deno": "--preload+ --require+ --import+",
+}.items()}
+# The letters that take nothing, the first one that does, and what is stuck to it.
+_LETTERS = {name: re.compile(f"(?s)-([^{letters}]*+)([{letters}])(.*)") for name, options in _LANGUAGES.items()
+            if (letters := "".join(option for option in options if len(option) == 1))}
+# What goes before the script, or before the code.
+_BEFORE_THE_SCRIPT = {"bun": {"run", "test"}, "deno": {"run", "serve", "test", "bench", "eval"}, "tsx": {"watch"}}
+_IS_SCRIPT = re.compile(r"(?i)\.(?:pyw?|[cm]?[jt]sx?|pl|php|rb|lua|scpt|applescript)$")
+_RUN_A_SCRIPT = {"cProfile", "profile", "pdb", "trace"}  # of the modules of Python
 # The other agents, and how each one is told not to ask.
 _CLAUDE = (r"(?:--permission-mode=)?(?:bypassPermissions|dontAsk|auto|acceptEdits)|--allowed-?tools=.*\bbash\b(?!\().*|--allowed-?tools=.*\bbash\(\*?\).*"
            r"|\{.*\"(?:bypassPermissions|disableAllHooks)\".*|\{.*\"allow\"\s*:\s*\[[^\]]*\"bash(?:\(\*?\))?\".*")
@@ -214,12 +229,12 @@ _HOME_FOLDERS = {"documents", "desktop", "downloads", "library", "pictures", "mo
 _TEXT = r"[bfru]{0,2}(?P<quote>['\"`])(?P<text>(?:(?!(?P=quote))[^\\\n]|\\.)*+)(?P=quote)?"
 _LITERAL = re.compile(_TEXT)
 _RUNS = re.compile(
-    r"(?:\b(?:system|popen|run|call|check_call|check_output|getoutput|exec|execSync|execFileSync|execFile|spawn|spawnSync|shell_exec|passthru)"
+    r"(?:\b(?:system|popen|run|call|check_call|check_output|getoutput|exec|execSync|execFileSync|execFile|spawn|spawnSync|shell_exec|passthru|os\.execute|Deno\.Command)"
     r"\s*+\(|\b(?:system|exec)(?=\s++['\"])|\bdo shell script\b)\s*+(?:\[(?P<list>[^\]]{0,1000})\]|" + _TEXT + ")", re.IGNORECASE)
 _MORE_WORDS = re.compile(r"\s*+,[^)\n]{0,400}")
 _BETWEEN_BACKTICKS = re.compile(r"`([^`\n]{1,2000}+)`")
 _GIVES_A_SHELL = re.compile(r"\bdup2\b|\bpty\.spawn\b|['\"](?:/bin/)?(?:ba|z)?sh['\"]")
-_DELETES = re.compile(r"\b(?:rmtree|rmSync|rmdirSync|removeSync|rm_rf|rm_r|rimraf|fs(?:p|\.promises)?\.rm)\b")
+_DELETES = re.compile(r"\b(?:rmtree|rmSync|rmdirSync|removeSync|rm_rf|rm_r|rimraf|fs(?:p|\.promises)?\.rm|Deno\.remove)\b")
 _HOME_IN_CODE = re.compile(r"\b(?:Path\.home|homedir)\(\)|\bHOME\b|" + _TEXT)
 _WRITES = re.compile(r"[wW]rite|append|copy|rename|\.dump\(|,\s*(?:mode\s*=\s*)?['\"][wax]b?\+?['\"]|\bos\.replace\b|\bshutil\.move\b|symlink|urlretrieve|\bcpSync\b")
 # open("this") only reads it, and so does open("this", "r").
@@ -254,7 +269,7 @@ def _program_name(word: str) -> str:
     name = _VERSION.sub("", word.rpartition("/")[2].lower())
     if name[-4:] in (".cmd", ".bat") and (name[:-4] in _AGENTS or name[:-4] in _WRAPPERS or name[:-4] in _DELETING):
         name = name[:-4]  # as npm leaves them on Windows
-    if name in ("py", "pythonw"):
+    if name in ("py", "pythonw", "pypy"):
         return "python"
     return name[1:] if name[:1] == "g" and name[1:] in _GNU else name
 
@@ -798,6 +813,9 @@ class _Reader:
             if name in _RUNNERS:
                 if words[at + 1:at + 2] and words[at + 1] in _RUNNERS[name]:
                     at += 1
+                elif name in ("pnpm", "yarn") and words[at + 1:at + 2] and _program_name(words[at + 1]) in _LANGUAGES:
+                    at += 1
+                    continue
                 else:
                     return self._program(name, words[at], words[at + 1:], stdin)
             if name in ("npx", "npm", "pnpm", "yarn") and (call := next((i for i in range(at + 1, len(words) - 1) if words[i] in ("-c", "--call")), 0)):
@@ -1105,33 +1123,72 @@ class _Reader:
         return _SHELL if "i" in letters else out
 
     def _language(self, name: str, args: list[str], stdin: str | None) -> str:
-        code, script, at = [], None, 0
         if name == "node" and args[:1] in (["--check"], ["-c"]):
             return ""  # it only looks at how it is written
+        if name == "bun" and args[:1] in (["x"], ["exec"]):
+            return self._judge(["bunx", *args[1:]], stdin) if args[0] == "x" else self.run(" ".join(args[1:]), stdin)
+        options, code, files, script, flags = _LANGUAGES[name], [], [], None, ""
+        at, sure, before_value, edits = 0, True, False, False
         while at < len(args):
-            arg, following = args[at], args[at + 1:at + 2]
+            arg = args[at]
             at += 1
-            if name == "python" and arg == "-m":
-                return _UNKNOWN
-            if arg in ("--eval", "--print") or re.fullmatch(rf"-\w*[{_LANGUAGES[name]}]", arg):
-                code += following
-                at += 1
-                if name == "python":
+            if arg in _STDIN:
+                script = None
+                break
+            if arg[:1] != "-":
+                if name == "deno" and script == "eval":
+                    code.append(arg)
+                elif arg in _BEFORE_THE_SCRIPT.get(name, ()):
+                    script, sure = arg, True
+                elif before_value and not _IS_SCRIPT.search(arg) and self._contents(arg) is None:
+                    script, sure, before_value = arg if sure else script, False, False
+                else:
+                    script = arg if sure or _IS_SCRIPT.search(arg) else script
                     break
-            elif arg in ("-r", "--require", "-W", "-X", "-I", "-M", "-l"):
+                continue
+            option, stuck, value = arg.partition("=")
+            if name in _LETTERS and arg[:2] != "--":
+                found = _LETTERS[name].match(arg)
+                flags += found[1] if found else arg[1:]
+                option, value = found.group(2, 3) if found else ("", "")
+                stuck = value or not found
+            takes = options.get(option)
+            edits = edits or option == "i"
+            # The options that are not known can also be followed by a value.
+            before_value = takes is None and not stuck and arg != "--"
+            if takes in (None, "?"):
+                continue
+            if not stuck and takes == "!" and name not in _LETTERS and args[at:at + 1] and args[at][:1] == "-":
+                continue  # as in -p -e code
+            if not stuck:
+                value = "".join(args[at:at + 1])
                 at += 1
-            elif arg in _STDIN:
+            if option == "m":
+                script = value
+                files.append(value.replace(".", "/") + ".py")
+                files += filter(_IS_SCRIPT.search, args[at:] if value in _RUN_A_SCRIPT else ())
+                del files[2:]
                 break
-            elif arg[:1] != "-":
-                script = arg
+            (code if takes == "!" else files if takes == "+" else []).append(value)
+            if name == "python" and code:
                 break
-        if name == "perl" and any(re.match(r"-[a-zA-Z0]*i", arg) for arg in args):
+        if edits:
             for arg in args:
                 self._write(arg)
+        if script and _UNKNOWN not in script and (name == "deno" and script[:4] == "npm:" or name == "bun" and not _IS_SCRIPT.search(script) and (
+                "run" in args[:args.index(script)] or script != "rm" and _program_name(script) in _DELETING)):
+            self._judge([script.removeprefix("npm:"), *args[args.index(script) + 1:]], stdin)  # it can be the name of a program too
+        if name == "php" and not code and not {"l", "s", "w"}.isdisjoint(flags):
+            return ""  # it only looks at it too
         text = "\n".join(code) if code else self._contents(script) if script else stdin
-        informs = not _ONLY_SAYS.isdisjoint(args) or not {"-V", "-v", "-h"}.isdisjoint(args) or name == "php" and "-i" in args
-        if text is None and not script and stdin is None and not informs or name in ("python", "node") and "-i" in args:
+        informs = not _ONLY_SAYS.isdisjoint(args) or not {"-V", "-v", "-h"}.isdisjoint(args) or name == "php" and (files or not {"-i", "-S"}.isdisjoint(args))
+        if (text is None and not script and stdin is None and not informs or name in ("python", "node") and ("i" in flags or "-i" in args[:at])
+                or name in ("bun", "deno") and script == "repl"):
             self.waits.append(name)
+        if name[:3] == "lua" and code and script:
+            files.append(script)  # it runs both
+        for each in [*code[1:], *filter(None, map(self._contents, files))]:
+            self._code(name, each, None)
         return self._code(name, text or "", None)
 
     def _code(self, language: str, code: str, stdin: str | None) -> str:
