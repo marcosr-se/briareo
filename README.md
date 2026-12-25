@@ -201,6 +201,8 @@ To report a security problem, follow [SECURITY.md](SECURITY.md). Please don't op
 
 [MIT](LICENSE). [xterm.js](https://xtermjs.org) is included under its own MIT license.
 
+Briareo is an independent project. It is not affiliated with, endorsed or sponsored by Anthropic, OpenAI or the makers of OpenCode. The names of their products belong to their owners, and are only used to say what Briareo works with.
+
 In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
 
 ---
