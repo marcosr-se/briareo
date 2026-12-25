@@ -236,7 +236,7 @@ def test_minimizing_does_not_close(page):
     it.click("#agents .side")
     assert it.text("#minimized b") == "api" and it.calls("close") == []
     it.click("#minimized .side")
-    assert it.calls("close") == [["api"]]
+    assert it.calls("close") == [["api", False]]
 
 
 def test_the_agent_of_a_notification_comes_to_the_front(page):
@@ -486,11 +486,13 @@ def offer(id, **more):
     return {"id": id, "name": id, "provider": "Claude Code", "folder": f"~/{id}", "copy": False, "talk": True, "available": True} | more
 
 
-def test_a_few_closed_ones_are_in_sight(page):
+def test_the_closed_ones_are_folded_until_you_open_them(page):
     it = page(offers=[offer("a"), offer("b", available=False)])
+    assert not it.shown("#offers-list") and it.text("#offers-title") == "Closed (2)" and not it.shown("#dismiss")
+    it.click("#offers-title")
+    assert it.shown("#offers-list") and it.shown("#dismiss")
     assert it.js("[...document.querySelectorAll('#offers li')].map((row) => row.innerText.replaceAll('\\n', ' ').trim())") == [
         "b Folder not found ×", "a Claude Code ×"]
-    assert it.shown("#offers-list") and it.js("$('offers-title').disabled")
     it.click("#offers .again")
     it.click("#offers .forget")
     assert it.calls("resume") == [["b"]] and it.calls("forget") == [["b"]]
@@ -504,11 +506,11 @@ def test_many_closed_ones_fold_into_a_line(page):
     assert it.shown("#offers-list")
     it.receive("offers", offers=many[:4])  # it stays open while you use it
     assert it.shown("#offers-list")
-    it.receive("offers", offers=many[:2])
-    it.receive("offers", offers=many)
-    assert not it.shown("#offers-list")
     it.click("#dismiss")
     assert it.calls("dismiss") == [[]]
+    it.receive("offers", offers=[])
+    it.receive("offers", offers=many)
+    assert not it.shown("#offers-list")
 
 
 def select(it, id, text="the bug is here"):
@@ -862,7 +864,7 @@ def test_a_double_click_is_for_one_thing_only(page):
         assert it.js(f"Boolean(document.querySelector({selector!r}))"), selector
         for detail in (1, 2):
             it.js(f"void document.querySelector({selector!r}).dispatchEvent(new MouseEvent('click', {{ bubbles: true, detail: {detail} }}))")
-    assert it.calls("close") == [["c"], ["a"]] and it.calls("decide") == [["b", "1", False]]
+    assert it.calls("close") == [["c"], ["a", False]] and it.calls("decide") == [["b", "1", False]]
 
 
 def test_the_question_under_a_danger_gets_the_keys_back(page):

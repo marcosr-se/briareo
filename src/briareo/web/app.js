@@ -143,7 +143,7 @@ function minimize(agent, minimized) {
   $(minimized ? "minimized" : "agents").append(row);
   side.textContent = minimized ? "×" : "−";
   side.onclick = () => {
-    if (minimized) call("close", id); else putAway(id);
+    if (minimized) call("close", id, false); else putAway(id);  // it was already put aside, so it does not go to the closed ones
   };
   label(agent);
 }
@@ -512,23 +512,20 @@ function renderUsage() {
 setInterval(renderUsage, 30000);
 
 // What is closed, now or in earlier runs. Each one is opened by the number Briareo gave it.
-// A few are in sight. When the list grows it folds into one line, until you open it.
-const SHORT = 3;
+// They are folded into one line, until you open it.
 let unfolded = false;
 const FIRST = [$("empty-title").textContent, $("empty-text").textContent];
 function renderOffers(offers) {
   [$("empty-title").textContent, $("empty-text").textContent] = offers.length
-    ? ["Welcome back", "What you closed is at the bottom left. Click it to go on, or start something new."] : FIRST;
-  const long = offers.length > SHORT;
-  if (!long) unfolded = false;
+    ? ["Welcome back", "What you closed is at the bottom left, under Closed. Go on with it, or start something new."] : FIRST;
+  if (!offers.length) unfolded = false;
   const title = $("offers-title");
   $("offers").hidden = !offers.length;
-  title.textContent = long ? `Closed (${offers.length})` : "Closed";
-  title.disabled = !long;
-  if (long) title.setAttribute("aria-expanded", unfolded); else title.removeAttribute("aria-expanded");
+  title.textContent = `Closed (${offers.length})`;
+  title.setAttribute("aria-expanded", unfolded);
   title.onclick = () => { unfolded = !unfolded; renderOffers(offers); };
-  $("offers-list").hidden = long && !unfolded;
-  $("resume-all").hidden = offers.length < 2;
+  $("offers-list").hidden = $("dismiss").hidden = !unfolded;
+  $("resume-all").hidden = !unfolded || offers.length < 2;
   $("resume-all").onclick = async () => { for (const { id } of offers) await resume(id); };
   // The last one you closed goes first.
   $("offers-list").replaceChildren(...offers.toReversed().map(({ id, name, provider, folder, copy, talk, available }) => {

@@ -341,8 +341,8 @@ class Api:
     def reopen(self, agent_id: str) -> None:
         self._hub.reopen(agent_id)
 
-    def close(self, agent_id: str) -> None:
-        self._hub.close(agent_id)
+    def close(self, agent_id: str, keep: bool = True) -> None:
+        self._hub.close(agent_id, keep is not False)
 
 
 def _end(api: Api) -> None:

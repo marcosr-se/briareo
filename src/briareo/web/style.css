@@ -25,7 +25,7 @@ body.danger #logo .alert { display: block; }
 h1 { font: 700 20px var(--mono); color: var(--green); }
 #summary { color: var(--muted); font-size: 13px; }
 body.danger #summary { color: var(--amber); }
-#offers { flex: none; display: flex; flex-direction: column; max-height: 40%; margin-top: 10px; padding: 8px 4px 0 12px; border-top: 1px solid var(--line); font-size: 13px; }
+#offers { flex: none; display: flex; flex-direction: column; max-height: 40%; margin-top: 6px; padding: 4px 4px 0 12px; border-top: 1px solid var(--line); font-size: 13px; }
 #offers button { border: 0; color: var(--muted); }
 #offers > div { flex: none; display: flex; align-items: center; }
 #offers > div button { padding: 3px 8px; font-size: 12.5px; }
@@ -82,17 +82,19 @@ nav .risky small::before { content: "\26A0\FE0E  "; color: var(--amber); }
 nav .asking small { color: var(--text); }
 nav .finished small { color: var(--green); }
 nav .waiting small, nav .unwatched small { color: var(--amber); }
-#usage { margin: 10px 0 6px; padding: 14px 12px 4px; border-top: 1px solid var(--line); font-size: 13px; }
-#usage h3 { font-size: 12.5px; font-weight: 500; color: var(--muted); margin-bottom: 8px; }
-#usage-spent { display: grid; grid-template-columns: 1fr auto; row-gap: 6px; margin: 0 0 8px; }
+#usage { margin: 6px 0 2px; padding: 8px 12px 0; border-top: 1px solid var(--line); font-size: 12px; }
+#usage h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 4px; }
+#usage-spent { display: grid; grid-template-columns: 1fr auto; row-gap: 2px; margin: 0 0 6px; }
 #usage-spent[hidden] { display: none; }
 #usage-spent dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
-#usage p { color: var(--muted); font-size: 12.5px; padding-bottom: 8px; }
-.meter { display: grid; grid-template-columns: 1fr auto; row-gap: 5px; margin-bottom: 13px; }
+#usage p { color: var(--muted); font-size: 12px; padding-bottom: 6px; }
+.meter { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; row-gap: 3px; align-items: baseline; margin-bottom: 7px; }
 .meter b { font-weight: 600; font-variant-numeric: tabular-nums; }
-.meter progress, .meter small { grid-column: 1 / -1; }
-.meter small { color: var(--muted); font-size: 12px; }
-.meter progress, #update progress { appearance: none; -webkit-appearance: none; width: 100%; height: 6px; border: 0; }
+.meter progress { grid-area: 2 / 1 / 3 / -1; }
+.meter span { grid-area: 1 / 1; }
+.meter b { grid-area: 1 / 3; }
+.meter small { grid-area: 1 / 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11.5px; }
+.meter progress, #update progress { appearance: none; -webkit-appearance: none; width: 100%; height: 4px; border: 0; }
 .meter progress::-webkit-progress-bar, #update progress::-webkit-progress-bar { background: var(--line); border-radius: 3px; }
 .meter progress::-webkit-progress-value, #update progress::-webkit-progress-value { background: var(--green); border-radius: 3px; }
 .meter.high b { color: var(--amber); }
@@ -100,7 +102,7 @@ nav .waiting small, nav .unwatched small { color: var(--amber); }
 #foot { display: grid; grid-template-columns: auto auto; justify-content: space-between; column-gap: 4px; }
 #foot button { justify-self: start; }
 #settings { grid-area: 1 / 2; }
-#foot button { border: 0; color: var(--muted); padding: 9px 12px; white-space: nowrap; }
+#foot button { border: 0; color: var(--muted); padding: 4px 8px; font-size: 12.5px; white-space: nowrap; }
 #foot button:hover { color: var(--text); }
 #new { flex: 1; text-align: left; }
 #terminal { flex: 1 0 100%; text-align: left; }
@@ -294,7 +296,7 @@ body.danger #choice, body.danger #picker, body.danger #send, body.danger #option
 #log span { overflow: hidden; text-overflow: ellipsis; }
 #log .why { grid-column: 2; white-space: normal; font-family: -apple-system, "Segoe UI", sans-serif; color: var(--amber); }
 .xterm-viewport { background: transparent !important; }
-@media (max-width: 860px) { aside { width: 208px; } #logo { width: 48px; height: 48px; } #foot button { padding: 9px 8px; } }
+@media (max-width: 860px) { aside { width: 208px; } #logo { width: 48px; height: 48px; } #foot button { padding: 4px 6px; } }
 @media (max-height: 560px) {
   #activity, #quiet-note, #usage h3 { display: none; }
   header { padding-bottom: 10px; }
