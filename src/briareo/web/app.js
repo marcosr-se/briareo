@@ -774,6 +774,7 @@ const handlers = {
   added: ({ agent }) => add(agent),
   agent: ({ agent }) => update(agent),
   removed: ({ id }) => remove(id),
+  show: ({ id }) => { if (agents.has(id)) show(id); },
   activity: log,
   yours: renderYours,
 };

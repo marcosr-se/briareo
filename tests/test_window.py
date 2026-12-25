@@ -330,3 +330,50 @@ def test_a_version_that_did_not_work_is_told_the_next_time(tmp_path, monkeypatch
     api = window.Api([])
     assert api.snapshot()["update"]["stage"] == "problem" and "9.8.7" in api.snapshot()["update"]["text"]
     api._hub.close_all()
+
+
+def test_a_notification_says_which_agent_it_is_about(noted_api, monkeypatch):
+    api, _ = noted_api
+    told = []
+    monkeypatch.setattr(window, "notify", lambda title, message, agent="": told.append(agent))
+    api._alarm(1, NEW | {"of": "one"})
+    api._waiting("a", ASKING, "two")
+    assert told == ["one", "two"]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has them")
+def test_from_its_code_notifications_go_out_another_way(sent):
+    from briareo import notices
+    assert notices.send("a", "b") is False and sent == []
+    notices.listen(lambda agent: None)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has them")
+@pytest.mark.parametrize("said, asked, shown, taken", [("unknown", 1, 0, False), ("yes", 0, 1, True), ("no", 0, 0, True)])
+def test_your_answer_to_the_notifications_counts(monkeypatch, said, asked, shown, taken):
+    import UserNotifications as system
+    from briareo import notices
+    status = {"unknown": system.UNAuthorizationStatusNotDetermined, "yes": system.UNAuthorizationStatusAuthorized, "no": system.UNAuthorizationStatusDenied}[said]
+    asks, requests = [], []
+    center = SimpleNamespace(
+        getNotificationSettingsWithCompletionHandler_=lambda answer: answer(SimpleNamespace(authorizationStatus=lambda: status)),
+        requestAuthorizationWithOptions_completionHandler_=lambda options, answer: asks.append(options),
+        addNotificationRequest_withCompletionHandler_=lambda request, answer: requests.append(request))
+    monkeypatch.setattr(notices, "_center", lambda: center)
+    monkeypatch.setattr(notices, "_seen", {"yes": False, "no": False})
+    assert notices.send("title", "why", "an id") is taken
+    assert (len(asks), len(requests)) == (asked, shown)
+    if requests:
+        content = requests[0].content()
+        assert (content.title(), content.body(), content.userInfo()["agent"]) == ("title", "why", "an id")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has them")
+def test_clicking_a_notification_says_its_agent():
+    from briareo import notices
+    listener, clicked, done = notices._listener().alloc().init(), [], []
+    listener.clicked = clicked.append
+    content = SimpleNamespace(userInfo=lambda: {"agent": "an id"})
+    response = SimpleNamespace(notification=lambda: SimpleNamespace(request=lambda: SimpleNamespace(content=lambda: content)))
+    type(listener).userNotificationCenter_didReceiveNotificationResponse_withCompletionHandler_.callable(listener, None, response, lambda: done.append(1))
+    assert clicked == ["an id"] and done == [1]

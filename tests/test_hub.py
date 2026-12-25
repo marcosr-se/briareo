@@ -768,7 +768,7 @@ def calls(hub, monkeypatch):
     """The reasons why agents have called you, without the wait before each call."""
     monkeypatch.setattr(hub_module, "CALL_DELAY", 0)
     calls = []
-    hub.on_waiting = lambda agent, reason: calls.append(reason)
+    hub.on_waiting = lambda agent, reason, id: calls.append(reason)
     return calls
 
 
@@ -972,7 +972,7 @@ def test_a_danger_goes_before_whatever_else_waits(hub, tmp_path, calls):
 
 
 def test_a_call_that_fails_does_not_blind_briareo(hub, tmp_path, calls):
-    def fail(agent, reason):
+    def fail(agent, reason, id):
         calls.append(reason)
         raise OSError
     hub.on_waiting = fail
@@ -2095,3 +2095,11 @@ def test_who_cannot_ask_by_itself_goes_on_waiting(hub, tmp_path, gone):
     others = [tell(hub, hub.add(tmp_path, provider=one), tool("rm -rf ~", "1")) for one in (find("codex"), find("opencode"))]
     time.sleep(1)
     assert [one.said for one in (skill, *others)] == [None] * 3
+
+
+def test_only_an_agent_that_is_there_comes_to_the_front(hub, tmp_path):
+    agent = hub.add(tmp_path)
+    page = hub.snapshot()["page"]
+    hub.show("no such agent")
+    hub.show(agent.id)
+    assert [one["id"] for one in drain(hub, page) if one["kind"] == "show"] == [agent.id]

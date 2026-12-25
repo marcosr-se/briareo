@@ -10,7 +10,7 @@ It is for people who use coding agents in the terminal and want to have more tha
 
 - **See them all at once.** Up to four agents in sight, each in its own folder, and a list that says who is working, who has finished and who needs you.
 - **It stops dangerous commands.** When an agent it watches wants to run something like `rm -rf ~` or `curl … | bash`, the agent waits and Briareo shows you the whole command until you press **Reject** or **Allow**.
-- **Do something else meanwhile.** You get a notification when an agent that it watches needs you or has finished.
+- **Do something else meanwhile.** You get a notification when an agent that it watches needs you or has finished. On a Mac, click it to go to that agent; macOS asks you the first time whether Briareo can send them.
 - **Any agent.** Briareo watches Claude Code, OpenCode and Codex. Any other opens too, always marked as **not watched**, because Briareo can't see or stop what it does.
 - **Private.** Briareo has no server and no account, and what it keeps stays on your computer. The only thing it asks the internet for is a newer version of itself, and you can turn that off. Each agent still talks to its own maker, as always.
 

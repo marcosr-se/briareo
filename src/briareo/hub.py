@@ -247,7 +247,7 @@ class Hub:
 
     def __init__(self, log_dir: Path, command: list[str] | None = None,
                  on_alarm: Callable[[int, dict | None], None] = lambda pending, new: None,
-                 on_waiting: Callable[[str, str], None] = lambda agent, reason: None,
+                 on_waiting: Callable[[str, str, str], None] = lambda agent, reason, id: None,
                  on_usage: Callable[[str, int, float], None] = lambda limit, level, resets: None,
                  on_busy: Callable[[bool], None] = lambda busy: None) -> None:
         self.log_dir, self.command = log_dir, command
@@ -868,6 +868,12 @@ class Hub:
                 process.wait_closed()
         self._listener.close()
 
+    def show(self, agent_id: str) -> None:
+        """Bring an agent to the front of the window, if it is still there."""
+        with self._lock:
+            if agent_id in self.agents:
+                self.send("show", id=agent_id)
+
     def pending(self) -> int:
         return sum(len(agent.dangers) for agent in self.agents.values())
 
@@ -895,7 +901,7 @@ class Hub:
         if agent.due is None or time.monotonic() < agent.due or self.pending():
             return
         agent.due, agent.called[agent.reason] = None, time.monotonic()
-        self.on_waiting(agent.name, agent.reason)
+        self.on_waiting(agent.name, agent.reason, agent.id)
 
     def _settle(self, agent: Agent, state: str) -> None:
         """Set the state, unless something still needs an answer. A danger goes first."""
@@ -1201,7 +1207,7 @@ class Hub:
         new, subagent, name = None, event.get("subagent", ""), event.get("event")
         if name == "PreToolUse" and (reason := critical_reason(event)):
             # Before anything else, so that nothing can get in its way.
-            new = {"id": question.id, "call": event.get("id", ""), "agent": agent.name, "subagent": subagent,
+            new = {"id": question.id, "call": event.get("id", ""), "of": agent.id, "agent": agent.name, "subagent": subagent,
                    "detail": event["detail"], "why": reason, "since": time.monotonic(), **self._shown(agent, event)}
             agent.dangers[question.id], agent.questions[question.id] = new, question
         if name == "UserPromptSubmit":

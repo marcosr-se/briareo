@@ -113,6 +113,7 @@ If two copies of Briareo are open, only the first one uses `state.json`. The sec
 
 | File | What it does |
 |---|---|
+| `notices.py` | The notifications of the app on a Mac |
 | `presence.py` | Whether the screen is locked or off |
 | `window.py`, `web/` | The window, the Dock icon and the notifications, with pywebview and xterm.js |
 | `hub.py` | Starts the agents, hears what they do and passes on your answers |

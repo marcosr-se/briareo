@@ -239,6 +239,15 @@ def test_minimizing_does_not_close(page):
     assert it.calls("close") == [["api"]]
 
 
+def test_the_agent_of_a_notification_comes_to_the_front(page):
+    it = page(info("api"), info("web"))
+    it.click("#agents .side")
+    it.receive("show", id="gone")
+    assert it.text("#minimized b") == "api"
+    it.receive("show", id="api")
+    assert it.js("active") == "api" and not it.js("agents.get('api').minimized")
+
+
 def test_an_error_offers_to_open_it_again(page):
     it = page(info("api", state="exited", notice={"title": "Ended.", "text": "Why.", "button": "Open again"}))
     assert it.js("document.body.innerText.includes('Ended. Why. Open again')")

@@ -16,7 +16,7 @@ from pathlib import Path
 import webview
 from webview.dom import _dnd_state as dropped_files
 
-from . import VERSION, install
+from . import VERSION, install, notices
 from .agents import WATCHED
 from .awake import Awake
 from .events import ASKING, FAILED, FINISHED
@@ -72,13 +72,18 @@ def answer_to(api: Api, code: str) -> Callable[[object, object, object], object]
     return call
 
 
-def notify(title: str, message: str) -> None:
-    """A system notification. The texts travel as arguments, never as code."""
-    if sys.platform == "win32":
-        native.notify(*(re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text) for text in (title, message)))
-        return
-    script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+def notify(title: str, message: str, agent: str = "") -> None:
+    """A system notification, about an agent if it says its id. The texts travel as arguments, never as code."""
     texts = [re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text) for text in (title, message)]
+    if sys.platform == "win32":
+        native.notify(*texts)
+        return
+    try:
+        if sys.platform == "darwin" and notices.send(*texts, agent):
+            return
+    except Exception:
+        pass  # better with the icon of another app than not at all
+    script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
     # Everything after "--" is an argument, even if it looks like an option.
     subprocess.Popen(["/usr/bin/osascript", "-e", script, "--", *texts], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -149,9 +154,9 @@ class Api:
     def _alarm(self, pending: int, new: dict | None) -> None:
         self._dock.show(pending > 0)
         if new:
-            self._interrupt(f"{new['agent'][:MAX_NAME]} wants to run something dangerous", new["why"], self._dock.bounce)
+            self._interrupt(f"{new['agent'][:MAX_NAME]} wants to run something dangerous", new["why"], self._dock.bounce, new.get("of", ""))
 
-    def _waiting(self, agent: str, reason: str) -> None:
+    def _waiting(self, agent: str, reason: str, id: str = "") -> None:
         """An agent waits for you, with no danger in it. The Dock icon only changes for dangers.
 
         If it asks you something it is stopped, so the icon jumps once. If it has finished
@@ -159,14 +164,14 @@ class Api:
         """
         title, message = WAITS[reason]
         jump = (lambda: self._dock.bounce(once=True)) if reason == ASKING else (lambda: None)
-        self._interrupt(title.format(agent[:MAX_NAME]), message, jump)
+        self._interrupt(title.format(agent[:MAX_NAME]), message, jump, id)
 
     def _usage(self, limit: str, level: int, resets: float) -> None:
         when = time.strftime("%H:%M" if resets - time.time() < 20 * 3600 else "%A, %H:%M", time.localtime(resets))
         what = {"session": "this session", "week": "this week"}[limit]
         self._interrupt(f"Claude: {level}% of {what} used", f"It resets at {when}." if limit == "session" else f"It resets {when}.", lambda: None)
 
-    def _interrupt(self, title: str, message: str, jump: Callable[[], None]) -> None:
+    def _interrupt(self, title: str, message: str, jump: Callable[[], None], agent: str = "") -> None:
         """Call you from whatever you are doing. Everything that does so must go through here.
 
         Quiet stops it here and nowhere else: the icon and the window show the warning anyway.
@@ -175,7 +180,12 @@ class Api:
         if self._hub.quiet:
             return
         jump()
-        notify(title, message)
+        notify(title, message, agent)
+
+    def _clicked(self, agent: str) -> None:
+        """You have clicked a notification: the window comes back, with its agent in front."""
+        threading.Thread(target=self._window.show, daemon=True).start()  # it waits for the thread that is calling
+        self._hub.show(agent)
 
     def _count(self) -> None:
         # Ask before quitting only if that would stop an agent.
@@ -551,6 +561,8 @@ def run(folders: list[Path], after_start=None) -> None:
     _kept_page["lost"] = lambda: _lost(api)
     window.events.shown += lambda: (_dress(window), _outlive_the_window(window), api._dock.show(False))
     window.events.closed += api._hub.close_all
+    if sys.platform == "darwin":
+        window.events.shown += lambda: notices.listen(api._clicked)
     if getattr(sys, "frozen", False):  # whoever runs it from its code already has a way to know
         api._updates.start()
     icon = {"icon": str(WEB / "briareo.ico")} if sys.platform == "win32" else {}

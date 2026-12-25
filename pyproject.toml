@@ -10,6 +10,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "pyobjc-framework-usernotifications>=11 ; sys_platform == 'darwin'",
     "pywebview>=6.2.1",
 ]
 
