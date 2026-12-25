@@ -29,6 +29,7 @@ from .listener import Listener, Question
 from .logs import delete_all, make_private, size, tidy
 from .mailbox import MOST_LINES, Mailbox, Output
 from .names import clean, readable, unique, visible
+from .presence import away
 from .rules import redact
 from .saved import MAX_CONVERSATIONS, MOST_PLACES, Conversation, Saved, is_layout, is_setting
 from .titles import Titles
@@ -58,6 +59,9 @@ ANSWER_KEYS = frozenset({"\r", "\x1b", "\x03", *"123456789"})
 # and to how many times in some seconds it can call you about dangerous commands.
 MOST_DANGERS, MOST_CALLS = 20, 500
 MOST_ALARMS, ALARMS_PERIOD = 5, 10
+# Seconds that a dangerous command waits here with the screen locked or off, if its agent can then
+# ask by itself, which may reach your phone. And between looks at the screen.
+AWAY_TIME, AWAY_PAUSE = 60, 3
 TICK = 0.15
 # A program that prints too much each time it repaints must not be asked for ever.
 MOST_REPAINTS, REPAINTS_PERIOD = 3, 60
@@ -254,6 +258,8 @@ class Hub:
         self._recent: dict[str, deque[dict]] = {}  # the last lines of the activity of each agent
         self._lock = threading.RLock()
         self._env: dict[str, str] | None = None
+        self._gone: float | None = None  # since when you are not there, if a dangerous command waits
+        self._looked_at = float("-inf")  # the screen
         self._looking = False  # for an agent that you may have just installed
         self._preparing = threading.Lock()  # to look at the shell and at the program one agent at a time
         self._asking_shell = threading.Lock()  # opening a folder needs the shell too, but not the program
@@ -1085,9 +1091,30 @@ class Hub:
             except OSError:
                 pass  # it will be said again
 
+    def _hand_back(self) -> None:
+        """If you are not there, let the agents that can ask by themselves do it."""
+        now = time.monotonic()
+        if now - self._looked_at < AWAY_PAUSE:
+            return
+        self._looked_at = now
+        if not self.pending() or not away():
+            self._gone = None
+            return
+        self._gone = self._gone or now
+        with self._lock:
+            for agent in self.agents.values():
+                for id, danger in agent.dangers.items():
+                    # What has no call comes from a skill, and nobody would ask about it.
+                    if agent.provider.asks_too and danger["call"] and now - max(self._gone, danger["since"]) >= AWAY_TIME:
+                        agent.questions[id].leave()
+
     def _tick(self) -> None:
         """What depends on the time and not on an event."""
         while True:
+            try:
+                self._hand_back()
+            except Exception:
+                pass  # it waits a little longer
             with self._lock:
                 for agent in self.agents.values():
                     if (agent.state == STARTING and agent.launched is not None
@@ -1175,7 +1202,7 @@ class Hub:
         if name == "PreToolUse" and (reason := critical_reason(event)):
             # Before anything else, so that nothing can get in its way.
             new = {"id": question.id, "call": event.get("id", ""), "agent": agent.name, "subagent": subagent,
-                   "detail": event["detail"], "why": reason, **self._shown(agent, event)}
+                   "detail": event["detail"], "why": reason, "since": time.monotonic(), **self._shown(agent, event)}
             agent.dangers[question.id], agent.questions[question.id] = new, question
         if name == "UserPromptSubmit":
             agent.turn = event.get("turn", "")

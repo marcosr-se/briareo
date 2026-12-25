@@ -11,12 +11,12 @@ import uuid
 import pytest
 
 from briareo import agents as agents_module, hub as hub_module, mailbox, processes
-from briareo.agents import claude as claude_module, named
+from briareo.agents import claude as claude_module, find, named
 from briareo.agents.claude import build_event
 from briareo.agents.terminal import FILES
 from briareo.channel import Refused
 from briareo.events import (
-    ASKING, EXITED, FAILED, FINISHED, IDLE, NOT_WATCHED, STARTING, WAITING, WORKING,
+    ASKING, EXITED, FAILED, FINISHED, IDLE, NOT_WATCHED, STARTING, UNANSWERED, WAITING, WORKING,
 )
 from briareo.hub import Hub
 from briareo.saved import Conversation, Saved
@@ -2048,3 +2048,50 @@ def test_your_rules_are_added_and_removed(hub):
     assert "room" in hub.add_rule("one more")
     hub.remove_rule("git push")
     assert len(hub.snapshot()["yours"]) == 49 and "git push" not in hub.snapshot()["yours"]
+
+
+@pytest.fixture
+def gone(monkeypatch):
+    """Whether the screen is off, and what happens at once instead of in a minute."""
+    seen = {"away": False}
+    monkeypatch.setattr(hub_module, "away", lambda: seen["away"])
+    monkeypatch.setattr(hub_module, "AWAY_PAUSE", 0)
+    monkeypatch.setattr(hub_module, "AWAY_TIME", 0.4)
+    monkeypatch.setattr(Asker, "leave", lambda self: setattr(self, "said", "later"), raising=False)
+    return seen
+
+
+def test_with_the_screen_off_claude_asks_by_itself(hub, tmp_path, gone):
+    agent = hub.add(tmp_path)
+    asker = tell(hub, agent, tool("rm -rf ~", "1"))
+    time.sleep(0.8)
+    assert asker.said is None  # you are there
+    gone["away"] = True
+    time.sleep(0.2)
+    assert asker.said is None
+    until(lambda: asker.said == "later")
+    leaves(hub, agent, asker, {"event": UNANSWERED})
+    assert not agent.dangers and agent.state == ASKING
+    late = tell(hub, agent, tool("rm -rf ~", "2"))  # with the screen off for long, it waits the same
+    time.sleep(0.2)
+    assert late.said is None
+    until(lambda: late.said == "later")
+
+
+def test_coming_back_starts_the_wait_again(hub, tmp_path, gone):
+    agent = hub.add(tmp_path)
+    asker = tell(hub, agent, tool("rm -rf ~", "1"))
+    for _ in range(4):
+        gone["away"] = True
+        time.sleep(0.25)
+        gone["away"] = False
+        time.sleep(0.2)
+    assert asker.said is None and agent.state == WAITING
+
+
+def test_who_cannot_ask_by_itself_goes_on_waiting(hub, tmp_path, gone):
+    gone["away"] = True
+    skill = tell(hub, hub.add(tmp_path), build_event({"hook_event_name": "PreSkillShellCommand", "tool_name": "Bash", "tool_input": {"command": "rm -rf ~"}}))
+    others = [tell(hub, hub.add(tmp_path, provider=one), tool("rm -rf ~", "1")) for one in (find("codex"), find("opencode"))]
+    time.sleep(1)
+    assert [one.said for one in (skill, *others)] == [None] * 3

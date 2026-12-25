@@ -42,7 +42,7 @@ class Question:
         self.safe: bool | None = None  # how the agent that is about to open has to do it
         self._loop, self._answer = loop, loop.create_future()
 
-    def answer(self, allow: bool) -> None:
+    def answer(self, allow: bool | None) -> None:
         """From any thread. Only the first one counts."""
         def give() -> None:
             if not self._answer.done():
@@ -51,6 +51,10 @@ class Question:
             self._loop.call_soon_threadsafe(give)
         except RuntimeError:
             pass  # Briareo is ending, and a connection that is cut is not a yes
+
+    def leave(self) -> None:
+        """You are not there to answer. Whoever asks does it in its own way, if it has one, and it is never a yes."""
+        self.answer(None)
 
 
 def _private(folder: str | Path) -> bool:
@@ -257,7 +261,11 @@ class Listener:
         try:
             await asyncio.wait({leaving, question._answer}, return_when=asyncio.FIRST_COMPLETED)
             if question._answer.done():
-                say(answer="allow" if question._answer.result() else "deny")
+                allow = question._answer.result()
+                say(answer="later" if allow is None else "allow" if allow else "deny")
+                if allow is None:  # it says that it gives up, as when it gets tired of waiting
+                    await asyncio.wait({leaving}, timeout=TALK_TIME)
+                    last = json.loads(leaving.result(), parse_constant=_no_number)["event"] if leaving.done() else None
             else:
                 last = json.loads(leaving.result(), parse_constant=_no_number)["event"]
         finally:

@@ -155,7 +155,7 @@ class Line:
         return os.getppid() != 1
 
     def answer(self, timeout: float) -> str:
-        """Returns "allow" or "deny", or "" when you have not answered in time."""
+        """Returns "allow" or "deny", or "" when you have not answered in time or are not there."""
         deadline = time.monotonic() + timeout
         while (left := deadline - time.monotonic()) > 0 and self._waited_for():
             try:
@@ -164,6 +164,8 @@ class Line:
                 said = self._listen(time.monotonic() + PATIENCE).get("answer")
             except (OSError, ValueError):
                 said = None
+            if said == "later":
+                return ""
             if said not in ("allow", "deny"):
                 raise Refused("Briareo ended without an answer.")
             return said

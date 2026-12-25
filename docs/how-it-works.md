@@ -23,7 +23,7 @@ What runs inside an agent can still send false events about that agent, but they
 
 - The hooks are passed with `claude --settings`.
 - Claude Code only runs them once you trust the folder. If no event arrives within 30 seconds, the agent is shown as **not watched** until one does.
-- If you don't answer a warning within nine minutes, Claude Code's own permission prompt takes over. A command that a skill runs while it loads has no such prompt, so it does not run.
+- If you don't answer a warning within nine minutes, Claude Code's own permission prompt takes over. With the screen locked or off that is after one minute, because with Remote Control its prompt can reach your phone and Briareo's card can't. It is Briareo who looks at the screen, and what it says to the hook is never a yes. A command that a skill runs while it loads has no such prompt, so it does not run.
 - The usage figures and the effort come from its status line. The figures refresh with each agent's replies, so what you use outside Briareo shows after the next one. Briareo never reads your credentials.
 
 ### OpenCode
@@ -113,6 +113,7 @@ If two copies of Briareo are open, only the first one uses `state.json`. The sec
 
 | File | What it does |
 |---|---|
+| `presence.py` | Whether the screen is locked or off |
 | `window.py`, `web/` | The window, the Dock icon and the notifications, with pywebview and xterm.js |
 | `hub.py` | Starts the agents, hears what they do and passes on your answers |
 | `channel.py`, `listener.py` | The two ends of the way between an agent and Briareo, where each one checks who is at the other |

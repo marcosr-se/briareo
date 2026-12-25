@@ -86,6 +86,8 @@ class Provider:
     # What it tells of its usage: "plan", how much of a subscription is used, "conversation",
     # what the one it is in has spent, or nothing.
     usage = ""
+    # Whether it can ask you by itself when Briareo gives up on your answer.
+    asks_too = False
 
     def problem(self, env: dict[str, str]) -> str | None:
         """Why it cannot start, or None if it can."""

@@ -15,6 +15,7 @@ import pytest
 from briareo import channel, processes
 from briareo.channel import PATIENCE, Line, Refused, address_of
 from briareo.events import NOT_WATCHED, WAITING, own_command
+from briareo import hub as hub_module
 from briareo.hub import Hub
 from briareo.listener import MOST_BYTES, Listener
 
@@ -108,6 +109,24 @@ def test_your_answer_reaches_who_asked(agent, allow, answer):
     assert decision(said()) == answer
     log = [json.loads(line) for line in agent.agent.log.read_text().splitlines()]
     assert [event["detail"] for event in log] == ["ls", "rm -rf ~"] and os.stat(agent.agent.log).st_mode & 0o777 == 0o600
+
+
+def test_if_you_are_not_there_the_hook_leaves_it_to_claude_code(agent):
+    said = agent.hook()
+    id = agent.danger()
+    with agent.hub._lock:
+        agent.agent.questions[id].leave()
+    agent.hub.decide(agent.agent.id, id, True)  # too late, and it is not a yes
+    assert decision(said()) == "ask"
+
+
+def test_what_waits_with_the_screen_off_is_asked_in_the_terminal(agent, monkeypatch):
+    monkeypatch.setattr(hub_module, "away", lambda: True)
+    monkeypatch.setattr(hub_module, "AWAY_TIME", 0.2)
+    monkeypatch.setattr(hub_module, "AWAY_PAUSE", 0)
+    assert decision(agent.hook()()) == "ask"
+    until(lambda: not agent.agent.dangers)
+    assert list(agent.agent.asked) == ["1"] and '"Unanswered"' in agent.agent.log.read_text()
 
 
 def test_without_an_answer_nothing_is_approved(agent):

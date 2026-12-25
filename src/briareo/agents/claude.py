@@ -257,6 +257,7 @@ class ClaudeCode(Provider):
     watched = True
     copies = (".claude", "worktrees")
     usage = "plan"
+    asks_too = True
     # What answers a permission in its prompt: Enter, or the number of an option.
     answers = frozenset({"\r", *"123456789"})
 

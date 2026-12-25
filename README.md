@@ -150,7 +150,7 @@ Other risky commands only get a warning, and so does a command that Briareo coul
 
 **Credentials.** The card shows them as they are, so that nothing in the command is hidden from you. The log hides the most recognisable ones, but it cannot catch them all.
 
-**If you don't answer** within nine minutes, a dangerous command is never approved for you. In OpenCode and Codex it does not run. In Claude Code, its own permission prompt takes over, or it does not run if it comes from a skill, because there is no prompt there.
+**If you don't answer** within nine minutes, a dangerous command is never approved for you. In OpenCode and Codex it does not run. In Claude Code, its own permission prompt takes over, after only one minute if the screen is locked or off so that it can reach your phone, or it does not run if it comes from a skill, because there is no prompt there.
 
 ## What it keeps
 
