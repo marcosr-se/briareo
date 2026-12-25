@@ -24,7 +24,7 @@ What runs inside an agent can still send false events about that agent, but they
 - The hooks are passed with `claude --settings`.
 - Claude Code only runs them once you trust the folder. If no event arrives within 30 seconds, the agent is shown as **not watched** until one does.
 - If you don't answer a warning within nine minutes, Claude Code's own permission prompt takes over. A command that a skill runs while it loads has no such prompt, so it does not run.
-- The usage figures come from its status line and refresh with each agent's replies. Briareo never reads your credentials.
+- The usage figures and the effort come from its status line. The figures refresh with each agent's replies, so what you use outside Briareo shows after the next one. Briareo never reads your credentials.
 
 ### OpenCode
 

@@ -304,6 +304,28 @@ def test_usage_is_in_the_snapshot(hub):
     again.close_all()
 
 
+def test_a_reset_of_the_usage_is_seen_and_not_undone_by_an_idle_agent(hub, tmp_path):
+    def say(agent, week):
+        tell(hub, agent, {"event": "Limits", "limits": {"seven_day": {"used_percentage": week, "resets_at": resets}}})
+        return hub.snapshot()["usage"]["week"]["used"]
+
+    resets = time.time() + 3600
+    works, idle = hub.add(tmp_path), hub.add(tmp_path)
+    assert [say(works, 90), say(idle, 94), say(works, 4), say(idle, 94), say(works, 5), say(idle, 6)] == [90, 94, 4, 4, 5, 6]
+
+
+def test_the_effort_is_that_of_each_agent_and_only_a_word(hub, tmp_path):
+    first, second = hub.add(tmp_path), hub.add(tmp_path)
+    for agent in (first, second):
+        agent.state = "idle"
+    for said, shown in (("low", "low"), ("max", "max"), ("<b>", "max"), ("", "")):
+        tell(hub, first, {"event": "Limits", "limits": {}, "effort": said})
+        assert (first.describe()["effort"], second.describe()["effort"]) == (shown, "")
+    tell(hub, first, {"event": "Limits", "effort": "high"})
+    first.state = "not watched"  # it may have changed since
+    assert first.describe()["effort"] == ""
+
+
 def test_a_reload_does_not_launch_again(hub, tmp_path):
     hub.command = ["sh", "-c", "echo x >> launches; exit 3"]
     agent = hub.add(tmp_path)

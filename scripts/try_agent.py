@@ -233,6 +233,16 @@ for tool, _ in COMMANDS:
 if AGENT is not CODEX:  # it does not say it
     until(lambda: agent.name == SUBJECT, "the name of the conversation")
     print("its name:", agent.name)
+if AGENT is CLAUDE:
+    def effort():
+        return agent.describe()["effort"]
+    until(effort, "its effort")
+    other = "low" if effort() != "low" else "high"
+    print("its effort:", effort(), "and then", other)
+    hub.write(agent.id, f"/effort {other}")
+    time.sleep(1)
+    hub.write(agent.id, "\r")
+    until(lambda: effort() == other, "the change of its effort")
 print("offered:", sorted(offered & {"Bash", "PowerShell", "shell", "bash"}))
 if TYPED:
     hub.write(agent.id, "/exit")

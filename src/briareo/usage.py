@@ -1,7 +1,8 @@
 """How much of the Claude subscription is used, as Claude Code reports it.
 
 Claude Code hands its status line the percentage used in the current 5-hour session
-and in the week. Briareo sets a status line for its agents that tells it those numbers.
+and in the week, and the effort it works with. Briareo sets a status line for its agents that
+tells it so.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ FURTHEST = 8 * 24 * 3600  # seconds until a reset that can be true
 SAME_RESET = 60  # seconds that two mentions of the same reset can differ
 LENGTH = {"session": 5 * 3600, "week": 7 * 24 * 3600}  # seconds from one reset to the next
 MARGIN = 3600
+RESET_DROP = 10  # points below a warning that only a reset explains
 MAX_SIZE = 100_000  # bytes of the file
 STATUS_PATIENCE = 1  # seconds. The next status line will say it again
 
@@ -50,15 +52,9 @@ def read_usage(path: Path) -> dict:
             if isinstance(data.get(name), dict) and all(is_number(data[name].get(key)) for key in ("used", "resets"))}
 
 
-def merge(saved: dict, limits: dict, now: float) -> dict:
-    """Keep the most recent figure for each window.
-
-    Every agent only knows the usage as of its own last reply. Usage never goes down
-    within a window, so the higher figure is the newer one, unless the window is new. What an
-    agent runs could also send a figure, so one that cannot be true is left out: it would hide
-    the true ones until its reset.
-    """
-    result = dict(saved)
+def told(limits: dict, now: float) -> dict:
+    """The figures that an agent gives, without those that cannot be true. What it runs could also send them."""
+    result = {}
     for key, name in WINDOWS.items():
         window = limits.get(key)
         if not isinstance(window, dict):
@@ -66,13 +62,30 @@ def merge(saved: dict, limits: dict, now: float) -> dict:
         used, resets = window.get("used_percentage"), window.get("resets_at")
         if type(used) not in (int, float) or type(resets) not in (int, float):
             continue
-        if not 0 <= used <= 1000 or not 0 <= resets <= now + LENGTH[name] + MARGIN:
-            continue
-        old = saved.get(name)
-        if old and (resets < old["resets"] - SAME_RESET or (resets <= old["resets"] + SAME_RESET and used <= old["used"])):
-            continue
-        result[name] = {"used": used, "resets": resets}
+        if 0 <= used <= 1000 and 0 <= resets <= now + LENGTH[name] + MARGIN:
+            result[name] = {"used": used, "resets": resets}
     return result
+
+
+def merge(saved: dict, figures: dict, before: dict, now: float) -> dict:
+    """Keep the most recent figure for each window.
+
+    Every agent only knows the usage as of its own last reply, and repeats it until the next one.
+    So what counts is a figure that differs from the one the same agent gave before. It can be
+    lower than the saved one: a limit can be reset before its time, and still end at the same hour.
+    """
+    result = dict(saved)
+    for name, window in figures.items():
+        old = saved.get(name)
+        if window == before.get(name) or old and window["resets"] <= now and window["resets"] < old["resets"]:
+            continue
+        result[name] = window
+    return result
+
+
+def still_warned(warned: dict[str, list[float]], usage: dict) -> dict[str, list[float]]:
+    """The warnings that you have had, without those of a limit that was reset before its time."""
+    return {name: pair for name, pair in warned.items() if name not in usage or usage[name]["used"] > pair[0] - RESET_DROP}
 
 
 def save(path: Path, usage: dict) -> None:
@@ -125,10 +138,11 @@ def own_status_line(raw: str) -> str:
 
 def status_main(address: str) -> None:
     raw = sys.stdin.read()
-    limits = json.loads(raw).get("rate_limits")
+    said = json.loads(raw)
+    limits, effort = said.get("rate_limits"), said.get("effort")
+    level = effort.get("level") if isinstance(effort, dict) else ""
     print(own_status_line(raw), end="", flush=True)
-    if limits:
-        try:
-            say(address, {"event": LIMITS, "limits": limits}, STATUS_PATIENCE)
-        except Refused:
-            pass
+    try:
+        say(address, {"event": LIMITS, "limits": limits or {}, "effort": str(level or "")[:20]}, STATUS_PATIENCE)
+    except Refused:
+        pass

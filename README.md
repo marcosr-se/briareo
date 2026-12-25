@@ -1,6 +1,6 @@
 <img src="assets/logo.svg" alt="A colossus with many arms watching three terminals" width="180">
 
-# Briareo
+# `>briareo_`
 
 A desktop app for macOS and Windows that runs several coding agents side by side, such as Claude Code, OpenCode and Codex, and stops their dangerous commands until you answer.
 
@@ -43,7 +43,7 @@ Download Briareo from [Releases](https://github.com/marcosr-se/briareo/releases)
 The downloads are built by GitHub from the code in this repository. If you have an account there, you can check yours with [GitHub's program](https://cli.github.com), signed in, and the name of your file, for example:
 
 ```sh
-gh attestation verify Briareo-v1.2.0-apple.zip --repo marcosr-se/briareo
+gh attestation verify Briareo-v1.2.1-apple.zip --repo marcosr-se/briareo
 ```
 
 You can also [build it yourself](#build-it-yourself).
@@ -68,7 +68,7 @@ You can also [build it yourself](#build-it-yourself).
 - **The card of a dangerous command** shows all of it, with the dangerous part marked and invisible characters written with their code. If it doesn't fit, **Allow** waits until you have scrolled to its end. If it is too long to be shown whole, you can only reject it. If you allow it, safe mode stays on, so it may still be stopped.
 - **Layout.** Drag the title of a panel onto another to swap them, or the space between them to change their size. With the keyboard, `⌘L` (`Ctrl+Shift+L` on Windows) and then `Tab` reach that space, and the arrows move it. **Reset layout** lets Briareo place them again, and **One** shows only the agent you are using. Briareo remembers how you left them, and an agent that you go back to returns to its place. Click the name of an agent, above its terminal, to change it.
 - **Your own rules.** In **Settings**, under **Always ask me before**, write some words, such as `git push` or `notes.md`. When an agent that is watched uses all of them in that order in the same command, or in the path or address that it gives to a tool, it stops and you are asked, as with a dangerous command. It counts from the next command on, in every project. They only add questions, and what an agent writes inside a file does not count.
-- **Names.** Claude Code and OpenCode give a title to each conversation, and the agent is called like that, with its folder next to it. The others have the name of their folder. Click the name at the top to choose another one, and it stays.
+- **Names.** Claude Code and OpenCode give a title to each conversation, and the agent is called like that, with its folder next to it. The others have the name of their folder. To choose another one, for an agent or a terminal, double-click it in the list or click it at the top. It stays until you leave it empty.
 - **Activity.** With only one agent in sight, a panel lists each tool call of the agent in front, if it is watched. Risky commands that don't stop have there a short explanation of why they are risky. Those of an agent that you are not looking at are marked with ⚠ in the list. With several in sight, the last one is said in the title of its panel: click it to see the activity.
 - **−** takes an agent out of the way while it goes on working. Click it at the bottom left to bring it back, or **×** there to close it.
 - **Files.** Drop them on a terminal and it writes where they are, as if you had typed it. Nothing is sent until you press Enter.
@@ -76,6 +76,7 @@ You can also [build it yourself](#build-it-yourself).
 - **Send to…** appears when you select text in a terminal, and takes it to another agent. You see all of it first. If Briareo doesn't watch that agent, or it is a Codex that isn't working, it leaves the text there and you press Enter. In programs that use the mouse, such as OpenCode, hold `⌥` to select (`Shift` on Windows).
 - **New terminal** opens your own shell. Briareo neither checks nor records what you do there. If you type the name of an agent, such as `claude`, that terminal becomes the agent until it ends, and it is watched if it can be.
 - **Usage.** For Claude Code, how much of your subscription is used in the 5-hour session and in the week, with a notification at 80% and at 95% that you can turn off in **Settings**. For OpenCode, the cost and the tokens of the conversation. Codex doesn't tell it.
+- **Effort.** Next to the name of a Claude Code agent, how hard its model thinks: low, medium, high… It changes as soon as you use `/effort`. The other agents don't tell it.
 - **Quiet** turns off sounds, bouncing and notifications. Dangerous commands still turn the icon and the window orange, and still wait for your answer.
 - **Sleep.** While a watched agent works, Briareo keeps the computer from sleeping by itself, only if it is plugged in. You can turn this off in **Settings**.
 
@@ -202,3 +203,7 @@ To report a security problem, follow [SECURITY.md](SECURITY.md). Please don't op
 [MIT](LICENSE). [xterm.js](https://xtermjs.org) is included under its own MIT license.
 
 In Greek mythology, Briareus was a giant with a hundred arms and fifty heads.
+
+---
+
+Made by [`>mr_`](https://github.com/marcosr-se)

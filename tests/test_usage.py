@@ -5,7 +5,7 @@ import pytest
 
 from briareo import usage
 from briareo.channel import Refused
-from briareo.usage import merge, read_usage, save, spent, status_main, to_warn
+from briareo.usage import merge, read_usage, save, spent, status_main, still_warned, to_warn, told
 
 
 def limits(session, resets, week=10):
@@ -13,17 +13,35 @@ def limits(session, resets, week=10):
             "seven_day": {"used_percentage": week, "resets_at": 600_000}}
 
 
+def merged(saved, limits, now, before={}):
+    return merge(saved, told(limits, now), before, now)
+
+
 def test_keeps_the_newest_figure():
-    saved = merge({}, limits(40, 10_000), 5000)
+    first = told(limits(40, 10_000), 5000)
+    saved = merge({}, first, {}, 5000)
     assert saved == {"session": {"used": 40, "resets": 10_000}, "week": {"used": 10, "resets": 600_000}}
+    assert merged(saved, limits(55, 10_001), 5000, first)["session"]["used"] == 55
     # An idle agent repeats an old figure.
-    assert merge(saved, limits(25, 10_000), 5000) == saved
-    assert merge(saved, limits(55, 10_001), 5000)["session"]["used"] == 55
+    newer = merged(saved, limits(55, 10_000), 5000)
+    assert merge(newer, first, first, 5000) == newer
     # A new session starts from zero, and the old one cannot come back.
-    fresh = merge(saved, limits(2, 25_000), 5000)
+    fresh = merged(saved, limits(2, 25_000), 11_000, first)
     assert fresh["session"]["used"] == 2
-    assert merge(fresh, limits(40, 10_000), 5000) == fresh
-    assert merge(saved, {}, 5000) == saved
+    assert merged(fresh, limits(40, 10_000), 11_000) == fresh
+    assert merged(saved, {}, 5000) == saved
+
+
+def test_a_limit_that_is_reset_before_its_time_goes_down():
+    first = told(limits(27, 10_000, week=94), 5000)
+    saved = merge({}, first, {}, 5000)
+    after = merged(saved, limits(29, 10_000, week=4), 5000, first)
+    assert after == {"session": {"used": 29, "resets": 10_000}, "week": {"used": 4, "resets": 600_000}}
+    assert merge(after, first, first, 5000) == after  # another agent that has not replied since
+    # And it can be warned about again.
+    warned = {"week": [80, 600_000], "session": [80, 10_000]}
+    assert still_warned(warned, after) == {}
+    assert still_warned(warned, {"week": {"used": 79, "resets": 600_000}}) == warned
 
 
 @pytest.mark.parametrize("wrong", [
@@ -31,8 +49,7 @@ def test_keeps_the_newest_figure():
     {"used_percentage": 3, "resets_at": float("inf")}, {"used_percentage": float("nan"), "resets_at": 10_000},
     {"used_percentage": 3, "resets_at": 5000 + 7 * 3600}])  # a session is five hours
 def test_a_figure_that_cannot_be_true_is_left_out(wrong):
-    saved = merge({}, limits(40, 10_000), 5000)
-    assert merge(saved, {"five_hour": wrong}, 5000) == saved
+    assert told({"five_hour": wrong}, 5000) == {}
 
 
 def test_what_is_kept_for_the_next_time_is_checked(tmp_path):
@@ -48,19 +65,19 @@ def test_what_is_kept_for_the_next_time_is_checked(tmp_path):
 
 @pytest.mark.parametrize("there", [True, False])
 def test_your_own_status_line_is_kept(tmp_path, monkeypatch, capsys, there):
-    told = []
+    heard = []
 
     def say(address, event, patience):
-        told.append((address, event))
+        heard.append((address, event))
         if not there:
             raise Refused
 
     (tmp_path / "settings.json").write_text(json.dumps({"statusLine": {"command": "echo mine"}}))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
     monkeypatch.setattr(usage, "say", say)
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"rate_limits": limits(34.5, 10_000)})))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"rate_limits": limits(34.5, 10_000), "effort": {"level": "max"}})))
     status_main("address")
-    assert told == [("address", {"event": "Limits", "limits": limits(34.5, 10_000)})]
+    assert heard == [("address", {"event": "Limits", "limits": limits(34.5, 10_000), "effort": "max"})]
     assert capsys.readouterr().out == "mine\n"
 
 
