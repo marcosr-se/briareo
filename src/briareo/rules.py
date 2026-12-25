@@ -197,6 +197,8 @@ _FIRST_DISK = re.compile(r"(?i)c:(?=[/\\]|$)|/(?:cygdrive/|mnt/)?c(?=/users/)" +
 _DISK = re.compile(r"(?i)[a-z]:(?=[/\\]|$)")
 _SAME_DISK = re.compile(r"/(?:system/volumes/data|private)(?=/)")
 _MAIN_FOLDER = re.compile(r"~/[^/]+|/(?!tmp$)[^/]+|/(?:usr|system|library|volumes|windows)/[^/]+|~/appdata/[^/]+")
+# Something in a folder for temporary things, written whole: neither all of it nor what is not known.
+_TEMPORARY = re.compile(r"/(?:tmp|var/folders/[^/]+/[^/]+/[^/]+)/[^/*?\[\x00-\x1f]+(?:/[^\x00-\x1f]*)?")
 _ABOVE = re.compile(r"\.\.(?:/\.\.)*+")
 _PROTECTED = re.compile(r"""
       (?P<shell_startup> ^(?:~/)?\.(?:zshrc|zshenv|zprofile|zlogin|zlogout|bashrc|bash_profile|bash_login|bash_logout|profile)$
@@ -234,7 +236,9 @@ _RUNS = re.compile(
 _MORE_WORDS = re.compile(r"\s*+,[^)\n]{0,400}")
 _BETWEEN_BACKTICKS = re.compile(r"`([^`\n]{1,2000}+)`")
 _GIVES_A_SHELL = re.compile(r"\bdup2\b|\bpty\.spawn\b|['\"](?:/bin/)?(?:ba|z)?sh['\"]")
-_DELETES = re.compile(r"\b(?:rmtree|rmSync|rmdirSync|removeSync|rm_rf|rm_r|rimraf|fs(?:p|\.promises)?\.rm|Deno\.remove)\b")
+_DELETES = re.compile(r"\b(?:rmtree|rmSync|rmdirSync|removeSync|rm_rf|rm_r|rimraf|fs(?:p|\.promises)?\.rm|Deno\.remove(?:Sync)?)\b")
+# The ones of Node and Deno only delete folders if they are told to be recursive, and here it is seen that they are not.
+_ONLY_A_FILE = re.compile(r"\s*\([^()]*,\s*\{[^{}()\[\\.]*\}\s*\)")
 _HOME_IN_CODE = re.compile(r"\b(?:Path\.home|homedir)\(\)|\bHOME\b|" + _TEXT)
 _WRITES = re.compile(r"[wW]rite|append|copy|rename|\.dump\(|,\s*(?:mode\s*=\s*)?['\"][wax]b?\+?['\"]|\bos\.replace\b|\bshutil\.move\b|symlink|urlretrieve|\bcpSync\b")
 # open("this") only reads it, and so does open("this", "r").
@@ -941,6 +945,10 @@ class _Reader:
                 return "\n".join(_operands(args))
             case "at" | "batch" if stdin:
                 self._may_run(stdin)
+            case "mktemp":
+                # Only you can use what it makes, and in a new place each time.
+                made = [arg for arg in _operands(args) if "XXX" in arg and "/" in arg]
+                return made[0] if made else "/tmp/mktemp"
             case "printf" if args:
                 values = iter([_unescaped_codes(arg) for arg in args[1:]] if "%b" in args[0] else args[1:])
                 return re.sub(r"%[-+0-9.]*[a-zA-Z]", lambda _: next(values, ""), _unescaped_codes(args[0])) + " ".join(values)
@@ -1216,13 +1224,15 @@ class _Reader:
                 self._write(literal["text"])
         for call in _DELETES.finditer(code):
             where = re.split(r"[;\n]", code[call.end():call.end() + 300], maxsplit=1)[0]
-            self._find("rm-rf")
+            only_a_file = re.match(r"rmSync|fs|Deno", call[0]) and "recursive" not in where and _ONLY_A_FILE.match(code, call.end())
+            if not only_a_file:
+                self._find("rm-rf")
             path = ""
             for found in _HOME_IN_CODE.finditer(where):
                 piece = "~" if not found["quote"] or found["text"] == "HOME" else _HOME_VARIABLE.sub("~", found["text"])
                 path = f"{path}/{piece}" if path and piece[:1] not in ("/", "~") else piece
             if path:
-                self._delete(path)
+                (self._write if only_a_file else self._delete)(path)
         unread = "unread" in self.found
         for call in _RUNS.finditer(code):
             if call["list"] is not None:
@@ -1259,7 +1269,7 @@ class _Reader:
             self.found.pop("unread", None)
 
     def _remove(self, targets: list[str], recursive: bool) -> None:
-        if recursive:
+        if recursive and not (targets and all(target[:1] == "/" and _TEMPORARY.fullmatch(self._place(target)) for target in targets)):
             self._find("rm-rf")
         for target in targets:
             self._write(target)
