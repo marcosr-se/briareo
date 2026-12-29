@@ -36,7 +36,7 @@ const answers = {
   dropped: async () => { calls.push(["dropped"]); return window.paths ?? ""; },
   add_rule: async (text) => { calls.push(["add_rule", text]); return text === "a" ? "Too short." : ""; },
   history: async () => 2_400_000,
-  stopped: async () => window.stopped ?? [],
+  stopped: async () => window.halted ?? [],
   mark_harmless: async (...args) => { calls.push(["mark_harmless", ...args]); return true; },
   delete_history: async () => { calls.push(["delete_history"]); return 0; },
   hand_over: async (...args) => { calls.push(["hand_over", ...args]); return window.refusal ?? ""; },
@@ -734,34 +734,40 @@ def test_the_wheel_moves_through_what_was_written(page):
     it.until(f"{at} > {last}")
 
 
-# Each agent has always something small to say.
+# Each agent has always something small to say. The long rests never end by themselves, because in a page
+# that is not in a window the clock goes as it wants.
 CHATTY = """void (() => {
-  window.trips = {};
-  const before = pywebview.api.call;
+  window.trips = {}; window.rests = { 33: 0, 250: 0 };
+  const [before, later] = [pywebview.api.call, window.setTimeout];
+  window.setTimeout = (then, time, ...more) => {
+    if (time in rests) rests[time] += 1;
+    return time === 250 ? 0 : later(then, time, ...more);
+  };
   pywebview.api.call = async (code, name, args) => {
     if (name !== "output") return before(code, name, args);
     trips[args[1]] = (trips[args[1]] ?? 0) + 1;
-    await new Promise((then) => setTimeout(then, 1));
     return btoa("x");
   };
 })()"""
 
 
-def test_what_you_do_not_see_is_drawn_less_often(page):
+def test_what_you_do_not_see_rests_longer_until_you_see_it(page):
     it = page()
     it.js(CHATTY)
     for id in ("a", "b"):
         it.receive("added", agent=info(id))
+    it.until("trips.a && trips.b && rests[33]")
+    assert it.js("rests[250]") == 0
     it.click("#one")
-    it.until("trips.a && trips.b")
-    it.js("void (trips = { a: 0, b: 0 })")
-    it.wait(2)
-    trips = it.js("trips")
-    assert 1 <= trips["a"] <= 12 and trips["a"] * 2 < trips["b"] <= 70
+    it.until("rests[250] === 1")
+    before = it.js("({ ...trips })")
+    it.until(f"trips.b > {before['b']}")
+    assert it.js("trips.a") == before["a"]
     assert it.js("agents.get('a').box.getBoundingClientRect().right") < 0  # so its terminal is not drawn
     assert it.js("agents.get('a').box.clientWidth") > 0
     it.js("void show('a')")
     assert it.js("agents.get('a').box.getBoundingClientRect().left") >= 0
+    it.until(f"trips.a > {before['a']}")
 
 
 def warned(page, command, **more):
@@ -814,7 +820,7 @@ def a_stop(id, command, answer, **more):
 
 def test_what_was_stopped_is_read_one_by_one(page):
     it = page(info("a"))
-    it.js(f"void (window.stopped = {json.dumps([a_stop('1', 'rm -rf ~', 'deny'), a_stop('2', 'rm -rf /', 'allow'), a_stop('3', '<b id=bad>x</b>', '')])})")
+    it.js(f"void (window.halted = {json.dumps([a_stop('1', 'rm -rf ~', 'deny'), a_stop('2', 'rm -rf /', 'allow'), a_stop('3', '<b id=bad>x</b>', '')])})")
     it.click("#settings")
     it.click("#history-see")
     it.until("!$('stopped').hidden")

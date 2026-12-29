@@ -842,7 +842,10 @@ $("stopped-harmless").onclick = async () => {
   const one = stops.find(({ id }) => id === chosen);
   const harmless = !one.harmless;
   try { if (await ask("mark_harmless", one.id, harmless)) one.harmless = harmless; } catch (error) { console.error("mark_harmless", error); }
-  if (!$("stopped").hidden) renderStopped();
+  if ($("stopped").hidden) return;
+  renderStopped();
+  // The list has been made again, so whoever was in it, or pressed with the mouse, would be left without the keys.
+  if (document.activeElement !== $("stopped-harmless")) $("stopped-list").querySelector("[aria-selected=true]")?.focus();
 };
 function openSettings(open) {
   $("options").hidden = !open;
