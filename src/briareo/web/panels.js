@@ -59,8 +59,9 @@ function place(fit = true) {
   $("terminals").classList.toggle("several", several);
   showActivity(several);
   const percent = (part) => `${part * 100}%`;
-  for (const [id, { box }] of agents) {
+  for (const [id, { box, wake }] of agents) {
     const at = ids.indexOf(id);
+    if (at >= 0 && !box.classList.contains("active")) wake?.();
     box.classList.toggle("active", at >= 0);
     box.classList.toggle("front", several && id === active);
     if (at < 0) continue;

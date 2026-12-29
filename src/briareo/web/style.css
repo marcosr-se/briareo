@@ -151,6 +151,8 @@ h2 { font-size: 19px; font-weight: 600; }
 #terminals { flex: 1; min-height: 0; position: relative; }
 .pane { position: absolute; inset: 0; display: flex; flex-direction: column; visibility: hidden; }
 .pane.active { visibility: visible; }
+/* Out of the window, because a terminal that is only hidden goes on drawing. It keeps its size. */
+.pane:not(.active) { transform: translateX(-300vw); }
 .screen { flex: 1; min-height: 0; margin: 4px 4px 6px 20px; overflow: hidden; }
 .head { display: none; }
 .several { margin: 0 10px 10px; }

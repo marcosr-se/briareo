@@ -1,6 +1,7 @@
 import threading
 import time
 
+from briareo import mailbox as mailbox_module
 from briareo.mailbox import MOST_LINES, MOST_OUTPUT, PIECE, PLAIN, Mailbox, Output
 
 
@@ -59,6 +60,21 @@ def test_output_that_fits_arrives_as_it_was():
     pieces = collect(output)
     assert b"".join(pieces) == data and max(map(len, pieces)) <= PIECE
     assert output.lost() == 0
+
+
+def test_what_is_drawn_in_several_writes_arrives_together(monkeypatch):
+    monkeypatch.setattr(mailbox_module, "GATHER", 0.5)
+    output = Output()
+    threading.Timer(0.1, output.put, [b"one "]).start()
+    threading.Timer(0.2, output.put, [b"two"]).start()
+    assert output.take(5) == b"one two"
+
+
+def test_a_whole_piece_does_not_wait_for_more(monkeypatch):
+    monkeypatch.setattr(mailbox_module, "GATHER", 60)
+    output = Output()
+    output.put(b"x" * (PIECE + 1))
+    assert len(output.take(5)) == PIECE
 
 
 def test_the_oldest_output_goes_and_the_rest_starts_clean():

@@ -732,6 +732,36 @@ def test_the_wheel_moves_through_what_was_written(page):
     it.until(f"{at} > {last}")
 
 
+# Each agent has always something small to say.
+CHATTY = """void (() => {
+  window.trips = {};
+  const before = pywebview.api.call;
+  pywebview.api.call = async (code, name, args) => {
+    if (name !== "output") return before(code, name, args);
+    trips[args[1]] = (trips[args[1]] ?? 0) + 1;
+    await new Promise((then) => setTimeout(then, 1));
+    return btoa("x");
+  };
+})()"""
+
+
+def test_what_you_do_not_see_is_drawn_less_often(page):
+    it = page()
+    it.js(CHATTY)
+    for id in ("a", "b"):
+        it.receive("added", agent=info(id))
+    it.click("#one")
+    it.until("trips.a && trips.b")
+    it.js("void (trips = { a: 0, b: 0 })")
+    it.wait(2)
+    trips = it.js("trips")
+    assert 1 <= trips["a"] <= 12 and trips["a"] * 2 < trips["b"] <= 70
+    assert it.js("agents.get('a').box.getBoundingClientRect().right") < 0  # so its terminal is not drawn
+    assert it.js("agents.get('a').box.clientWidth") > 0
+    it.js("void show('a')")
+    assert it.js("agents.get('a').box.getBoundingClientRect().left") >= 0
+
+
 def warned(page, command, **more):
     it = page(info("api"))
     it.receive("agent", agent=info("api", state="dangerous command", dangers=[a_danger("api", command, **more)]))

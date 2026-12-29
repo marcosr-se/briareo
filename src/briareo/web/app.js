@@ -120,6 +120,17 @@ function keyOfWindows(term, event) {
   return false;
 }
 
+// A program that draws a little all the time would keep the computer busy with each bit of it. So after a small piece
+// its terminal rests a moment, longer if you don't see it, and what comes meanwhile arrives together.
+const REST = 33;
+const REST_OUT_OF_SIGHT = 250;
+const SMALL = 20000;  // a longer piece means that there is more waiting, and it has a limit there
+const inView = ({ box }) => !document.hidden && box.classList.contains("active");
+const rest = (agent) => new Promise((resolve) => {
+  agent.wake = resolve;  // it has come into sight
+  setTimeout(resolve, inView(agent) ? REST : REST_OUT_OF_SIGHT);
+});
+
 // Each terminal asks for its output apart from the messages, and only asks for more when it has
 // digested the last piece. That way nothing piles up here in front of a warning.
 async function feed(agent) {
@@ -129,6 +140,7 @@ async function feed(agent) {
       const data = await ask("output", page, id);
       if (data === null) return;
       if (data) await new Promise((digested) => agent.term.write(Uint8Array.from(atob(data), (char) => char.charCodeAt(0)), digested));
+      if (data && data.length < SMALL) await rest(agent);
     } catch (error) {
       console.error("output", error);
       await pause(1000);
@@ -204,7 +216,10 @@ function look() {
   looks = looks.then(() => ask("look", now)).catch((error) => console.error("look", error));
 }
 for (const event of ["focus", "blur"]) window.addEventListener(event, look);
-document.addEventListener("visibilitychange", look);
+document.addEventListener("visibilitychange", () => {
+  look();
+  for (const agent of agents.values()) if (inView(agent)) agent.wake?.();
+});
 
 function update(info) {
   const agent = agents.get(info.id);

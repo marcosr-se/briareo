@@ -14,6 +14,7 @@ from itertools import count
 MOST_LINES = 200  # of activity, for each agent
 MOST_OUTPUT = 2_000_000  # bytes, for each terminal
 PIECE = 128 * 1024  # what the page gets at a time, so that drawing it takes only a moment
+GATHER = 0.005  # seconds from the first bytes to taking them: a program often draws in several writes
 LULL = 0.3  # seconds of silence after which the output has stopped
 
 # Sequences and characters never have these bytes inside, so one can start reading at them.
@@ -141,7 +142,8 @@ class Output:
     def take(self, timeout: float) -> bytes:
         """The next piece, or nothing if none arrives in time."""
         with self._news:
-            self._news.wait_for(lambda: self._closed or self._data, timeout)
+            if self._news.wait_for(lambda: self._closed or self._data, timeout):
+                self._news.wait_for(lambda: self._closed or len(self._data) >= PIECE, GATHER)
             piece = bytes(self._data[:PIECE])
             del self._data[:PIECE]
             if piece and self._gap:
