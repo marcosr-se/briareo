@@ -305,6 +305,12 @@ class Api:
     def history(self) -> int:
         return self._hub.history()
 
+    def stopped(self) -> list[dict]:
+        return self._hub.stopped()
+
+    def mark_harmless(self, id: str, harmless: bool) -> bool:
+        return self._hub.mark_harmless(id, harmless)
+
     def delete_history(self) -> int:
         return self._hub.delete_history()
 

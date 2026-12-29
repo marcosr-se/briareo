@@ -131,6 +131,7 @@ If two copies of Briareo are open, only the first one uses `state.json`. The sec
 | `copies.py` | Tells when two agents would share their files, and makes the isolated copies |
 | `saved.py` | Keeps the list of conversations to offer next time and your settings |
 | `logs.py` | Who can read the logs and how long they are kept |
+| `history.py` | Reads from the logs what was stopped and what you answered |
 | `usage.py` | Reads the usage that the agents report |
 | `names.py` | Makes the names of the agents short, visible and different from each other |
 | `awake.py` | Keeps the computer from sleeping while an agent works |

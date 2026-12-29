@@ -36,6 +36,8 @@ const answers = {
   dropped: async () => { calls.push(["dropped"]); return window.paths ?? ""; },
   add_rule: async (text) => { calls.push(["add_rule", text]); return text === "a" ? "Too short." : ""; },
   history: async () => 2_400_000,
+  stopped: async () => window.stopped ?? [],
+  mark_harmless: async (...args) => { calls.push(["mark_harmless", ...args]); return true; },
   delete_history: async () => { calls.push(["delete_history"]); return 0; },
   hand_over: async (...args) => { calls.push(["hand_over", ...args]); return window.refusal ?? ""; },
 };
@@ -803,6 +805,47 @@ def test_the_letters_of_a_danger_are_never_reordered(page):
     it = warned(page, "rm -rf \u05d0\u05d1 ~")
     left = "((at) => { const range = document.createRange(), text = document.querySelector('#danger-command mark').firstChild; range.setStart(text, at); range.setEnd(text, at + 1); return range.getBoundingClientRect().left; })"
     assert it.js(f"{left}(7) < {left}(8)")
+
+
+def a_stop(id, command, answer, **more):
+    return {"id": id, "ts": 1_798_000_000, "why": f"Why {id}.", "answer": answer, "waited": 8 if answer in ("allow", "deny") else None, "harmless": False,
+            "agent": "shop", "folder": "~/shop", "rows": card.rows(card.whole({"command": command}, "/")), "line": command} | more
+
+
+def test_what_was_stopped_is_read_one_by_one(page):
+    it = page(info("a"))
+    it.js(f"void (window.stopped = {json.dumps([a_stop('1', 'rm -rf ~', 'deny'), a_stop('2', 'rm -rf /', 'allow'), a_stop('3', '<b id=bad>x</b>', '')])})")
+    it.click("#settings")
+    it.click("#history-see")
+    it.until("!$('stopped').hidden")
+    assert it.shown("#stopped") and not it.shown("#options") and it.js("$('work').inert")
+    assert "You rejected it" in it.text("#stopped-answer") and "rm -rf ~" in it.text("#stopped-command") and it.text("#stopped-why") == "Why 1."
+    key = "void document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '%s', bubbles: true, cancelable: true }))"
+    it.js(key % "ArrowDown")
+    assert "You allowed it" in it.text("#stopped-answer") and "8 s" in it.text("#stopped-waited")
+    it.click("#stopped-harmless")
+    it.until("$('stopped-list').textContent.includes('false alarm')")
+    assert it.calls("mark_harmless") == [["2", True]] and it.text("#stopped-harmless") == "It was not a false alarm"
+    it.js(key % "ArrowDown")
+    assert "<b id=bad>" in it.text("#stopped-command") and not it.js("document.getElementById('bad')")
+    it.js(key % "Escape")
+    assert it.shown("#options") and not it.shown("#stopped") and it.js("document.activeElement === $('history-see')")
+    it.click("#options-done")
+    assert not it.js("$('work').inert")
+
+
+def test_a_danger_goes_over_what_was_stopped(page):
+    it = page(info("api"))
+    it.click("#settings")
+    it.click("#history-see")
+    it.until("!$('stopped').hidden")
+    assert "Nothing yet" in it.text("#stopped-none") and not it.shown("#stopped-both")
+    it.receive("agent", agent=info("api", state="dangerous command", dangers=[a_danger("api", "rm -rf ~")]))
+    assert it.shown("#danger") and not it.shown("#stopped") and not it.js("$('work').inert")
+    it.receive("agent", agent=info("api"))
+    assert it.shown("#stopped") and it.js("$('work').inert")
+    it.js("void agents.get('api').button.click()")
+    assert not it.shown("#stopped") and not it.shown("#options") and not it.js("$('work').inert")
 
 
 def test_the_history_is_deleted_only_after_asking(page):

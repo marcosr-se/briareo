@@ -71,9 +71,24 @@
         <li><span><b>Keep the {{Mac|PC}} awake while an agent works</b><small>Only when it is plugged in. Closing the lid still puts it to sleep.</small></span><button id="set-awake" class="switch" role="switch" aria-label="Keep the {{Mac|PC}} awake while an agent works"><i></i></button></li>
         <li><span><b>Tell me about new versions</b><small>You have {{version}}. When it opens and once a day, it asks GitHub for the last one. It sends nothing of yours, and installs nothing until you press Update.</small></span><button id="set-updates" class="switch" role="switch" aria-label="Tell me about new versions"><i></i></button></li>
         <li id="yours"><b id="yours-title">Always ask me before</b><small id="yours-note">Some words, such as git push or notes.md. Briareo stops any watched agent that uses them in a command, a file or an address, and asks you.</small><ul id="yours-list" aria-labelledby="yours-title"></ul><form id="yours-form"><input id="yours-text" maxlength="80" placeholder="For example: git push" aria-labelledby="yours-title" aria-describedby="yours-note" autocomplete="off" spellcheck="false" autocapitalize="off"><button id="yours-add">Add</button></form><small id="yours-problem" role="status"></small></li>
-        <li id="history"><span><b>History</b><small id="history-note"></small></span><button id="history-ask">Delete history</button><span id="history-sure" hidden><button id="history-cancel">Cancel</button><button id="history-delete">Delete</button></span></li>
+        <li id="history"><span><b>History</b><small id="history-note"></small></span><button id="history-see">See what was stopped</button><button id="history-ask">Delete history</button><span id="history-sure" hidden><button id="history-cancel">Cancel</button><button id="history-delete">Delete</button></span></li>
       </ul>
       <div class="actions"><button id="options-done" class="primary">Done</button></div>
+    </div>
+  </section>
+  <section id="stopped" role="dialog" aria-labelledby="stopped-title" hidden>
+    <header><h2 id="stopped-title">What Briareo stopped</h2><button id="stopped-done" class="primary">Done</button></header>
+    <p id="stopped-none" role="status"></p>
+    <div id="stopped-both" hidden>
+      <div id="stopped-list" role="listbox" aria-labelledby="stopped-title"></div>
+      <div id="stopped-one" aria-live="polite">
+        <h3 id="stopped-answer"></h3>
+        <p id="stopped-about"></p>
+        <pre id="stopped-command" class="command" tabindex="0" aria-label="The whole command"></pre>
+        <p id="stopped-why"></p>
+        <p id="stopped-waited"></p>
+        <div><button id="stopped-harmless" aria-describedby="stopped-note"></button><small id="stopped-note">Only written down on this {{Mac|PC}}. It changes no rule and sends nothing.</small></div>
+      </div>
     </div>
   </section>
   <section id="send" role="dialog" aria-labelledby="send-title" hidden>
@@ -99,7 +114,7 @@
       <div class="body">
         <h2 id="danger-title"></h2>
         <p id="danger-about"></p>
-        <pre id="danger-command" tabindex="0" aria-label="The whole command"></pre>
+        <pre id="danger-command" class="command" tabindex="0" aria-label="The whole command"></pre>
         <p id="danger-why"></p>
         <p id="danger-safe" hidden>Safe mode stays on if you allow it, so it may still be stopped.</p>
         <div class="actions"><button id="reject" class="primary">Reject</button><button id="allow">Allow</button><span id="danger-hint" role="status"></span><span id="danger-keys">{{⌘J|Ctrl+Shift+J}} to answer with the keyboard</span></div>

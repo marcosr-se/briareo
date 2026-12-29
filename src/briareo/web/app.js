@@ -335,6 +335,19 @@ function render() {
   requestAnimationFrame(() => place());
 }
 
+// The lines of a command with their numbers.
+function drawn(rows) {
+  return rows.flatMap(({ line, blank, parts }) => {
+    const number = Object.assign(document.createElement("i"), { textContent: blank ? "" : line });
+    const text = document.createElement("span");
+    if (blank) { text.className = "blank"; text.textContent = `${blank} blank lines`; }
+    for (const [part, kind] of parts) {
+      text.append(kind ? Object.assign(document.createElement("mark"), { className: kind, textContent: part }) : part);
+    }
+    return [number, text];
+  });
+}
+
 // All that it is about to do, with what could go unnoticed in sight.
 let shownWith;  // the agent that was in front when it was shown
 const reading = { seen: false, ready: false, instead: false, cut: 0 };
@@ -345,15 +358,7 @@ function renderDanger({ rows, lines, folder, unsandboxed, safe, cut, why }, inst
   $("danger-about").title = folder;
   $("danger-about").replaceChildren(where, ` · ${lines === 1 ? "1 line" : `${lines} lines`}`);
   if (unsandboxed) $("danger-about").append(" · ", Object.assign(document.createElement("b"), { textContent: "Asks to run outside the sandbox" }));
-  $("danger-command").replaceChildren(...rows.flatMap(({ line, blank, parts }) => {
-    const number = Object.assign(document.createElement("i"), { textContent: blank ? "" : line });
-    const text = document.createElement("span");
-    if (blank) { text.className = "blank"; text.textContent = `${blank} blank lines`; }
-    for (const [part, kind] of parts) {
-      text.append(kind ? Object.assign(document.createElement("mark"), { className: kind, textContent: part }) : part);
-    }
-    return [number, text];
-  }));
+  $("danger-command").replaceChildren(...drawn(rows));
   $("danger-command").scrollTop = 0;
   $("danger-why").textContent = why;
   $("danger-safe").hidden = !safe;
@@ -591,12 +596,12 @@ let settings = { font: 13, warn_usage: true, awake: true, updates: true };  // u
 let picked = null;  // the folder that the list is for
 function focusQuestion() {
   // Once the danger that was over it has gone, it gets them back.
-  const first = { picker: () => $("picker-list").firstChild, send: () => $("send-note"), options: () => $("options-done") };
+  const first = { picker: () => $("picker-list").firstChild, send: () => $("send-note"), options: () => $("options-done"), stopped: () => $("stopped-list").querySelector("[aria-selected=true]") ?? $("stopped-done") };
   for (const [name, find] of Object.entries(first)) if (!$(name).hidden) { find()?.focus(); return; }
 }
 // What is asked over the terminals gets the keys, unless a dangerous command has hidden it.
 function blockWork() {
-  $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden && $("options").hidden);
+  $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden && $("options").hidden && $("stopped").hidden);
 }
 // You may come back from installing one.
 window.addEventListener("focus", () => { if (picking && !picking.providers.length) call("look_again", picking.id); });
@@ -735,7 +740,7 @@ const sizeText = (size) => { if (size >= FONT[0] && size <= FONT[1]) call("set",
 // It is asked again before deleting, because there is no way back.
 function renderHistory(bytes, sure = false) {
   $("history").classList.toggle("sure", sure);
-  $("history-ask").hidden = sure;
+  $("history-ask").hidden = $("history-see").hidden = sure;
   $("history-sure").hidden = !sure;
   if (sure) { $("history-note").textContent = "Delete the logs of every agent? It can't be undone. Your conversations stay."; return; }
   const size = bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
@@ -769,6 +774,76 @@ $("yours-text").oninput = () => { $("yours-problem").textContent = ""; };
 $("history-ask").onclick = () => { renderHistory(0, true); $("history-cancel").focus(); };
 $("history-cancel").onclick = () => readHistory("history").then(() => $("history-ask").focus());
 $("history-delete").onclick = () => readHistory("delete_history").then(() => $("options-done").focus());
+
+// What was stopped and what you answered. A list on the left and the whole of one on the right.
+let stops = [];
+let chosen = null;
+const ANSWERED = { allow: ["✓ Allowed", "✓ You allowed it", "yes"], deny: ["✕ Rejected", "✕ You rejected it", "no"],
+  none: ["– No answer", "– You did not answer in time", ""], "": ["– Not known", "– What you answered is not known", ""] };
+const when = (ts) => new Date(ts * 1000).toLocaleString("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+function renderStopped() {
+  $("stopped-none").textContent = stops.length ? "" : "Nothing yet. The dangerous commands that wait for you will be here for 30 days.";
+  $("stopped-both").hidden = !stops.length;
+  if (!stops.some(({ id }) => id === chosen)) chosen = stops[0]?.id ?? null;
+  $("stopped-list").replaceChildren(...stops.map(({ id, line, answer, ts, harmless }) => {
+    const row = Object.assign(document.createElement("button"), { onclick: () => choose(id) });
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", id === chosen);
+    row.tabIndex = id === chosen ? 0 : -1;
+    const [short, , kind] = ANSWERED[answer];
+    const about = document.createElement("small");
+    about.append(Object.assign(document.createElement("b"), { className: kind, textContent: short }), ` · ${harmless ? "false alarm · " : ""}${when(ts)}`);
+    row.append(Object.assign(document.createElement("code"), { textContent: line }), about);
+    return row;
+  }));
+  const one = stops.find(({ id }) => id === chosen);
+  if (!one) return;
+  const [, long, kind] = ANSWERED[one.answer];
+  Object.assign($("stopped-answer"), { textContent: long, className: kind });
+  const where = Object.assign(document.createElement("bdi"), { dir: "ltr", textContent: one.folder });
+  $("stopped-about").replaceChildren(one.agent, ...(one.folder ? [" · ", where] : []), ` · ${when(one.ts)}`);
+  $("stopped-command").replaceChildren(...drawn(one.rows));
+  $("stopped-why").textContent = one.why;
+  $("stopped-waited").textContent = one.waited === null ? "" : one.waited < 90 ? `You answered in ${Math.max(1, Math.round(one.waited))} s.` : `You answered in ${Math.round(one.waited / 60)} min.`;
+  $("stopped-harmless").textContent = one.harmless ? "It was not a false alarm" : "It was a false alarm";
+}
+function choose(id) {
+  chosen = id;
+  renderStopped();
+  $("stopped-command").scrollTop = 0;
+  $("stopped-list").querySelector("[aria-selected=true]")?.focus();
+}
+async function openStopped() {
+  try { stops = await ask("stopped") ?? []; } catch (error) { console.error("stopped", error); return; }
+  if ($("options").hidden) return;  // you have left in the meantime
+  chosen = null;
+  renderStopped();
+  $("options").hidden = true;
+  $("stopped").hidden = false;
+  blockWork();
+  ($("stopped-list").firstChild ?? $("stopped-done")).focus();
+}
+function closeStopped() {
+  $("stopped").hidden = true;
+  stops = [];
+  blockWork();
+}
+$("history-see").onclick = openStopped;
+$("stopped-done").onclick = () => { closeStopped(); openSettings(true); $("history-see").focus(); };
+$("stopped").onkeydown = (event) => {
+  if (event.key === "Escape") { $("stopped-done").click(); return; }
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (!step || !$("stopped-list").contains(document.activeElement)) return;
+  event.preventDefault();
+  const next = stops[stops.findIndex(({ id }) => id === chosen) + step];
+  if (next) choose(next.id);
+};
+$("stopped-harmless").onclick = async () => {
+  const one = stops.find(({ id }) => id === chosen);
+  const harmless = !one.harmless;
+  try { if (await ask("mark_harmless", one.id, harmless)) one.harmless = harmless; } catch (error) { console.error("mark_harmless", error); }
+  if (!$("stopped").hidden) renderStopped();
+};
 function openSettings(open) {
   $("options").hidden = !open;
   if (open) { renderHistory(); readHistory("history"); }
@@ -832,7 +907,10 @@ async function listen() {
 }
 
 // What you ask for is seen at once: the settings would cover it.
-const leaveSettings = () => { if (!$("options").hidden) openSettings(false); };
+const leaveSettings = () => {
+  if (!$("stopped").hidden) { closeStopped(); openSettings(false); }
+  if (!$("options").hidden) openSettings(false);
+};
 const goTo = (id) => { leaveSettings(); show(id); };
 const resume = (id) => { leaveSettings(); return call("resume", id); };
 const create = () => { leaveSettings(); return ask("choose_folder"); };
@@ -852,7 +930,7 @@ $("reset").onclick = () => resetPanels();
 $("close").onclick = () => active && call("close", active);
 $("quiet").onclick = toggleQuiet;
 $("set-quiet").onclick = toggleQuiet;
-$("settings").onclick = () => openSettings(true);
+$("settings").onclick = () => { closeStopped(); openSettings(true); };
 $("options-done").onclick = () => openSettings(false);
 $("options").onkeydown = (event) => { if (event.key === "Escape") openSettings(false); };
 $("font-less").onclick = () => sizeText(settings.font - 1);
@@ -875,7 +953,7 @@ document.addEventListener("keydown", (event) => {
   if (which === "list") { event.preventDefault(); leaveSettings(); (agents.get(active)?.button ?? $("new")).focus(); }
   if (which === "big") { event.preventDefault(); if (!event.repeat) makeBig(active); }
   if (which === "quiet") { event.preventDefault(); if (!event.repeat) toggleQuiet(); }
-  if (which === "settings") { event.preventDefault(); if (!shown) openSettings($("options").hidden); }
+  if (which === "settings") { event.preventDefault(); if (!shown) { if ($("stopped").hidden) openSettings($("options").hidden); else leaveSettings(); } }
   const size = { "+": settings.font + 1, "=": settings.font + 1, "-": settings.font - 1, 0: 13 }[event.key];
   if (size) { event.preventDefault(); sizeText(size); }
   // As they are in the list, and also in the keyboards where the numbers need Shift.

@@ -15,7 +15,7 @@ KEPT_BYTES = 50_000_000
 NAME = re.compile(r"\d{8}-\d{6}-[0-9a-z]+\.jsonl")
 
 
-def _logs(folder: Path) -> list[tuple[Path, os.stat_result]]:
+def listed(folder: Path) -> list[tuple[Path, os.stat_result]]:
     """The logs with their data, the oldest first. A link is not one, so what it points to is never touched."""
     found = []
     try:
@@ -57,19 +57,19 @@ def make_private(folder: Path) -> None:
 
 def tidy(folder: Path, in_use: Collection[Path] = ()) -> None:
     """Remove the logs that are too old and, if they take too much, the oldest of the rest."""
-    logs = [(file, seen) for file, seen in _logs(folder) if file not in in_use]
+    logs = [(file, seen) for file, seen in listed(folder) if file not in in_use]
     limit = time.time() - KEPT_DAYS * 24 * 3600
-    total = sum(seen.st_size for _, seen in _logs(folder))
+    total = sum(seen.st_size for _, seen in listed(folder))
     for file, seen in logs:
         if (seen.st_mtime < limit or total > KEPT_BYTES) and _remove(file):
             total -= seen.st_size
 
 
 def size(folder: Path) -> int:
-    return sum(seen.st_size for _, seen in _logs(folder))
+    return sum(seen.st_size for _, seen in listed(folder))
 
 
 def delete_all(folder: Path) -> None:
     """Also those of the agents that are open, whose next event starts a new one."""
-    for file, _ in _logs(folder):
+    for file, _ in listed(folder):
         _remove(file)

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import processes
+from . import history, processes
 from .agents import CLAUDE, WATCHED, Provider, custom, find, find_command, installed, named, notices_agents, shell
 from .card import rows
 from .channel import Refused
@@ -360,6 +360,20 @@ class Hub:
     def history(self) -> int:
         """How much the logs take, in bytes."""
         return size(self.log_dir)
+
+    def stopped(self) -> list[dict]:
+        """The dangerous commands of every agent and what you answered."""
+        with self._lock:
+            names = {agent.log.name: (agent.name, agent.folder) for agent in self.agents.values()}
+        found = []
+        for one in history.stopped(self.log_dir):
+            name, folder = names.get(one["log"].name, ("", None))
+            folder = Path(one["folder"]) if one["folder"] else folder
+            found.append(history.shown(one, name or (default_name(folder) if folder else "Agent"), shown_path(folder) if folder else ""))
+        return found
+
+    def mark_harmless(self, id: object, harmless: object) -> bool:
+        return isinstance(id, str) and history.mark(self.log_dir, id, harmless is True)
 
     def delete_history(self) -> int:
         delete_all(self.log_dir)
