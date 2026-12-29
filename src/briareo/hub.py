@@ -22,7 +22,7 @@ from .card import rows
 from .channel import Refused
 from .copies import is_there, main_of, make_copy, project_of, root_of, territory, why_no_copy
 from .events import (
-    ANSWERED, APART, APART_ANSWERED, ASKING, BEGIN, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, READY, RESUMED, STARTING, UNANSWERED, WAITING, WORKING,
+    ANSWERED, APART, APART_ANSWERED, ASKING, BEGIN, DECIDED, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, READY, RESUMED, STARTING, UNANSWERED, WAITING, WORKING,
     append, checked, conversation_after, critical_reason, default_log_dir, own_programs, state_after,
 )
 from .listener import Listener, Question
@@ -836,10 +836,14 @@ class Hub:
             agent = self.agents.get(agent_id)
             if agent is None or danger_id not in agent.dangers:
                 return
-            del agent.dangers[danger_id]
+            danger = agent.dangers.pop(danger_id)
             agent.questions.pop(danger_id).answer(allow)
             self._settle(agent, agent.beneath)
             self._changed(agent)
+        # With the command, because the call of a skill has no id and what an agent runs could repeat one.
+        self._keep(agent, {"event": DECIDED, "id": danger["call"], "subagent": danger["subagent"], "detail": danger["detail"],
+                           "why": danger["why"], "answer": "allow" if allow else "deny",
+                           "waited": round(time.monotonic() - danger["since"], 1), "ts": time.time()})
 
     def close(self, agent_id: str, keep: bool = True) -> PtyProcess | None:
         """Stop an agent. It is kept in the list of what is closed, unless something else takes its place."""

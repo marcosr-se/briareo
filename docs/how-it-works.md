@@ -103,7 +103,7 @@ Closing an agent, or quitting Briareo, also ends what it left running in the bac
 
 In `~/.local/state/briareo`, or `%LOCALAPPDATA%\Briareo` on Windows:
 
-- **The log of each agent**: its actions, the commands it ran and the folder it was in. Logs go after 30 days without changes, and the oldest ones before that if all of them take more than 50 MB.
+- **The log of each agent**: its actions, the commands it ran, what you answered to the dangerous ones and the folder it was in. Logs go after 30 days without changes, and the oldest ones before that if all of them take more than 50 MB.
 - **`state.json`**: the folder, the session id and the name of the agent of each conversation to offer, and nothing of what was said. In an isolated copy, the folder is that of the copy. It also remembers your settings, the projects where safe mode is off and which usage warnings you have had. A conversation is removed when you take it off the list, and only the last 50 are kept. The settings stay.
 - **`usage.json`**: the latest usage figures.
 

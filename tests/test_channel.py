@@ -108,7 +108,8 @@ def test_your_answer_reaches_who_asked(agent, allow, answer):
     agent.hub.decide(agent.agent.id, agent.danger(), allow)
     assert decision(said()) == answer
     log = [json.loads(line) for line in agent.agent.log.read_text().splitlines()]
-    assert [event["detail"] for event in log] == ["ls", "rm -rf ~"] and os.stat(agent.agent.log).st_mode & 0o777 == 0o600
+    assert [(event["event"], event["detail"], event.get("answer")) for event in log] == [
+        ("PreToolUse", "ls", None), ("PreToolUse", "rm -rf ~", None), ("Decided", "rm -rf ~", answer)] and os.stat(agent.agent.log).st_mode & 0o777 == 0o600
 
 
 def test_if_you_are_not_there_the_hook_leaves_it_to_claude_code(agent):

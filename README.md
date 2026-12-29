@@ -156,7 +156,7 @@ Other risky commands only get a warning, and so does a command that Briareo coul
 
 Briareo keeps its files in `~/.local/state/briareo`, or `%LOCALAPPDATA%\Briareo` on Windows, and only your user can read them:
 
-- **A log of each agent**: its actions, the commands it ran and its folder. Logs go after 30 days without changes, and the oldest ones before that if all of them take more than 50 MB. **Delete history**, in the settings, removes them all.
+- **A log of each agent**: its actions, the commands it ran, what you answered to the dangerous ones and its folder. Logs go after 30 days without changes, and the oldest ones before that if all of them take more than 50 MB. **Delete history**, in the settings, removes them all.
 - **The list of closed agents**: folder, session id and name of the last 50 conversations. The name can be the title that the agent gave to it, and nothing else of what was said is kept.
 - Your settings and the latest usage figures.
 - The version before the one that you have, once you have updated.

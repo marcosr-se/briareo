@@ -43,6 +43,8 @@ RESUMED = "Resumed"
 APART, APART_ANSWERED = "Apart", "ApartAnswered"
 # You have answered in the terminal what the agent asked there. Not every agent says it.
 ANSWERED = "Answered"
+# What you pressed in the card of a dangerous command. Only Briareo writes it: with its answer, ``checked`` does not take it from anybody.
+DECIDED = "Decided"
 # What watched the agent is no longer in it.
 UNWATCHED = "Unwatched"
 # How much of the subscription is used.

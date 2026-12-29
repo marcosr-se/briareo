@@ -105,6 +105,45 @@ def test_your_decision_reaches_the_hook(hub, tmp_path, allow, answer):
     assert agent.state == WORKING and hub.pending() == 0
 
 
+def decided(agent):
+    events = [json.loads(line) for line in agent.log.read_text().splitlines()]
+    return [event for event in events if event["event"] == "Decided"]
+
+
+@pytest.mark.parametrize("allow, answer", [(True, "allow"), (False, "deny")])
+def test_what_you_answer_is_kept(hub, tmp_path, allow, answer):
+    agent = hub.add(tmp_path)
+    tell(hub, agent, sub(tool("API_KEY=abc123 rm -rf ~", "1")))
+    hub.decide(agent.id, "1", allow)
+    hub.decide(agent.id, "1", not allow)  # it is no longer there
+    (kept,) = decided(agent)
+    assert (kept["answer"], kept["id"], kept["subagent"]) == (answer, "1", "s1")
+    assert "rm -rf ~" in kept["detail"] and "abc123" not in agent.log.read_text()
+    assert kept["why"] and kept["waited"] >= 0 and kept["ts"]
+
+
+def test_only_what_you_press_is_kept_as_your_answer(hub, tmp_path):
+    agent = hub.add(tmp_path)
+    leaves(hub, agent, tell(hub, agent, tool("rm -rf ~", "1")), {"event": "Unanswered"})
+    leaves(hub, agent, tell(hub, agent, tool("rm -rf ~", "2")), {"event": "Decided", "answer": "allow"})
+    with pytest.raises(Refused):  # what an agent runs cannot say it for you
+        tell(hub, agent, {"event": "Decided", "id": "1", "detail": "rm -rf ~", "answer": "allow"})
+    tell(hub, agent, tool("rm -rf ~", "3"))
+    hub.close(agent.id)
+    assert not decided(agent)
+
+
+def test_without_a_log_your_answer_still_arrives(hub, tmp_path, monkeypatch):
+    agent = hub.add(tmp_path)
+    asker = tell(hub, agent, tool("rm -rf ~", "1"))
+
+    def full(*_):
+        raise OSError("disk full")
+    monkeypatch.setattr(hub_module, "append", full)
+    hub.decide(agent.id, "1", False)
+    assert asker.said == "deny" and not agent.dangers
+
+
 def test_a_danger_lasts_as_long_as_who_asks(hub, tmp_path):
     agent = hub.add(tmp_path)
     asker = tell(hub, agent, tool("rm -rf ~", "1"))
