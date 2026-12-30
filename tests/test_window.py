@@ -267,6 +267,21 @@ def test_the_page_can_only_copy_and_open_what_briareo_knows(noted_api, monkeypat
     assert copied == ["curl -fsSL https://claude.ai/install.sh | bash", "curl -fsSL https://opencode.ai/v2/install | bash"]
 
 
+@pytest.mark.parametrize("address, opens", [
+    *((one, True) for one in ("https://a.dev", "http://localhost:3000/x?y=%20z#w", "https://xn--pple-43d.com/", "http://[::1]:80/", "https://a.dev/@me")),
+    *((one, False) for one in ("file:///etc/passwd", "javascript:alert(1)", "https://a.dev@b.dev/", "https://a.dev/ x", "https://a.dev/\n", "https://\u0430.dev/",
+                               "https://", "HTTPS://a.dev", " https://a.dev", "-a", "https://a.dev/" + "x" * 5000, "", None, ["https://a.dev"]))])
+def test_only_addresses_of_the_web_are_opened(noted_api, monkeypatch, address, opens):
+    opened = []
+    monkeypatch.setattr(window, "_browse", opened.append)
+    assert noted_api[0].open_link(address) is opens and opened == ([address] if opens else [])
+
+
+def test_it_says_when_a_link_could_not_be_opened(noted_api, monkeypatch):
+    monkeypatch.setattr(window, "_browse", lambda address: 1 / 0)
+    assert noted_api[0].open_link("https://a.dev") is False
+
+
 def test_without_a_place_for_its_files_it_says_so_and_ends(monkeypatch):
     def refuse(*args, **options):
         raise PermissionError(13, "Permission denied")

@@ -31,6 +31,9 @@ if sys.platform == "win32":
 
 WEB = Path(__file__).parent / "web"
 BACKGROUND = "#0B1311"
+# Of the web, in plain letters and without a user, which could pass for the site.
+ADDRESS = re.compile(r"https?://(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?(?:[/?#][!-~]*)?")
+LONGEST_ADDRESS = 4000
 MOST_FILES = 100  # dropped at once
 # What a notification says when an agent waits for you and there is no danger in it.
 WAITS = {
@@ -50,7 +53,7 @@ def page(code: str, windows: int = 0) -> str:
     html = read("index.html").replace("{{windows}}", str(windows)).replace("{{version}}", VERSION)
     html = html.replace("{{logo}}", read("logo.svg")).replace("{{alert}}", read("alert.svg"))
     html = html.replace("/*{{css}}*/", read("vendor/xterm.css") + read("style.css"))
-    scripts = ";\n".join(read(name) for name in ("vendor/xterm.js", "vendor/addon-fit.js", "app.js", "panels.js", "send.js"))
+    scripts = ";\n".join(read(name) for name in ("vendor/xterm.js", "vendor/addon-fit.js", "app.js", "panels.js", "send.js", "links.js"))
     return html.replace("/*{{js}}*/", scripts.replace("</script", "<\\/script")).replace("{{code}}", code)
 
 
@@ -242,6 +245,16 @@ class Api:
     def website(self, provider_id: str) -> None:
         if one := next((one for one in WATCHED if one.id == provider_id), None):
             _browse(one.website)
+
+    def open_link(self, address: str) -> bool:
+        """One that you have seen whole and said yes to. The page has already written it as the browser reads it."""
+        if not isinstance(address, str) or len(address) > LONGEST_ADDRESS or not ADDRESS.fullmatch(address):
+            return False
+        try:
+            _browse(address)
+        except Exception:
+            return False
+        return True
 
     def last_version(self) -> None:
         _browse(LAST_VERSION)

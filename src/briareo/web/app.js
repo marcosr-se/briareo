@@ -69,8 +69,8 @@ function add(info) {
   box.append(head, unwatched, notice, screen);
   box.addEventListener("focusin", () => focusOn(info.id));
   $("terminals").append(box);
-  const term = new Terminal({ theme: THEME, fontFamily: 'Menlo, "Cascadia Mono", Consolas, monospace', ...(WINDOWS && { windowsPty: { backend: "conpty", buildNumber: WINDOWS } }), fontSize: settings.font, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false, macOptionClickForcesSelection: true, screenReaderMode: readsAloud,
-    linkHandler: { activate() {} } });  // an agent can write any link
+  const term = new Terminal({ theme: THEME, fontFamily: 'Menlo, "Cascadia Mono", Consolas, monospace', ...(WINDOWS && { windowsPty: { backend: "conpty", buildNumber: WINDOWS } }), fontSize: settings.font, lineHeight: 1.15, scrollback: 10000, macOptionIsMeta: false, macOptionClickForcesSelection: true, screenReaderMode: readsAloud });
+  noticeLinks(term);
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
 
@@ -596,12 +596,12 @@ let settings = { font: 13, warn_usage: true, awake: true, updates: true };  // u
 let picked = null;  // the folder that the list is for
 function focusQuestion() {
   // Once the danger that was over it has gone, it gets them back.
-  const first = { picker: () => $("picker-list").firstChild, send: () => $("send-note"), options: () => $("options-done"), stopped: () => $("stopped-list").querySelector("[aria-selected=true]") ?? $("stopped-done") };
+  const first = { link: () => $("link-cancel"), picker: () => $("picker-list").firstChild, send: () => $("send-note"), options: () => $("options-done"), stopped: () => $("stopped-list").querySelector("[aria-selected=true]") ?? $("stopped-done") };
   for (const [name, find] of Object.entries(first)) if (!$(name).hidden) { find()?.focus(); return; }
 }
 // What is asked over the terminals gets the keys, unless a dangerous command has hidden it.
 function blockWork() {
-  $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden && $("options").hidden && $("stopped").hidden);
+  $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden && $("options").hidden && $("stopped").hidden && $("link").hidden);
 }
 // You may come back from installing one.
 window.addEventListener("focus", () => { if (picking && !picking.providers.length) call("look_again", picking.id); });
@@ -952,7 +952,7 @@ $("reject").onclick = () => decide(false);
 $("allow").onclick = () => decide(true);
 // The second click of a double one would be for what has just taken the place of the first.
 document.addEventListener("click", (event) => {
-  if (event.detail > 1 && event.target.closest("#close, #reject, #allow, #minimized, #choice, #picker-list, #picker-cancel")) event.stopPropagation();
+  if (event.detail > 1 && event.target.closest("#close, #reject, #allow, #minimized, #choice, #picker-list, #picker-cancel, #link-go")) event.stopPropagation();
 }, true);
 document.addEventListener("keydown", (event) => {
   const which = shortcut(event);

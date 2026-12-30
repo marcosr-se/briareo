@@ -36,6 +36,7 @@ const answers = {
   dropped: async () => { calls.push(["dropped"]); return window.paths ?? ""; },
   add_rule: async (text) => { calls.push(["add_rule", text]); return text === "a" ? "Too short." : ""; },
   history: async () => 2_400_000,
+  open_link: async (address) => { calls.push(["open_link", address]); return true; },
   stopped: async () => window.halted ?? [],
   mark_harmless: async (...args) => { calls.push(["mark_harmless", ...args]); return true; },
   delete_history: async () => { calls.push(["delete_history"]); return 0; },
@@ -198,11 +199,67 @@ def test_files_are_written_in_the_terminal_where_they_fall(page, tmp_path):
     assert it.js("document.title") == "Briareo"
 
 
-def test_a_link_written_by_an_agent_does_nothing(page):
+LINK = "void agents.get('api').term.options.linkHandler.activate(new MouseEvent('mouseup'%s), %s)"
+
+
+def test_a_link_opens_only_after_seeing_where_it_goes(page):
     it = page(info("api"))
     it.js("void (window.asked = [], window.confirm = (what) => asked.push(what), window.open = (what) => asked.push(what))")
-    it.js("void agents.get('api').term.options.linkHandler.activate(new MouseEvent('click'), 'https://example.invalid/')")
-    assert it.js("asked") == []
+    it.js(LINK % ("", json.dumps("https://\u0430pple.com/a?b=c#d")))  # the first letter is Cyrillic
+    assert it.shown("#link") and it.js("$('work').inert") and it.calls("open_link") == []
+    assert it.text("#link-address") == "https://xn--pple-43d.com/a?b=c#d" and it.text("#link-address b") == "xn--pple-43d.com"
+    assert it.js("document.activeElement === $('link-cancel')")
+    it.click("#link-cancel")
+    assert not it.shown("#link") and not it.js("$('work').inert") and it.calls("open_link") == []
+    it.js(LINK % ("", "'http://localhost:3000/'"))
+    it.js("void ($('link-go').click(), $('link-go').click())")
+    it.until("$('link').hidden")
+    assert it.calls("open_link") == [["http://localhost:3000/"]] and it.js("asked") == []
+
+
+@pytest.mark.parametrize("address", ["file:///etc/passwd", "javascript:alert(1)", "https://google.com@evil.example/", "https://", "x-apple:run", "https://a.b/" + "x" * 5000])
+def test_what_is_not_a_plain_address_of_the_web_does_not_open(page, address):
+    it = page(info("api"))
+    it.js(LINK % ("", json.dumps(address)))
+    assert it.shown("#link") and not it.shown("#link-go")
+    it.js("void $('link-go').click()")
+    it.wait(0.1)
+    assert it.calls("open_link") == []
+
+
+def test_a_link_is_not_asked_about_by_mistake(page):
+    it = page(info("api"))
+    it.js(LINK % (", { button: 2 }", "'https://example.invalid/'"))
+    assert not it.shown("#link")
+    it.js("void agents.get('api').term.write('hello')")
+    it.wait(0.1)
+    it.js("void agents.get('api').term.selectAll()")
+    it.js(LINK % ("", "'https://example.invalid/'"))
+    assert not it.shown("#link")
+    it.js("void agents.get('api').term.clearSelection()")
+    it.js(LINK % ("", "'https://example.invalid/'"))
+    it.receive("agent", agent=info("api", state="dangerous command", dangers=[a_danger("api", "rm -rf ~")]))
+    assert it.shown("#danger") and not it.shown("#link")
+    it.receive("agent", agent=info("api"))
+    assert it.shown("#link") and it.js("document.activeElement === $('link-cancel')")
+
+
+@pytest.mark.parametrize("text, found", [
+    ("see https://a.dev/x, or (http://b.dev/y).", ["https://a.dev/x", "http://b.dev/y"]),
+    ("https://en.wikipedia.org/wiki/Mercury_(planet)", ["https://en.wikipedia.org/wiki/Mercury_(planet)"]),
+    ("[docs](https://a.dev/b) **https://c.dev** 'https://d.dev'", ["https://a.dev/b", "https://c.dev", "https://d.dev"]),
+    ("file:///etc ftp://a.dev a.dev", [])])
+def test_the_addresses_of_a_text(page, text, found):
+    assert page().js(f"addressesIn({json.dumps(text)}).map(({{ address }}) => address)") == found
+
+
+def test_an_address_of_several_rows_is_one(page):
+    it = page(info("api"))
+    it.js("void (window.term = agents.get('api').term, term.resize(20, 10))")
+    it.js("void term.write('\u6f22 https://a.dev/' + '1234567890'.repeat(3) + ' end')")
+    it.until("linksOf(term, 1).length")
+    link = {"text": "https://a.dev/" + "1234567890" * 3, "range": {"start": {"x": 4, "y": 1}, "end": {"x": 7, "y": 3}}}
+    assert [it.js(f"linksOf(term, {row})") for row in (1, 2, 3, 4)] == [[link], [link], [link], []]
 
 
 def test_it_starts_empty_and_shows_what_comes(page):
