@@ -17,7 +17,7 @@ from pathlib import Path
 from ..channel import Line, Refused
 from ..card import whole
 from ..processes import QUIETLY
-from ..events import MAX_DETAIL, UNANSWERED, critical_reason, default_log_dir, own_command, own_words, summarize
+from ..events import MAX_DETAIL, UNANSWERED, critical_reason, default_log_dir, first_line, own_command, own_words, summarize
 from ..rules import assess, redact
 from ..yours import apply
 from .base import Provider, find_program
@@ -167,6 +167,8 @@ def build_event(payload: dict) -> dict:
     elif name == "StopFailure":
         event |= {"error": str(payload.get("error") or "")[:MAX_ERROR],
                   "detail": redact(str(payload.get("last_assistant_message") or payload.get("error_details") or ""))[:MAX_ERROR]}
+    elif name == "UserPromptSubmit":
+        event["prompt"] = first_line(payload.get("prompt"))
     elif name == "SessionStart":
         event["source"] = payload.get("source", "")
     elif name == "Notification":

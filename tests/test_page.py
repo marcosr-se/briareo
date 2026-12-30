@@ -38,6 +38,8 @@ const answers = {
   history: async () => 2_400_000,
   open_link: async (address) => { calls.push(["open_link", address]); return true; },
   stopped: async () => window.halted ?? [],
+  changes: async () => window.changed ?? { name: "a", folder: "~/a", problem: "", more: false, messages: [] },
+  changed_lines: async (...args) => { calls.push(["changed_lines", ...args]); return window.lines ?? null; },
   mark_harmless: async (...args) => { calls.push(["mark_harmless", ...args]); return true; },
   delete_history: async () => { calls.push(["delete_history"]); return 0; },
   hand_over: async (...args) => { calls.push(["hand_over", ...args]); return window.refusal ?? ""; },
@@ -920,6 +922,86 @@ def test_a_danger_goes_over_what_was_stopped(page):
     assert it.shown("#stopped") and it.js("$('work').inert")
     it.js("void agents.get('api').button.click()")
     assert not it.shown("#stopped") and not it.shown("#options") and not it.js("$('work').inert")
+
+
+def a_message(id, text, *files, over=True, key=""):
+    files = [{"path": path, "old": "", "kind": kind, "lines": [2, 1]} for path, kind in files]
+    return {"id": id, "text": text, "ts": 1_798_000_000, "over": over, "key": key or f"key-{id}", "added": 2 * len(files), "removed": len(files), "count": len(files), "files": files}
+
+
+def the_changes(it, *messages, lines=(), **more):
+    it.js(f"void (window.changed = {json.dumps({'name': 'a', 'folder': '~/a', 'problem': '', 'more': False, 'messages': messages} | more)})")
+    it.js(f"void (window.lines = {json.dumps({'lines': lines, 'more': False, 'binary': False})})")
+
+
+LINES = [{"kind": "gap", "text": ""}, {"kind": "same", "text": "one", "before": 1, "after": 1}, {"kind": "removed", "text": "two", "before": 2, "after": None},
+         {"kind": "added", "text": "<b id=bad>x</b>", "before": None, "after": 2}]
+
+
+def test_what_each_message_changed_is_read_file_by_file(page):
+    it = page(info("a", state="working"))
+    first, last = a_message("1", "Fix the login", ("c.txt", "new")), a_message("2", "<i id=worse>", ("a.txt", "changed"), ("b.txt", "deleted"), over=False)
+    the_changes(it, a_message("all", "", ("a.txt", "changed")), last, first, a_message("0", "What is this?"), lines=LINES)
+    it.click("#changes-see")
+    it.until("!$('changes').hidden && document.querySelector('#changes-one .added')")
+    assert it.js("$('work').inert") and it.text("#changes-title") == "What has changed in a"
+    rows = "[...document.querySelectorAll('#changes-list .%s')].map((row) => row.textContent)"
+    messages = it.js(rows % "message")
+    assert "Everything" in messages[0] and "<i id=worse>" in messages[1] and "working" in messages[1] and "+4 −2" in messages[1] and "nothing changed" in messages[3]
+    files = it.js(rows % "file")
+    assert len(files) == 2 and files[0] == "a.txt +2 −1" and "deleted" in files[1]  # those of the last message
+    assert it.calls("changed_lines") == [["a", "key-2", 0]]
+    assert it.js("[...document.querySelectorAll('#changes-one div')].map((row) => row.textContent)") == ["…", "1one", "2−two", "2+<b id=bad>x</b>"]
+    assert not it.js("document.getElementById('bad') || document.getElementById('worse')")
+    key = "void document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '%s', bubbles: true, cancelable: true }))"
+    assert it.js("document.activeElement.textContent.startsWith('a.txt')")
+    it.js(key % "ArrowDown")
+    it.js("void document.activeElement.click()")
+    it.until("calls.filter(([name]) => name === 'changed_lines').length === 2")
+    assert it.calls("changed_lines")[1] == ["a", "key-2", 1] and it.js("document.activeElement.textContent.startsWith('b.txt')")
+    it.js("void document.querySelectorAll('#changes-list .message')[3].click()")
+    assert it.text("#changes-one") == "This message changed nothing." and not it.js(rows % "file")
+    it.js(key % "Escape")
+    assert not it.shown("#changes") and not it.js("$('work').inert") and it.js("document.activeElement === $('changes-see')")
+
+
+def test_what_you_read_of_the_changes_stays_when_the_agent_goes_on(page):
+    it = page(info("a", state="working"), info("b"))
+    the_changes(it, a_message("all", ""), a_message("1", "Fix it", ("a.txt", "changed"), ("b.txt", "changed"), over=False), lines=LINES)
+    it.js("void show('a')")
+    it.click("#changes-see")
+    it.until("document.querySelector('#changes-one .added')")
+    it.js("void document.querySelectorAll('#changes-list .file')[1].click()")
+    the_changes(it, a_message("all", ""), a_message("1", "Fix it", ("0.txt", "new"), ("a.txt", "changed"), ("b.txt", "changed"), key="other"), lines=LINES)
+    it.receive("agent", agent=info("a", state="idle"))
+    it.until("calls.some(([name, , key]) => name === 'changed_lines' && key === 'other')")
+    assert it.calls("changed_lines")[-1] == ["a", "other", 2] and it.js("document.querySelector('#changes-list [aria-current=true]').textContent.startsWith('b.txt')")
+    it.receive("agent", agent=info("a", state="dangerous command", dangers=[a_danger("a", "rm -rf ~")]))
+    assert it.shown("#danger") and not it.shown("#changes") and not it.js("$('work').inert")
+    it.receive("agent", agent=info("a"))
+    assert it.shown("#changes")
+    it.js("void agents.get('b').button.click()")
+    assert not it.shown("#changes") and not it.js("$('work').inert")
+    it.click("#changes-see")
+    it.until("!$('changes').hidden")
+    it.receive("removed", id="b")
+    assert not it.shown("#changes")
+
+
+def test_says_when_there_are_no_changes_to_see(page):
+    it = page(info("a"))
+    it.click("#changes-see")
+    it.until("!$('changes').hidden")
+    assert "your next message" in it.text("#changes-none") and not it.shown("#changes-both") and it.js("document.activeElement === $('changes-done')")
+    it.click("#changes-done")
+    the_changes(it, problem="It is not in git.")
+    it.click("#changes-see")
+    it.until("!$('changes').hidden")
+    assert it.text("#changes-none") == "It is not in git."
+    it.click("#changes-done")
+    for state in ({"watched": False}, {"state": "not watched"}, {"state": "exited"}):
+        it.receive("agent", agent=info("a", **state))
+        assert not it.shown("#changes-see")
 
 
 def test_the_history_is_deleted_only_after_asking(page):

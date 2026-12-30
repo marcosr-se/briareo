@@ -214,3 +214,18 @@ def test_the_tool_says_in_which_language_its_command_is():
     assert [one["rule"] for one in build_event(call | {"tool_name": "PowerShell"})["findings"]] == ["rm-root"]
     card = build_event(call | {"tool_name": "PowerShell"})["card"]
     assert ["Remove-Item -Recurse $d", True] in card["parts"]
+
+
+def test_a_message_is_known_by_its_first_line():
+    from briareo.agents import codex
+
+    def first(prompt):
+        said = [module({"hook_event_name": "UserPromptSubmit", "prompt": prompt})["prompt"] for module in (build_event, codex.build_event)]
+        assert said[0] == said[1] and checked({"event": "UserPromptSubmit", "prompt": said[0]})
+        return said[0]
+
+    assert first("\n  Fix the login\nand more") == "Fix the login"
+    assert first("one\x1b[2J\u202e two") == "one[2J two"
+    assert "sk-ant-api03" not in first("my key is sk-ant-api03-" + "a" * 90)
+    assert len(first("x" * 100_000)) <= 200
+    assert first("<task-notification>\n<task-id>1</task-id>") == first(None) == first(["x"]) == first("") == ""

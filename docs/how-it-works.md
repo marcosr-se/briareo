@@ -95,6 +95,18 @@ An isolated copy is a git worktree on its own branch:
 - When Briareo makes a copy, git runs no hook or filter, so nothing of the project is executed. That is why files kept with Git LFS are only pointers in it, until you run `git lfs pull` there, and submodules are empty.
 - You may want `.claude/worktrees/` in your `.gitignore`, so that the copies are not listed as untracked files.
 
+## What each message changed
+
+Briareo takes a photo of the folder when you send a message and when the agent ends, and shows what is different between the two.
+
+- A photo is a tree of git in Briareo's own folder. Nothing is written in your project or in its repository.
+- A project can choose programs that git runs just to look at its files. Git works here without the settings of the project, so none of them runs.
+- It begins when the agent opens. If you resume a conversation, what it changed before is not there.
+- If you write another message before the agent ends, the first one ends there, and part of its work can be in the second.
+- Submodules and other repositories inside the project are not looked at. Nor is a folder that takes more than ten seconds.
+- An agent can tell git not to look at a file, and then its changes are not here. It is a help to read what it did, not a proof.
+- OpenCode doesn't tell Briareo the text of your messages, so only their time is shown.
+
 ## Closing
 
 Closing an agent, or quitting Briareo, also ends what it left running in the background, such as a development server. A program of macOS, or one that hides, can stay if it separated from the agent on purpose. The apps that it opened stay open, and so does what you leave running from your own terminal.

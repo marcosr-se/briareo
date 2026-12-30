@@ -321,6 +321,12 @@ class Api:
     def stopped(self) -> list[dict]:
         return self._hub.stopped()
 
+    def changes(self, agent_id: str) -> dict | None:
+        return self._hub.changes(agent_id)
+
+    def changed_lines(self, agent_id: str, key: str, number: int) -> dict | None:
+        return self._hub.changed_lines(agent_id, key, number)
+
     def mark_harmless(self, id: str, harmless: bool) -> bool:
         return self._hub.mark_harmless(id, harmless)
 

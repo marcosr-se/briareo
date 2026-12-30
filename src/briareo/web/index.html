@@ -91,6 +91,14 @@
       </div>
     </div>
   </section>
+  <section id="changes" role="dialog" aria-labelledby="changes-title" hidden>
+    <header><div><h2 id="changes-title"></h2><small id="changes-folder"></small></div><button id="changes-done" class="primary">Done</button></header>
+    <p id="changes-none" role="status"></p>
+    <div id="changes-both" hidden>
+      <div id="changes-list" role="group" aria-labelledby="changes-title"></div>
+      <div id="changes-one" tabindex="0" role="region" aria-label="What has changed in the file"></div>
+    </div>
+  </section>
   <section id="link" role="alertdialog" aria-labelledby="link-title" aria-describedby="link-address link-note" hidden>
     <div>
       <h2 id="link-title"></h2>
@@ -116,7 +124,7 @@
     <button id="first" class="primary">Choose folder…</button> <button id="first-terminal">Open terminal</button>
   </section>
   <section id="work" hidden>
-    <div id="bar"><input id="name" maxlength="80" spellcheck="false" autocomplete="off" aria-label="Agent name" title="Click to rename"><span id="safe" hidden></span><span id="effort" title="How hard its model thinks. Type /effort in it to change it" hidden></span><span id="copy" hidden></span><span id="folder"><bdi dir="ltr"></bdi></span><button id="reset" title="Let Briareo place the agents again" hidden>Reset layout</button><div id="view" role="group" aria-label="Agents in sight" hidden><button id="one">One</button><button id="all">All</button></div><button id="close">Close agent</button></div>
+    <div id="bar"><input id="name" maxlength="80" spellcheck="false" autocomplete="off" aria-label="Agent name" title="Click to rename"><span id="safe" hidden></span><span id="effort" title="How hard its model thinks. Type /effort in it to change it" hidden></span><span id="copy" hidden></span><span id="folder"><bdi dir="ltr"></bdi></span><button id="reset" title="Let Briareo place the agents again" hidden>Reset layout</button><div id="view" role="group" aria-label="Agents in sight" hidden><button id="one">One</button><button id="all">All</button></div><button id="changes-see" title="What each message has changed in its folder" hidden>Changes</button><button id="close">Close agent</button></div>
     <div id="danger" role="alertdialog" aria-labelledby="danger-title" hidden>
       <div class="art">{{alert}}</div>
       <div class="body">

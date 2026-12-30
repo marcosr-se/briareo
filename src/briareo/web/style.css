@@ -223,6 +223,38 @@ h2 { font-size: 19px; font-weight: 600; }
 #stopped #stopped-command { max-height: none; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
 #stopped-command:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 #stopped-one > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 18px; }
+#changes { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: var(--bg); }
+#changes header { flex: none; justify-content: space-between; padding: 14px 24px; }
+#changes header > div { min-width: 0; }
+#changes h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#changes small { font-size: 12.5px; color: var(--muted); }
+#changes p { padding: 0 24px 12px; color: var(--muted); }
+#changes p:empty { display: none; }
+#changes-both { flex: 1; min-height: 0; display: flex; border-top: 1px solid var(--line); }
+#changes-list { width: 36%; min-width: 210px; max-width: 340px; flex: none; overflow-y: auto; border-right: 1px solid var(--line); }
+#changes-list button { display: block; width: 100%; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left; }
+#changes-list button:focus-visible { outline-offset: -2px; }
+#changes-list .message b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+#changes-list .message b::before { content: "▸ "; color: var(--muted); }
+#changes-list [aria-expanded="true"] b::before { content: "▾ "; }
+#changes-list .file { display: flex; align-items: baseline; gap: 8px; padding: 7px 16px 7px 30px; }
+#changes-list [aria-current="true"] { background: var(--panel); }
+/* The end of a path is what tells one file from another. */
+#changes-list code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font: 13px var(--mono); }
+#changes-list p { padding: 10px 16px 10px 30px; }
+#changes .count { font: 12.5px var(--mono); white-space: nowrap; }
+#changes .plus, #changes-one .added b { color: #7EE2A0; }
+#changes .minus, #changes-one .removed b { color: #FF9C8C; }
+#changes-one { flex: 1; min-width: 0; overflow: auto; padding: 12px 0; font: 13px/1.6 var(--mono); user-select: text; }
+#changes-one:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
+#changes-one p { font: 14px/1.45 -apple-system, "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+#changes-one div { display: flex; width: max-content; min-width: 100%; }
+#changes-one i { width: 56px; flex: none; padding-right: 12px; text-align: right; font-style: normal; color: var(--muted); user-select: none; }
+#changes-one b { width: 18px; flex: none; font-weight: 400; user-select: none; }
+#changes-one code { font: inherit; white-space: pre; tab-size: 4; padding-right: 16px; }
+#changes-one .added { background: #10301F; }
+#changes-one .removed { background: #35191A; }
+#changes-one .gap { color: var(--muted); }
 #stopped .no { color: var(--amber); }
 #stopped .yes { color: var(--green); }
 #picker > div { width: 100%; max-width: 520px; margin: auto; }
@@ -277,7 +309,7 @@ h2 { font-size: 19px; font-weight: 600; }
 
 #choice { margin: 8px 20px 12px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 /* A dangerous command goes first, and needs the room. */
-body.danger #choice, body.danger #picker, body.danger #send, body.danger #options, body.danger #stopped, body.danger #link { display: none; }
+body.danger #choice, body.danger #picker, body.danger #send, body.danger #options, body.danger #stopped, body.danger #changes, body.danger #link { display: none; }
 #choice h2 { font-size: 16px; overflow-wrap: anywhere; }
 #choice p { margin-top: 4px; font-size: 13px; color: var(--muted); }
 #choice-folder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

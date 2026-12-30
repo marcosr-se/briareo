@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import card
+from .names import clean
 from .rules import CRITICAL, command_of, redact
 
 WORKING, IDLE, EXITED = "working", "idle", "exited"
@@ -51,6 +52,7 @@ UNWATCHED = "Unwatched"
 LIMITS = "Limits"
 
 MAX_DETAIL = 20_000
+MAX_PROMPT = 200
 
 
 def default_log_dir() -> Path:
@@ -93,6 +95,14 @@ def summarize(tool_input: dict) -> str:
                 text = f"{text[:MAX_DETAIL]}\n[{len(text) - MAX_DETAIL} more characters not shown]"
             return text
     return ""
+
+
+def first_line(prompt: object) -> str:
+    """How a message of yours begins, to know it again in the window. Nothing if it is not yours, but of a subagent that ends."""
+    if not isinstance(prompt, str) or prompt.lstrip().startswith("<task-notification"):
+        return ""
+    line = next((line for line in prompt[:MAX_DETAIL].splitlines() if line.strip()), "")
+    return clean(redact(line)[:MAX_PROMPT])
 
 
 def critical_reason(event: dict) -> str:
@@ -142,7 +152,7 @@ def conversation_after(event: dict, current: str, valid: Callable[[object], str]
 # What an event can say, and how long each text can be. What the agent runs can also send
 # events, so anything else is not accepted.
 TEXTS = {"event": 40, "id": 300, "session": 100, "subagent": 300, "cwd": 4096, "tool": 500, "detail": MAX_DETAIL + 100,
-         "error": 300, "source": 40, "kind": 100, "provider": 40, "turn": 100, "effort": 20, "model": 60}
+         "error": 300, "source": 40, "kind": 100, "provider": 40, "turn": 100, "effort": 20, "model": 60, "prompt": MAX_PROMPT}
 MOST_ITEMS = 200
 
 

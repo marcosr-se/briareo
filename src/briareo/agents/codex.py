@@ -19,7 +19,7 @@ from collections.abc import Sequence
 
 from ..card import whole
 from ..channel import Line, Refused, say
-from ..events import APART, APART_ANSWERED, RESUMED, critical_reason, own_command, own_words, summarize
+from ..events import APART, APART_ANSWERED, RESUMED, critical_reason, first_line, own_command, own_words, summarize
 from ..processes import QUIETLY
 from ..rules import CRITICAL, assess, left_waiting, redact
 from ..yours import apply
@@ -168,6 +168,8 @@ def build_event(payload: dict) -> dict | None:
                 event["card"] = whole(tool_input, folder, tool=language)
         case "PermissionRequest":
             event |= {"tool": tool, "detail": summarize(tool_input)}
+        case "UserPromptSubmit":
+            event["prompt"] = first_line(payload.get("prompt"))
         case "SessionStart" if payload.get("source") == "compact":
             return None  # it goes on with what it was doing
         case "SessionStart":

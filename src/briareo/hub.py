@@ -20,6 +20,7 @@ from . import history, processes
 from .agents import CLAUDE, WATCHED, Provider, custom, find, find_command, installed, named, notices_agents, shell
 from .card import rows
 from .channel import Refused
+from .changes import Album, Changes
 from .copies import is_there, main_of, make_copy, project_of, root_of, territory, why_no_copy
 from .events import (
     ANSWERED, APART, APART_ANSWERED, ASKING, BEGIN, DECIDED, END, EXITED, FAILED, FINISHED, IDLE, LIMITS, NOT_WATCHED, OPEN, READY, RESUMED, STARTING, UNANSWERED, WAITING, WORKING,
@@ -219,6 +220,7 @@ class Agent:
         self.asked_at = float("-inf")  # when it last asked something in the terminal, without its subagents
         self.answered: deque[str] = deque(maxlen=20)  # what its model has already answered there
         self.called: dict[str, float] = {}  # when it last did for each reason, since you looked
+        self.changes: Changes | None = None  # what each of your messages has changed
 
     def describe(self) -> dict:
         state = FINISHED if self.finished and self.state == IDLE else self.state
@@ -269,6 +271,7 @@ class Hub:
         tidy(log_dir)
         self._usage = read_usage(usage_path(log_dir))
         self._saved = Saved(log_dir)
+        self._album = Album(log_dir / "changes")
         self.update: dict = {}  # what there is to say of a newer Briareo
         self.quiet = self._saved.quiet()  # whether warnings stay inside the window
         self.choices: dict[str, Choice] = {}
@@ -350,6 +353,7 @@ class Hub:
         agent = Agent(folder, self.log_dir, session, copy, provider)
         agent.place, agent.named = place, named
         agent.safe = self._is_safe(agent)
+        agent.changes = Changes(self._album.place / agent.id, self._environment)
         with self._lock:
             agent.name = self._free(name or agent.name)
             self.agents[agent.id] = agent
@@ -373,6 +377,15 @@ class Hub:
             folder = Path(one["folder"]) if one["folder"] else folder
             found.append(history.shown(one, name or (default_name(folder) if folder else "Agent"), shown_path(folder) if folder else ""))
         return found
+
+    def changes(self, agent_id: str) -> dict | None:
+        """What each message to an agent has changed in its folder."""
+        agent = self.agents.get(agent_id)
+        return agent.changes.told() | {"name": agent.name, "folder": shown_path(agent.folder)} if agent else None
+
+    def changed_lines(self, agent_id: str, key: object, number: object) -> dict | None:
+        agent = self.agents.get(agent_id)
+        return agent.changes.lines(key, number) if agent else None
 
     def mark_harmless(self, id: object, harmless: object) -> bool:
         return isinstance(id, str) and history.mark(self.log_dir, id, harmless is True)
@@ -652,6 +665,19 @@ class Hub:
             self._save()
             self.send("agent", agent=agent.describe())
 
+    def _follow_changes(self, agent: Agent, event: dict) -> None:
+        if event.get("subagent"):
+            return
+        match event.get("event"):
+            case "SessionStart":
+                agent.changes.opened(agent.folder)
+            case "UserPromptSubmit":
+                agent.changes.asked(agent.folder, clean(event.get("prompt", "")))
+            case "Stop":
+                agent.changes.ended(not event.get("running"))
+            case "StopFailure" | "Interrupt" | "SessionEnd":
+                agent.changes.ended()
+
     def _follow_conversation(self, agent: Agent, event: dict) -> None:
         session = conversation_after(event, agent.session, agent.provider.valid_session)
         if session == agent.session:
@@ -872,6 +898,7 @@ class Hub:
                 self._offer(agent)
             self._save()
             self._refuse(agent)
+            agent.changes.close()
             agent.output.close()
             if agent.process:
                 agent.process.terminate()
@@ -887,6 +914,7 @@ class Hub:
             if process:
                 process.wait_closed()
         self._listener.close()
+        self._album.close()
 
     def show(self, agent_id: str) -> None:
         """Bring an agent to the front of the window, if it is still there."""
@@ -1058,7 +1086,7 @@ class Hub:
 
     def _keep(self, agent: Agent, event: dict) -> None:
         try:
-            append(agent.log, {name: value for name, value in event.items() if name != "card"})
+            append(agent.log, {name: value for name, value in event.items() if name not in ("card", "prompt")})
         except OSError:
             pass  # without a record, but it has been heard
 
@@ -1190,6 +1218,7 @@ class Hub:
             self._settle(agent, first_state(provider) if provider.watched and event.get("watched") is True else NOT_WATCHED)
             agent.writing, agent.over, agent.subject, agent.effort, agent.figures = "", False, "", "", {}
             agent.model, agent.context = "", None
+            agent.changes.forget()
             if event.get("told") is True and agent.state == READY:
                 self._settle(agent, STARTING)
             cwd = event.get("cwd")
@@ -1249,6 +1278,7 @@ class Hub:
             agent.apart = time.monotonic() + APART_DELAY if name == APART_ANSWERED else None
         self._follow_place(agent, event)
         self._follow_conversation(agent, event)
+        self._follow_changes(agent, event)
         if name in ("PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"):
             agent.asked.pop("", None)
         match name:

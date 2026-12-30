@@ -232,7 +232,9 @@ document.addEventListener("visibilitychange", () => {
 function update(info) {
   const agent = agents.get(info.id);
   if (!agent) return;
+  const before = agent.info.state;
   agent.info = info;
+  if (info.id === changing?.agent && info.state !== before && !$("changes").hidden) readChanges();
   const [, name] = agent.button.children;
   if (name.textContent !== info.name) name.textContent = name.title = info.name;
   label(agent);
@@ -271,6 +273,7 @@ function remove(id) {
   agent.row.remove();
   agent.lines.remove();
   agents.delete(id);
+  if (changing?.agent === id) closeChanges();
   takeAway(id);
   if (editing === id) editing = null;
   if (active === id) show(another()); else place();
@@ -319,6 +322,7 @@ function render() {
     $("safe").title = mode === "safe" ? "Its commands can only change files in this project" : "Its commands can change any of your files";
     $("effort").hidden = !effort;
     $("effort").textContent = effort ? `Effort: ${effort}` : "";
+    $("changes-see").hidden = !agent.info.watched || ["not watched", "exited"].includes(agent.info.state);
     $("close").textContent = terminal ? "Close terminal" : "Close agent";
     if (!editing) $("name").value = name;
     $("folder").firstChild.textContent = $("folder").title = folder;
@@ -604,12 +608,12 @@ let settings = { font: 13, warn_usage: true, awake: true, updates: true };  // u
 let picked = null;  // the folder that the list is for
 function focusQuestion() {
   // Once the danger that was over it has gone, it gets them back.
-  const first = { link: () => $("link-cancel"), picker: () => $("picker-list").firstChild, send: () => $("send-note"), options: () => $("options-done"), stopped: () => $("stopped-list").querySelector("[aria-selected=true]") ?? $("stopped-done") };
+  const first = { link: () => $("link-cancel"), picker: () => $("picker-list").firstChild, send: () => $("send-note"), options: () => $("options-done"), stopped: () => $("stopped-list").querySelector("[aria-selected=true]") ?? $("stopped-done"), changes: focusChanges };
   for (const [name, find] of Object.entries(first)) if (!$(name).hidden) { find()?.focus(); return; }
 }
 // What is asked over the terminals gets the keys, unless a dangerous command has hidden it.
 function blockWork() {
-  $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden && $("options").hidden && $("stopped").hidden && $("link").hidden);
+  $("work").inert = !document.body.classList.contains("danger") && !($("picker").hidden && $("send").hidden && $("options").hidden && $("stopped").hidden && $("changes").hidden && $("link").hidden);
 }
 // You may come back from installing one.
 window.addEventListener("focus", () => { if (picking && !picking.providers.length) call("look_again", picking.id); });
@@ -855,6 +859,140 @@ $("stopped-harmless").onclick = async () => {
   // The list has been made again, so whoever was in it, or pressed with the mouse, would be left without the keys.
   if (document.activeElement !== $("stopped-harmless")) $("stopped-list").querySelector("[aria-selected=true]")?.focus();
 };
+
+// What each message has changed. On the left your messages, each with its files, and on the right the lines of one of them.
+let changing = null;  // the agent, what is known of it, the message that is open, the file that is read and its lines
+const made = (kind, className, textContent) => Object.assign(document.createElement(kind), { className, textContent });
+const counted = ({ added, removed }) => [...(added ? [" ", made("span", "plus", `+${added}`)] : []), ...(removed ? [" ", made("span", "minus", `−${removed}`)] : [])];
+const messageOf = () => changing.messages.find(({ id }) => id === changing.open);
+function focusChanges() {
+  const list = $("changes-list");
+  return list.querySelector("[aria-current=true]") ?? list.querySelector("[aria-expanded=true]") ?? $("changes-done");
+}
+function renderChanges() {
+  const { messages, problem, name, folder, more } = changing;
+  $("changes-title").textContent = `What has changed in ${name}`;
+  $("changes-folder").textContent = folder;
+  $("changes-none").textContent = problem || (messages.length ? more ? "There are too many new files, so some are not here." : ""
+    : "Nothing is known yet. It begins with your next message to this agent.");
+  $("changes-both").hidden = !messages.length;
+  $("changes-list").replaceChildren(...messages.flatMap((message) => {
+    const { id, text, ts, over, count, files } = message;
+    const open = id === changing.open;
+    const row = Object.assign(document.createElement("button"), { className: "message", onclick: () => openMessage(open ? null : id) });
+    row.setAttribute("aria-expanded", open);
+    row.dataset.key = id;
+    const about = made("small", "", id === "all" ? `since ${when(ts)}` : `${when(ts)}${over ? "" : " · working"}`);
+    about.append(count ? ` · ${count} file${count > 1 ? "s" : ""}` : " · nothing changed", ...counted(message));
+    row.append(made("b", "", id === "all" ? "Everything" : text || "Message"), about);
+    if (!open) return [row];
+    return [row, ...files.map((file, number) => {
+      const one = Object.assign(document.createElement("button"), { className: "file", title: file.old ? `${file.old} → ${file.path}` : file.path, onclick: () => readFile(number) });
+      one.setAttribute("aria-current", number === changing.file);
+      one.dataset.key = `${id}/${number}`;
+      const path = document.createElement("code");
+      path.append(Object.assign(document.createElement("bdi"), { dir: "ltr", textContent: file.path }));
+      const [added, removed] = file.lines ?? [0, 0];
+      const lines = made("span", "count", "");
+      lines.append(...counted({ added, removed }));
+      one.append(path, ...(file.kind === "changed" ? [] : [made("small", "", file.kind)]), lines);
+      return one;
+    }), ...(count > files.length ? [made("p", "", `And ${count - files.length} more.`)] : [])];
+  }));
+}
+function renderLines() {
+  const { lines: said, file } = changing;
+  const about = (text) => $("changes-one").replaceChildren(made("p", "", text));
+  if (file === null) { about(messageOf()?.count === 0 ? "This message changed nothing." : "Choose a file to see what has changed in it."); return; }
+  if (said === undefined) { about("Reading…"); return; }
+  if (!said) { about("It can't be read any more. Close this and open it again."); return; }
+  if (!said.lines.length) { about(said.binary ? "It is not text, or it is too large to show." : messageOf().files[file].old ? "It has only moved." : "It is empty, or only its permissions have changed."); return; }
+  $("changes-one").replaceChildren(...said.lines.map(({ kind, text, before, after }) => {
+    const row = made("div", kind, "");
+    // With words too, because whoever does not see the colours has to know which is which.
+    const mark = made("b", "", { added: "+", removed: "−" }[kind] ?? "");
+    row.append(made("i", "", kind === "gap" ? "…" : after ?? before), mark, made("code", "", text));
+    return row;
+  }), ...(said.more ? [made("p", "", "There is more, but it is too long to show here.")] : []));
+}
+// The list is made again, so whoever was in it would be left without the keys.
+function redrawChanges() {
+  const inside = $("changes-list").contains(document.activeElement);
+  const key = document.activeElement?.dataset.key;
+  const at = $("changes-list").scrollTop;
+  renderChanges();
+  $("changes-list").scrollTop = at;
+  if (inside) ([...$("changes-list").children].find((row) => row.dataset.key === key) ?? focusChanges()).focus();
+}
+async function readFile(number) {
+  const { agent, open } = changing;
+  const { key } = messageOf();
+  changing.file = number;
+  changing.lines = undefined;
+  redrawChanges();
+  renderLines();
+  let said = null;
+  try { said = await ask("changed_lines", agent, key, number); } catch (error) { console.error("changed_lines", error); }
+  // You may have gone to another one in the meantime.
+  if (changing?.agent !== agent || changing.open !== open || changing.file !== number || messageOf()?.key !== key) return;
+  changing.lines = said;
+  renderLines();
+  $("changes-one").scrollTop = 0;
+}
+function openMessage(id) {
+  Object.assign(changing, { open: id, file: null, lines: undefined });
+  if (messageOf()?.files.length) { readFile(0); return; }
+  redrawChanges();
+  renderLines();
+}
+// Also when the agent begins or ends something with this open. What you were reading stays, unless it is another thing now.
+async function readChanges() {
+  const { agent } = changing;
+  const turn = changing.turn = (changing.turn ?? 0) + 1;
+  let said = null;
+  try { said = await ask("changes", agent); } catch (error) { console.error("changes", error); }
+  if (!said || changing?.agent !== agent || changing.turn !== turn) return false;
+  const old = changing.messages && messageOf();
+  const path = old?.files[changing.file]?.path;
+  Object.assign(changing, said);
+  if (!old) return true;
+  const now = messageOf();
+  if (now?.key === old.key) { redrawChanges(); return true; }
+  const number = now ? now.files.findIndex((file) => file.path === path) : -1;
+  if (number >= 0) { readFile(number); return true; }
+  openMessage(now?.id ?? null);
+  return true;
+}
+async function openChanges() {
+  if (!active || changing) return;
+  changing = { agent: active, messages: null, open: null, file: null, lines: undefined };
+  const mine = changing;
+  if (!await readChanges()) { if (changing === mine) changing = null; return; }
+  $("changes").hidden = false;
+  blockWork();
+  // The last message is what you have most probably come to see.
+  openMessage((changing.messages[1] ?? changing.messages[0])?.id ?? null);
+  focusChanges().focus();
+}
+function closeChanges() {
+  if (!changing) return;
+  changing = null;
+  $("changes").hidden = true;
+  $("changes-list").replaceChildren();
+  $("changes-one").replaceChildren();
+  blockWork();
+}
+$("changes-see").onclick = openChanges;
+$("changes-done").onclick = () => { closeChanges(); $("changes-see").focus(); };
+$("changes").onkeydown = (event) => {
+  if (event.key === "Escape") { $("changes-done").click(); return; }
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  const rows = [...$("changes-list").querySelectorAll("button")];
+  const at = rows.indexOf(document.activeElement);
+  if (!step || at < 0) return;
+  event.preventDefault();
+  rows[at + step]?.focus();
+};
 function openSettings(open) {
   $("options").hidden = !open;
   if (open) { renderHistory(); readHistory("history"); }
@@ -919,6 +1057,7 @@ async function listen() {
 
 // What you ask for is seen at once: the settings would cover it.
 const leaveSettings = () => {
+  closeChanges();
   if (!$("stopped").hidden) { closeStopped(); openSettings(false); }
   if (!$("options").hidden) openSettings(false);
 };
@@ -949,7 +1088,7 @@ $("reset").onclick = () => resetPanels();
 $("close").onclick = () => active && call("close", active);
 $("quiet").onclick = toggleQuiet;
 $("set-quiet").onclick = toggleQuiet;
-$("settings").onclick = () => { closeStopped(); openSettings(true); };
+$("settings").onclick = () => { closeStopped(); closeChanges(); openSettings(true); };
 $("options-done").onclick = () => openSettings(false);
 $("options").onkeydown = (event) => { if (event.key === "Escape") openSettings(false); };
 $("font-less").onclick = () => sizeText(settings.font - 1);
@@ -973,7 +1112,7 @@ document.addEventListener("keydown", (event) => {
   if (which === "list") { event.preventDefault(); leaveSettings(); (agents.get(active)?.button ?? $("new")).focus(); }
   if (which === "big") { event.preventDefault(); if (!event.repeat) makeBig(active); }
   if (which === "quiet") { event.preventDefault(); if (!event.repeat) toggleQuiet(); }
-  if (which === "settings") { event.preventDefault(); if (!shown) { if ($("stopped").hidden) openSettings($("options").hidden); else leaveSettings(); } }
+  if (which === "settings") { event.preventDefault(); if (!shown) { closeChanges(); if ($("stopped").hidden) openSettings($("options").hidden); else leaveSettings(); } }
   const size = { "+": settings.font + 1, "=": settings.font + 1, "-": settings.font - 1, 0: 13 }[event.key];
   if (size) { event.preventDefault(); sizeText(size); }
   // As they are in the list, and also in the keyboards where the numbers need Shift.
