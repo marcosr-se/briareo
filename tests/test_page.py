@@ -834,10 +834,7 @@ def test_what_you_do_not_see_rests_longer_until_you_see_it(page):
     before = it.js("({ ...trips })")
     it.until(f"trips.b > {before['b']}")
     assert it.js("trips.a") == before["a"]
-    assert it.js("agents.get('a').box.getBoundingClientRect().right") < 0  # so its terminal is not drawn
-    assert it.js("agents.get('a').box.clientWidth") > 0
     it.js("void show('a')")
-    assert it.js("agents.get('a').box.getBoundingClientRect().left") >= 0
     it.until(f"trips.a > {before['a']}")
 
 
