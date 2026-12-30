@@ -1000,6 +1000,35 @@ def test_a_danger_can_be_answered_without_the_mouse(page):
     assert it.js("document.activeElement === $('danger-command')") and it.calls("decide") == []
 
 
+def test_without_a_danger_the_same_key_goes_to_who_waits_for_you(page):
+    it = page(info("a"), info("b", state="finished"), info("c", state="stopped by an error"), info("d", state="waiting for you"), info("e", state="working"))
+    press = lambda more="": it.js(f"void document.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'j', metaKey: true{more} }}))")
+    it.js("putAway('d')")
+    it.js("show('e')")
+    press(", repeat: true")
+    assert it.js("active") == "e"
+    seen = []
+    for _ in range(4):
+        press()
+        seen.append(it.js("active"))
+    assert seen == ["d", "c", "b", "d"] and not it.js("agents.get('d').minimized")
+    assert it.calls("write") == [] and it.calls("decide") == []
+    it.receive("agent", **in_danger("a", "1"))
+    press()
+    assert it.js("document.activeElement === $('danger-command')")
+    it.receive("agent", agent=info("a"))
+    for id in ("b", "c", "d"):
+        it.receive("agent", agent=info(id))
+    before = it.js("active")
+    press()
+    assert it.js("active") == before  # nobody waits
+    it.click("#settings")
+    it.receive("agent", agent=info("a", state="waiting for you"))
+    it.js("show('b')")
+    press()
+    assert it.js("active") == "a" and not it.shown("#options")
+
+
 def test_says_whether_a_terminal_notices_agents(page):
     choice = {"id": "1", "folder": "~/x", "others": None, "provider": None, "error": "", "problem": "", "providers": []}
     for noticed in (True, False):

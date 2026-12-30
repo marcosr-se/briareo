@@ -915,6 +915,14 @@ const leaveSettings = () => {
   if (!$("options").hidden) openSettings(false);
 };
 const goTo = (id) => { leaveSettings(); show(id); };
+// The next agent that waits for you: first those that ask, then those that an error stopped and then those that have finished.
+// From one of them it goes on to the one after it, so that none is left without its turn.
+const WAITS = ["waiting for you", "stopped by an error", "finished"];
+function goToWaiting() {
+  const listed = [...$("agents").children, ...$("minimized").children].map((row) => [...agents].find(([, one]) => one.row === row)).filter(Boolean);
+  const those = WAITS.flatMap((state) => listed.filter(([, { info }]) => info.state === state).map(([id]) => id));
+  if (those.length) goTo(those[(those.indexOf(active) + 1) % those.length]);
+}
 const resume = (id) => { leaveSettings(); return call("resume", id); };
 const create = () => { leaveSettings(); return ask("choose_folder"); };
 $("new").onclick = create;
@@ -952,6 +960,7 @@ document.addEventListener("keydown", (event) => {
   if (which === "terminal" || which === "new") { event.preventDefault(); if (which === "terminal") openTerminal(); else create(); }
   // Only to its text: from there, Tab goes to the answers, so no key approves anything by itself.
   if (which === "danger" && shown) { event.preventDefault(); $("danger-command").focus(); }
+  if (which === "danger" && !shown) { event.preventDefault(); if (!event.repeat) goToWaiting(); }
   // The terminal keeps Tab for the agent, so this is the way out of it.
   if (which === "list") { event.preventDefault(); leaveSettings(); (agents.get(active)?.button ?? $("new")).focus(); }
   if (which === "big") { event.preventDefault(); if (!event.repeat) makeBig(active); }
