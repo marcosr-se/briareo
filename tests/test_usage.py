@@ -81,6 +81,15 @@ def test_your_own_status_line_is_kept(tmp_path, monkeypatch, capsys, there):
     assert capsys.readouterr().out == "mine\n"
 
 
+def test_the_model_and_the_context_are_told_only_if_they_are_right():
+    assert usage.mind({"model": {"id": "x", "display_name": "Opus 5.6 (1M context)"}, "context_window": {"used_percentage": 41.6}}) == {
+        "model": "Opus 5.6 (1M context)", "context": 42}
+    assert usage.mind({"context_window": {"used_percentage": 100.4}}) == {"context": 100}
+    for wrong in (None, "x", True, -1, float("nan"), float("inf"), [], 1e9):
+        assert usage.mind({"model": {"display_name": "a\nb"}, "context_window": {"used_percentage": wrong}}) == {}
+        assert usage.mind({"model": wrong, "context_window": wrong}) == {}
+
+
 def test_warns_once_for_each_level_of_each_limit():
     def usage(session, resets=10_000):
         return {"session": {"used": session, "resets": resets}, "week": {"used": 10, "resets": 90_000}}

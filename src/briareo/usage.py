@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -31,6 +32,8 @@ MARGIN = 3600
 RESET_DROP = 10  # points below a warning that only a reset explains
 MAX_SIZE = 100_000  # bytes of the file
 STATUS_PATIENCE = 1  # seconds. The next status line will say it again
+# The name of a model: some plain letters, because it goes next to the state of the agent.
+MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .()+-]{0,59}")
 
 
 def is_number(value: object) -> bool:
@@ -136,6 +139,17 @@ def own_status_line(raw: str) -> str:
         return ""
 
 
+def mind(said: dict) -> dict:
+    """The model of a conversation and how full its context is, in percent. Only what is said, and as it should be."""
+    found = {}
+    model, context = said.get("model"), said.get("context_window")
+    if isinstance(model, dict) and isinstance(name := model.get("display_name"), str) and MODEL.fullmatch(name):
+        found["model"] = name
+    if isinstance(context, dict) and type(used := context.get("used_percentage")) in (int, float) and 0 <= used < 1000:
+        found["context"] = min(100, round(used))
+    return found
+
+
 def status_main(address: str) -> None:
     raw = sys.stdin.read()
     said = json.loads(raw)
@@ -143,6 +157,6 @@ def status_main(address: str) -> None:
     level = effort.get("level") if isinstance(effort, dict) else ""
     print(own_status_line(raw), end="", flush=True)
     try:
-        say(address, {"event": LIMITS, "limits": limits or {}, "effort": str(level or "")[:20]}, STATUS_PATIENCE)
+        say(address, {"event": LIMITS, "limits": limits or {}, "effort": str(level or "")[:20], **mind(said)}, STATUS_PATIENCE)
     except Refused:
         pass

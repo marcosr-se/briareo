@@ -33,7 +33,7 @@ from .presence import away
 from .rules import redact
 from .saved import MAX_CONVERSATIONS, MOST_PLACES, Conversation, Saved, is_layout, is_setting
 from .titles import Titles
-from .usage import merge, read_usage, save, spent, still_warned, to_warn, told, usage_path
+from .usage import MODEL, merge, read_usage, save, spent, still_warned, to_warn, told, usage_path
 from .yours import MOST_RULES, valid
 
 if sys.platform == "win32":
@@ -210,6 +210,7 @@ class Agent:
         self.spent: dict | None = None  # what its conversation has cost, if it says so
         self.figures: dict = {}  # the last usage that it gave
         self.effort = ""  # how hard its model thinks, if it says so
+        self.model, self.context = "", None  # which one it is and how full its context is, in percent
         self.finished = False  # its last turn ended and you have not seen it
         self.reason = ""  # why it waits for you, apart from the dangers: ASKING, FINISHED or nothing
         self.due: float | None = None  # when to call you about it, if that is still to be done
@@ -224,7 +225,8 @@ class Agent:
         project = default_name(self.folder)
         return {"id": self.id, "name": self.name, "project": "" if self.name.startswith(project) else project, "provider": self.provider.name, "watched": self.provider.watched,
                 "terminal": not self.provider.agent, "usage": self.provider.usage, "unsaid": not self.provider.tells_questions, "spent": self.spent,
-                "effort": self.effort if self.provider.watched and self.state not in (NOT_WATCHED, EXITED) else "",
+                **(dict(effort=self.effort, model=self.model, context=self.context) if self.provider.watched and self.state not in (NOT_WATCHED, EXITED)
+                   else dict(effort="", model="", context=None)),
                 "folder": shown_path(self.folder), "state": state,
                 "place": self.place, "copy": "new" if self.copying else "yes" if project_of(self.folder) else "",
                 "mode": self.mode(), "notice": self.notice, "dangers": [danger | {"agent": self.name} for danger in self.dangers.values()]}
@@ -1101,8 +1103,11 @@ class Hub:
         if agent.provider.usage != "plan":
             return
         effort = event.get("effort", "")
-        if effort != agent.effort and re.fullmatch("[a-z]*", effort):
-            agent.effort = effort
+        effort = effort if re.fullmatch("[a-z]*", effort) else agent.effort
+        model = model if MODEL.fullmatch(model := event.get("model", "")) else ""
+        now = effort, model, event.get("context")
+        if now != (agent.effort, agent.model, agent.context):
+            agent.effort, agent.model, agent.context = now
             self._changed(agent)
         figures = told(event.get("limits", {}), time.time())
         merged = merge(self._usage, figures, agent.figures, time.time())
@@ -1184,6 +1189,7 @@ class Hub:
             agent.session, agent.launched = "", time.monotonic()
             self._settle(agent, first_state(provider) if provider.watched and event.get("watched") is True else NOT_WATCHED)
             agent.writing, agent.over, agent.subject, agent.effort, agent.figures = "", False, "", "", {}
+            agent.model, agent.context = "", None
             if event.get("told") is True and agent.state == READY:
                 self._settle(agent, STARTING)
             cwd = event.get("cwd")

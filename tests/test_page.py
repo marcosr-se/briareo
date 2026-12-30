@@ -52,7 +52,7 @@ window.pywebview = { api: { call: async (code, name, args) => {
 
 def info(id, **more):
     return {"id": id, "name": id, "provider": "Claude Code", "watched": True, "terminal": False, "folder": f"~/{id}",
-            "state": "idle", "copy": "", "mode": "", "project": "", "notice": None, "dangers": [], "usage": "plan", "unsaid": False, "spent": None, "effort": ""} | more
+            "state": "idle", "copy": "", "mode": "", "project": "", "notice": None, "dangers": [], "usage": "plan", "unsaid": False, "spent": None, "effort": "", "model": "", "context": None} | more
 
 
 def a_danger(agent, command, **more):
@@ -727,6 +727,20 @@ def test_the_effort_is_next_to_the_name_and_in_the_title_of_its_panel(page):
     assert it.text("#effort") == "Effort: max"
     it.js("void show('b')")
     assert not it.shown("#effort") and "effort" not in it.js("agents.get('b').head.children[2].textContent")
+
+
+def test_the_list_says_the_model_and_the_context_of_each_agent(page):
+    it = page(info("a", state="working", model="Opus 5.6 (1M context)", context=42), info("b", model="Haiku 5.5", context=88, project="shop"),
+              info("c", provider="OpenCode"), info("d", context=0))
+    said = lambda id: it.js(f"agents.get('{id}').button.lastElementChild.textContent")
+    high = lambda id: it.js(f"Boolean(agents.get('{id}').button.querySelector('.context.high'))")
+    assert [said(id) for id in "abcd"] == ["Opus 5.6 · working · 42%", "Haiku 5.5 · idle · 88% · shop", "OpenCode · idle", "Claude Code · idle · 0%"]
+    assert [high(id) for id in "abcd"] == [False, True, False, False]
+    assert it.js("agents.get('a').button.title") == "Claude Code · Opus 5.6 (1M context) · 42% of its context used\nDouble-click to rename"
+    it.js("void (putAway('a'), putAway('b'))")
+    assert (said("a"), said("b")) == ("working", "idle · 88%")  # out of the way, only what matters
+    it.receive("agent", agent=info("b", model="<b>x</b>", context=79))
+    assert said("b") == "idle" and not it.js("agents.get('b').button.querySelector('small b')")
 
 
 def test_a_double_click_in_the_list_renames_agents_and_terminals(page):

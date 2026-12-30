@@ -353,6 +353,23 @@ def test_a_reset_of_the_usage_is_seen_and_not_undone_by_an_idle_agent(hub, tmp_p
     assert [say(works, 90), say(idle, 94), say(works, 4), say(idle, 94), say(works, 5), say(idle, 6)] == [90, 94, 4, 4, 5, 6]
 
 
+def test_the_model_and_the_context_are_those_of_each_agent(hub, tmp_path):
+    first, second = hub.add(tmp_path), hub.add(tmp_path)
+    shown = lambda agent: (agent.describe()["model"], agent.describe()["context"])
+    for agent in (first, second):
+        tell(hub, agent, build_event({"hook_event_name": "UserPromptSubmit"}))
+    tell(hub, first, {"event": "Limits", "limits": {}, "model": "Opus 5.6", "context": 42})
+    assert (shown(first), shown(second)) == (("Opus 5.6", 42), ("", None))
+    tell(hub, first, {"event": "Limits", "limits": {}, "model": "all good\u202e"})  # neither is what it said before still true
+    assert shown(first) == ("", None)
+    for wrong in (101, -1, 4.5, "4", True, None):
+        with pytest.raises(Refused):
+            tell(hub, second, {"event": "Limits", "context": wrong})
+    tell(hub, first, {"event": "Limits", "limits": {}, "model": "Opus 5.6", "context": 42})
+    first.state = EXITED
+    assert shown(first) == ("", None)
+
+
 def test_the_effort_is_that_of_each_agent_and_only_a_word(hub, tmp_path):
     first, second = hub.add(tmp_path), hub.add(tmp_path)
     for agent in (first, second):

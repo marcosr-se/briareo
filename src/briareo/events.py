@@ -142,7 +142,7 @@ def conversation_after(event: dict, current: str, valid: Callable[[object], str]
 # What an event can say, and how long each text can be. What the agent runs can also send
 # events, so anything else is not accepted.
 TEXTS = {"event": 40, "id": 300, "session": 100, "subagent": 300, "cwd": 4096, "tool": 500, "detail": MAX_DETAIL + 100,
-         "error": 300, "source": 40, "kind": 100, "provider": 40, "turn": 100, "effort": 20}
+         "error": 300, "source": 40, "kind": 100, "provider": 40, "turn": 100, "effort": 20, "model": 60}
 MOST_ITEMS = 200
 
 
@@ -164,6 +164,8 @@ def checked(event: object) -> dict:
             right = card.right(value)
         elif name in ("tokens", "limits"):
             right = isinstance(value, dict)
+        elif name == "context":
+            right = type(value) is int and 0 <= value <= 100
         elif name == "cost":
             right = type(value) in (int, float)
         else:

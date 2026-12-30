@@ -168,10 +168,18 @@ async function listenForReader() {
 }
 window.addEventListener("focus", () => { if (connected) listenForReader(); });
 
+// From here on little is left of the context of an agent, and soon it will have to sum up the conversation.
+const FULL = 80;
 function label({ info, button, side, minimized, term }) {
-  const { id, name, provider, state, copy, terminal, project } = info;
-  button.lastElementChild.textContent = terminal && state === "open" ? provider : minimized ? state : [provider, state, ...(copy ? ["copy"] : []), ...(project ? [project] : [])].join(" · ");
-  button.title = agents.get(id)?.warned.hidden === false ? agents.get(id).warned.title : minimized ? `${provider}: click to bring it back` : state === "ready" ? `${provider} says nothing until your first message` : "Double-click to rename";
+  const { id, name, provider, state, copy, terminal, project, model, context } = info;
+  const known = typeof context === "number" && (!minimized || context >= FULL);
+  const used = Object.assign(document.createElement("span"), { className: context >= FULL ? "context high" : "context", textContent: `${context}%` });
+  const which = model ? model.replace(/ *\(.*/, "") : provider;  // the name of the model already says whose it is
+  const parts = terminal && state === "open" ? [provider] : minimized ? [state, ...(known ? [used] : [])]
+    : [which, state, ...(known ? [used] : []), ...(copy ? ["copy"] : []), ...(project ? [project] : [])];
+  button.lastElementChild.replaceChildren(...parts.flatMap((part, at) => (at ? [" · ", part] : [part])));
+  const about = model || typeof context === "number" ? `${[provider, ...(model ? [model] : []), ...(typeof context === "number" ? [`${context}% of its context used`] : [])].join(" · ")}\n` : "";
+  button.title = agents.get(id)?.warned.hidden === false ? agents.get(id).warned.title : minimized ? `${about || `${provider}: `}${about ? "Click" : "click"} to bring it back` : state === "ready" ? `${provider} says nothing until your first message` : `${about}Double-click to rename`;
   side.title = minimized ? `Close ${terminal ? "terminal" : "agent"}` : "Minimize: it keeps working";
   term.textarea?.setAttribute("aria-label", `Terminal of ${name}`);
   side.setAttribute("aria-label", `${minimized ? "Close" : "Minimize"} ${name}`);
