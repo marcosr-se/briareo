@@ -133,8 +133,11 @@ os.environ.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_BASE_URL=f"http://127
 
 (ROOT / "config" / "opencode").mkdir()
 (ROOT / "config" / "opencode" / "opencode.json").write_text(json.dumps({
-    "model": "anthropic/claude-sonnet-4-5", "update": False, "share": "disabled",
-    "providers": {"anthropic": {"settings": {"baseURL": f"http://127.0.0.1:{server.server_port}/v1", "apiKey": KEY}}}}), "utf-8")
+    "model": "anthropic/stand-in", "update": False, "share": "disabled",
+    "providers": {"anthropic": {"settings": {"baseURL": f"http://127.0.0.1:{server.server_port}/v1", "apiKey": KEY},
+        # Its own, because those of the catalogue on the internet go away, and then OpenCode would ask another one, out of here.
+        "models": {"stand-in": {"name": "Stand-in", "capabilities": {"tools": True, "input": ["text"], "output": ["text"]},
+                                "limit": {"context": 200_000, "output": 8000}}}}}}), "utf-8")
 
 (ROOT / "codex").mkdir()
 os.environ["CODEX_HOME"] = str(ROOT / "codex")
