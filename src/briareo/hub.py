@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import history, processes
-from .agents import CLAUDE, WATCHED, Provider, custom, find, find_command, installed, named, notices_agents, shell
+from .agents import CLAUDE, WATCHED, LocalClaude, Provider, custom, find, find_command, installed, named, notices_agents, shell, with_local_models
 from .card import rows
 from .channel import Refused
 from .changes import Album, Changes
@@ -162,6 +162,7 @@ class Choice:
     others: list[str] | None = None  # the names of the agents that are there, once there is a need to ask
     problem: str = ""  # why it cannot be an isolated copy, if it cannot
     root: str = ""  # the project it is in, which is what has a mode
+    local: list[LocalClaude] | None = None  # with the models of this computer, once you have asked for them
 
 
 class Agent:
@@ -436,6 +437,17 @@ class Hub:
                 choice.providers = found
                 self.send("choices", choices=self._describe_choices())
 
+    def look_local(self, choice_id: str) -> None:
+        """See which models there are in this computer. Only when you ask, so nobody else waits for it."""
+        choice = self.choices.get(choice_id)
+        if choice is None or CLAUDE not in choice.providers:
+            return
+        found = with_local_models()
+        with self._lock:
+            if self.choices.get(choice_id) is choice:
+                choice.local = found
+                self.send("choices", choices=self._describe_choices())
+
     def open_terminal(self) -> None:
         """A terminal in your home, as any other app would open it."""
         self.add(Path.home(), name="Terminal", provider=shell(self._environment()))
@@ -449,7 +461,7 @@ class Hub:
             choice = self.choices.get(choice_id)
             if choice is None or choice.provider:
                 return
-            provider = next((one for one in choice.providers if one.id == provider_id), None)
+            provider = next((one for one in (*choice.providers, *(choice.local or ())) if one.id == provider_id), None)
             if provider_id == "other":
                 try:
                     provider = custom(command, self._env or {})
@@ -606,6 +618,8 @@ class Hub:
         return [{"id": id, "folder": shown_path(choice.folder), "others": choice.others, "problem": choice.problem,
                  "error": choice.error, "provider": choice.provider.name if choice.provider else "",
                  "providers": [{"id": one.id, "name": one.name, "watched": one.watched, "safe": one.can_be_safe} for one in choice.providers],
+                 "can_be_local": CLAUDE in choice.providers,
+                 "local": None if choice.local is None else [{"id": one.id, "model": clean(one.found.model), "note": one.note()} for one in choice.local],
                  # Only to who has none, because the others know already what an agent is.
                  "missing": [] if choice.providers else [{"id": one.id, "name": one.name, "about": one.about, "install": one.install} for one in WATCHED],
                  "safe": choice.root not in self._saved.standard(), "noticed": notices_agents(self._env or {})}

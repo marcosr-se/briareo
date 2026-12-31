@@ -1,0 +1,169 @@
+"""Claude Code with a model of this computer, which Ollama or LM Studio runs.
+
+To Briareo it is the same Claude Code, with the same hooks, so it is watched in the same way. Only
+who answers it is another one: a program that listens in this computer, and nowhere else.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from ..names import clean
+from .claude import ClaudeCode, claude_problem
+
+HOST = "127.0.0.1"
+TIMEOUT = 2  # seconds. If it is not running, the system says so at once
+MAX_ANSWER = 5_000_000
+MOST_MODELS = 100
+LEAST_CONTEXT = 25_000  # with less, what Claude Code says at the start hardly fits
+# It ends up among the arguments of claude, and in the file of the conversations, which others can write.
+MODEL = re.compile(r"[A-Za-z0-9][\w.:/@+-]{0,199}", re.ASCII)
+# What would take Claude Code to another place, whatever the address says.
+ELSEWHERE = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+
+
+@dataclass(frozen=True)
+class Found:
+    """A model that you have."""
+
+    model: str
+    size: int = 0  # in bytes, or nothing if it is not known
+    context: int = 0  # how much it reads at once now, if it says so
+    tools: bool = True  # False only if it says that it was not made to use them
+
+
+@dataclass(frozen=True)
+class Server:
+    id: str
+    name: str
+    port: int
+    path: str  # where it says which models you have
+    read: Callable[[dict], Found | None]  # one of them, or None if it is of no use here
+
+
+def _number(value: object) -> int:
+    return value if type(value) is int and value > 0 else 0
+
+
+def _of_ollama(one: dict) -> Found | None:
+    # Those of its cloud are in the same list, but what you write to them leaves this computer.
+    if one.get("remote_host") or one.get("remote_model"):
+        return None
+    details, can = one.get("details"), one.get("capabilities")
+    if isinstance(details, dict) and "bert" in str(details.get("family")):
+        return None  # it only compares texts
+    if isinstance(can, list) and "completion" not in can:
+        return None
+    return Found(one.get("name"), _number(one.get("size")), tools=not isinstance(can, list) or "tools" in can)
+
+
+def _of_lm_studio(one: dict) -> Found | None:
+    if one.get("type") != "llm":
+        return None
+    can, loaded = one.get("capabilities"), one.get("loaded_instances")
+    settings = [each.get("config") for each in loaded if isinstance(each, dict)] if isinstance(loaded, list) else []
+    contexts = [_number(each.get("context_length")) for each in settings if isinstance(each, dict)]
+    return Found(one.get("key"), _number(one.get("size_bytes")), max(contexts, default=0),
+                 not isinstance(can, dict) or can.get("trained_for_tool_use") is not False)
+
+
+SERVERS = (Server("ollama", "Ollama", 11434, "/api/tags", _of_ollama), Server("lmstudio", "LM Studio", 1234, "/api/v1/models", _of_lm_studio))
+
+
+def _ask(server: Server) -> object:
+    """What it says of its models. OSError or ValueError if it does not. No proxy, and it is not followed to any other place."""
+    line = http.client.HTTPConnection(HOST, server.port, timeout=TIMEOUT)
+    try:
+        line.request("GET", server.path)
+        answer = line.getresponse()
+        if answer.status != 200:
+            raise ValueError("It did not say its models.")
+        return json.loads(answer.read(MAX_ANSWER))
+    except (http.client.HTTPException, RecursionError):
+        raise ValueError("It did not say its models.") from None
+    finally:
+        line.close()
+
+
+def models(server: Server) -> list[Found] | None:
+    """The models that you have there, or None if it is not running or is another program."""
+    try:
+        said = _ask(server)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(said, dict) or not isinstance(said.get("models"), list):
+        return None
+    found = [server.read(one) for one in said["models"] if isinstance(one, dict)]
+    return [one for one in found if one and isinstance(one.model, str) and MODEL.fullmatch(one.model)][:MOST_MODELS]
+
+
+@dataclass(frozen=True)
+class LocalClaude(ClaudeCode):
+    server: Server
+    found: Found
+
+    # Nothing of your subscription is spent, and how full Claude Code thinks that its context is would not be true.
+    usage = ""
+
+    def environment(self, address: str, env: dict[str, str]) -> dict[str, str]:
+        # A proxy of yours is for what is out of this computer.
+        apart = ",".join(filter(None, (env.get("NO_PROXY") or env.get("no_proxy"), HOST)))
+        return env | self._answers() | {"NO_PROXY": apart, "no_proxy": apart}
+
+    def _answers(self) -> dict[str, str]:
+        """Who answers Claude Code, in all that it asks."""
+        model = self.found.model
+        return {
+            "ANTHROPIC_BASE_URL": f"http://{HOST}:{self.server.port}", "ANTHROPIC_AUTH_TOKEN": "local", "ANTHROPIC_API_KEY": "",
+            **{f"ANTHROPIC_DEFAULT_{name}_MODEL": model for name in ("OPUS", "SONNET", "HAIKU", "FABLE")},
+            "CLAUDE_CODE_SUBAGENT_MODEL": model, "CLAUDE_CODE_ATTRIBUTION_HEADER": "0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            **dict.fromkeys(ELSEWHERE, "0"),
+        }
+
+    def problem(self, env: dict[str, str]) -> str | None:
+        if problem := claude_problem(env):
+            return problem
+        if (found := models(self.server)) is None:
+            return f"{self.server.name} is not running, so its models cannot answer. Open it and try again."
+        if self.found.model not in [one.model for one in found]:
+            return f"{self.server.name} no longer has {self.found.model}. Get it there again, or choose another model with New agent."
+        return None
+
+    def failure(self, error: str) -> str:
+        if error == "max_output_tokens":
+            return super().failure(error)
+        return f"{self.found.model} did not answer well. Look in {self.server.name} whether it is running, and whether its context is of 64,000 or more."
+
+    def launch(self, address: str, session: str = "", copy: str = "", safe: bool = False) -> list[str]:
+        program, option, settings, *more = super().launch(address, session, copy, safe)
+        # Also in its settings, because those of a project can change the environment, and send what you write to another place.
+        settings = json.loads(settings)
+        settings["env"] = settings.get("env", {}) | self._answers()
+        return [program, option, json.dumps(settings), *more, "--model", self.found.model]
+
+    def note(self) -> str:
+        """What to know before choosing it."""
+        size = f"{self.found.size / 1e9:.1f} GB" if self.found.size else ""
+        few = f"its context is only {self.found.context:,}: give it 64,000 or more there" if 0 < self.found.context < LEAST_CONTEXT else ""
+        return " · ".join(filter(None, (self.server.name, size, few, "" if self.found.tools else "not made to work as an agent")))
+
+
+def _with(server: Server, found: Found) -> LocalClaude:
+    return LocalClaude(f"claude@{server.id}/{found.model}", f"Claude Code with local {clean(found.model)}", ("claude",), server, found)
+
+
+def with_local_models() -> list[LocalClaude]:
+    """Claude Code with each of the models that you have in this computer."""
+    return [_with(server, one) for server in SERVERS for one in models(server) or ()]
+
+
+def find_local(id: object) -> LocalClaude | None:
+    """The one that has this id, without looking whether its model is still there: that is said when it opens."""
+    kind, _, rest = id.partition("@") if isinstance(id, str) else ("", "", "")
+    place, _, model = rest.partition("/")
+    server = next((one for one in SERVERS if one.id == place), None)
+    return _with(server, Found(model)) if kind == "claude" and server and MODEL.fullmatch(model) else None

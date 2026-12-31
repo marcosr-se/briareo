@@ -633,6 +633,36 @@ function renderMode({ id, safe, providers }) {
   $("set-safe").setAttribute("aria-checked", safe);
   $("set-safe").onclick = () => call("safe", id, !safe);
 }
+// Claude Code with a model that you have in this computer. They are looked for when you ask, and again whenever you want.
+let searching = "";  // the folder that waits for them
+function renderLocal({ id, local }) {
+  if (local === null || local === undefined) return;
+  if (searching === id) searching = "";
+  $("local-text").textContent = local.length
+    ? "The model works in this computer and uses its memory. A small one can be slow, or fail often."
+    : "No model was found. Get Ollama (ollama.com) or LM Studio (lmstudio.ai), download a model in it that can use tools, leave it running with its server on, and look again.";
+  const at = [...$("local-list").children].indexOf(document.activeElement);
+  $("local-list").replaceChildren(...local.map(({ id: provider, model, note }) => {
+    const button = document.createElement("button");
+    const [name, about] = ["b", "small"].map((tag) => document.createElement(tag));
+    name.textContent = model;
+    about.textContent = note;
+    button.append(name, about);
+    button.onclick = () => call("pick", id, provider);
+    return button;
+  }));
+  // The list is made again, so whoever was in it would be left without the keys.
+  if (at >= 0) ($("local-list").children[at] ?? $("local-again")).focus();
+}
+async function lookLocal(id) {
+  if (searching === id) return;
+  searching = id;
+  $("picker-form").hidden = true;
+  $("local").hidden = false;
+  $("local-text").textContent = "Looking for the models of Ollama and LM Studio…";
+  await call("look_local", id);
+  if (searching === id) searching = "";  // also if it could not
+}
 function renderPicker() {
   // One question at a time, and a dangerous command goes before them.
   const open = Boolean(picking) && $("choice").hidden;
@@ -642,7 +672,8 @@ function renderPicker() {
   if (!open) { picked = null; return; }
   $("picker-error").textContent = picking.error;
   renderMode(picking);
-  const { id, folder, providers, missing = [], noticed = true } = picking;
+  renderLocal(picking);
+  const { id, folder, providers, missing = [], noticed = true, can_be_local: canBeLocal = false } = picking;
   const list = `${id} ${providers.length}`;  // it is another one once you have installed an agent
   if (picked === list) return;
   picked = list;
@@ -667,6 +698,8 @@ function renderPicker() {
   $("picker-folder").textContent = `It will work in ${folder}`;
   $("picker-form").hidden = true;
   $("picker-command").value = "";
+  $("local").hidden = true;
+  $("local-again").onclick = () => lookLocal(id);
   const row = (name, note, watched, onclick) => {
     const button = document.createElement("button");
     const parts = ["b", "small", "span"].map((tag) => document.createElement(tag));
@@ -680,7 +713,8 @@ function renderPicker() {
     ...providers.map(({ id: provider, name, watched, safe }) => row(name,
       watched ? `Briareo sees its commands and can stop them${safe ? "" : ". No safe mode"}` : "Briareo can't see or stop its commands",
       watched, () => call("pick", id, provider))),
-    row("Other command…", "Type the program to open", false, () => { $("picker-form").hidden = false; $("picker-command").focus(); }),
+    ...(canBeLocal ? [row("Claude Code with a local model…", "It runs in this computer, with Ollama or LM Studio", true, () => lookLocal(id))] : []),
+    row("Other command…", "Type the program to open", false, () => { $("local").hidden = true; $("picker-form").hidden = false; $("picker-command").focus(); }),
     row("Terminal", noticed ? "Your own shell. Agents that you open by name are noticed" : "Your own shell. Briareo doesn't notice the agents that you open in it", null, () => call("pick", id, "terminal")));
   $("picker-form").onsubmit = (event) => { event.preventDefault(); call("pick", id, "other", $("picker-command").value); };
   $("picker-cancel").onclick = () => call("choose", id, "cancel");

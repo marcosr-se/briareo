@@ -11,6 +11,7 @@ from ..names import clean
 from .base import Provider, find_command, find_program
 from .claude import CLAUDE
 from .codex import CODEX
+from .local import LocalClaude, find_local, with_local_models
 from .opencode import OPENCODE
 from .terminal import notices, terminal
 
@@ -41,7 +42,7 @@ def notices_agents(env: dict[str, str]) -> bool:
 
 def find(provider_id: object) -> Provider | None:
     """An agent by its id. Those that are not watched still have to be looked for among the installed."""
-    return next((one for one in WATCHED if one.id == provider_id), None) or named(provider_id)
+    return next((one for one in WATCHED if one.id == provider_id), None) or find_local(provider_id) or named(provider_id)
 
 
 def installed(env: dict[str, str]) -> list[Provider]:

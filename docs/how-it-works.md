@@ -95,6 +95,18 @@ An isolated copy is a git worktree on its own branch:
 - When Briareo makes a copy, git runs no hook or filter, so nothing of the project is executed. That is why files kept with Git LFS are only pointers in it, until you run `git lfs pull` there, and submodules are empty.
 - You may want `.claude/worktrees/` in your `.gitignore`, so that the copies are not listed as untracked files.
 
+## Local models
+
+With a local model the agent is still Claude Code, with the same hooks and the same safe mode. Only who answers it changes.
+
+- When you ask for one, Briareo asks Ollama and LM Studio which models they have, at `127.0.0.1` and in their usual ports, 11434 and 1234. It asks nobody else.
+- The models of the cloud of Ollama are not offered, because what you write to them leaves your computer.
+- The address of the model goes in the settings of that agent, which count more than those of the project. Your own settings and your other agents stay as they are.
+- What leaves your computer is not only up to the model: Claude Code can still read web pages, and its commands and MCP servers can use the network.
+- Its usage and how full its context is are not shown, because Claude Code doesn't know them for these models.
+- LM Studio with **Require Authentication** on doesn't work yet, nor do other ports or other computers.
+- An agent that you open with `ollama launch` in a terminal is not noticed, so it is **not watched**.
+
 ## What each message changed
 
 Briareo takes a photo of the folder when you send a message and when the agent ends, and shows what is different between the two.

@@ -230,6 +230,9 @@ class Api:
     def look_again(self, choice_id: str) -> None:
         self._hub.look_again(choice_id)
 
+    def look_local(self, choice_id: str) -> None:
+        self._hub.look_local(choice_id)
+
     # The page only says which agent, so it can neither open any address nor copy any text.
     def copy_install(self, provider_id: str) -> None:
         if one := next((one for one in WATCHED if one.id == provider_id), None):

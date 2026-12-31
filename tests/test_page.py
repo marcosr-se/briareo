@@ -794,6 +794,27 @@ def test_the_picker_says_what_safe_mode_does_and_changes_it(page):
     assert not it.shown("#mode")
 
 
+def test_a_local_model_is_chosen_from_those_that_there_are(page):
+    choice = {"id": "c", "folder": "~/api", "others": None, "provider": "", "problem": "", "error": "", "can_be_local": True, "local": None,
+              "providers": [{"id": "claude", "name": "Claude Code", "watched": True}]}
+    it = page(choices=[choice])
+    assert not it.shown("#local") and "Watched" in it.js("$('picker-list').children[1].textContent")
+    it.js("void $('picker-list').children[1].click()")
+    assert it.shown("#local") and "Looking" in it.text("#local-text") and it.calls("look_local") == [["c"]]
+    it.receive("choices", choices=[choice | {"local": []}])
+    assert "ollama.com" in it.text("#local-text") and not it.js("$('local-list').children.length")
+    it.click("#local-again")
+    assert it.calls("look_local") == [["c"], ["c"]]
+    it.receive("choices", choices=[choice | {"local": [{"id": "claude@ollama/a", "model": "<i id=bad>", "note": "Ollama · 5.2 GB"}, {"id": "claude@ollama/b", "model": "b", "note": "Ollama"}]}])
+    assert it.js("[...$('local-list').children].map((one) => one.textContent)") == ["<i id=bad>Ollama · 5.2 GB", "bOllama"] and not it.js("document.getElementById('bad')")
+    it.js("void $('local-list').children[1].click()")
+    assert it.calls("pick") == [["c", "claude@ollama/b"]]
+    it.js("void $('picker-list').children[2].click()")
+    assert it.shown("#picker-form") and not it.shown("#local")
+    it.receive("choices", choices=[choice | {"id": "d", "can_be_local": False}])
+    assert not it.shown("#local") and it.js("$('picker-list').children.length") == 3
+
+
 def test_the_mode_is_next_to_the_name(page):
     it = page(info("api", mode="safe"), info("web", mode="standard"), info("mine", mode="", watched=False))
     for id, text in (("api", "Safe"), ("web", "Standard"), ("mine", "")):

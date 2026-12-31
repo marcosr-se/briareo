@@ -49,6 +49,11 @@
       <p id="picker-folder"></p>
       <div id="missing" hidden><p>None was found on this {{Mac|PC}}. Install one in a terminal and come back here: Briareo installs nothing by itself.</p><div id="missing-list"></div></div>
       <div id="picker-list"></div>
+      <div id="local" role="group" aria-label="Models of this {{Mac|PC}}" hidden>
+        <p id="local-text" role="status"></p>
+        <div id="local-list"></div>
+        <button id="local-again">Look again</button>
+      </div>
       <form id="picker-form" hidden><input id="picker-command" maxlength="1000" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Command to open" aria-describedby="picker-error" placeholder="program --option"><button class="primary">Open</button></form>
       <p id="picker-error" role="alert"></p>
       <div id="mode" hidden><span id="mode-text"><b></b><small></small></span><button id="set-safe" class="switch" role="switch" aria-label="Safe mode" aria-describedby="mode-text"><i></i></button></div>

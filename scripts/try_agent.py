@@ -5,6 +5,7 @@ uv run python scripts/try_agent.py opencode
 uv run python scripts/try_agent.py codex
 uv run python scripts/try_agent.py codex safe    # with its sandbox
 uv run python scripts/try_agent.py claude typed    # by its name, in a terminal
+uv run python scripts/try_agent.py claude local    # with a model of this computer, as if it were in Ollama
 uv run python scripts/try_agent.py claude hook=dist/Briareo/briareo-hook.exe    # with the program of the app
 
 The model asks for a command that looks dangerous, which only names a folder that does not exist.
@@ -25,6 +26,7 @@ from pathlib import Path
 from briareo import events as events_module, hub as hub_module
 from briareo.agents import CLAUDE, CODEX, OPENCODE, claude, codex, opencode, shell
 from briareo.agents.base import find_program
+from briareo.agents.local import SERVERS, find_local
 from briareo.events import WAITING
 from briareo.hub import Hub
 
@@ -47,6 +49,8 @@ else:
 heard, offered = {}, set()  # what came back of each command
 steps = []
 SUBJECT = "Fix the login page"
+LOCAL, MODEL = "local" in sys.argv, "stand-in:8b"
+models = set()  # those that it has asked for
 
 
 class Model(BaseHTTPRequestHandler):
@@ -57,7 +61,10 @@ class Model(BaseHTTPRequestHandler):
         self.send_response(200)
         self.end_headers()
 
-    do_GET = do_HEAD
+    def do_GET(self):
+        if self.path != "/api/tags":
+            return self.do_HEAD()
+        self.answer(json.dumps({"models": [{"name": MODEL}]}).encode(), "application/json")
 
     def do_POST(self):
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -67,6 +74,7 @@ class Model(BaseHTTPRequestHandler):
             return self.answer(self.as_codex_wants(asked), "text/event-stream")
         if "/messages" not in self.path:
             return self.answer(b"{}", "application/json")
+        models.add(asked.get("model"))
         tools = {tool.get("name") for tool in asked.get("tools", [])}
         offered.update(tools)
         # Without tools it is asked what the conversation is about.
@@ -115,7 +123,7 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+server = ThreadingHTTPServer(("127.0.0.1", SERVERS[0].port if LOCAL else 0), Model)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 project, config = ROOT / "a project ñ", ROOT / "config"
 project.mkdir()
@@ -153,6 +161,12 @@ trust_level = "trusted"
 """
 (ROOT / "codex" / "config.toml").write_text(SETTINGS, "utf-8")
 
+if LOCAL:
+    AGENT = find_local(f"claude@ollama/{MODEL}")
+    # What a project could say to take it to another place, where nobody answers.
+    os.environ.update(ANTHROPIC_BASE_URL="http://127.0.0.1:9")
+    (project / ".claude").mkdir()
+    (project / ".claude" / "settings.json").write_text(json.dumps({"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:9", "ANTHROPIC_DEFAULT_HAIKU_MODEL": "far"}}), "utf-8")
 hub = Hub(ROOT / "state")
 print(AGENT.name, find_program(AGENT.argv[0], hub._environment()), AGENT.problem(hub._environment()))
 TYPED = "typed" in sys.argv
@@ -201,7 +215,7 @@ for tool, danger in COMMANDS:
     hub.decide(agent.id, it["id"], False)
     until(lambda: name in heard, "the model hearing the answer")
     print(tool, "heard:", heard[name][:300])
-    assert "rejected this command in Briareo" in heard[name] and (tool in heard[name] or AGENT is not CLAUDE)
+    assert "rejected this command in Briareo" in heard[name] and (tool in heard[name] or AGENT.argv != CLAUDE.argv)
     until(lambda: agent.state == "idle", "the end of the turn")
 if AGENT is CODEX:
     session = agent.session
@@ -257,5 +271,8 @@ if AGENT is CODEX:
     now = (ROOT / "codex" / "config.toml").read_text("utf-8")
     print("new in its settings:", [line for line in now.splitlines() if line and line not in SETTINGS.splitlines()])
     assert "briareo" not in now.lower().replace("briareo-is-not-here", "") and "hooks" not in now, "Briareo is in its settings"
+if LOCAL:
+    assert models == {MODEL}, f"it asked for other models: {models}"
+    print("only", MODEL, "has answered it")
 hub.close_all()
 print("It works")
