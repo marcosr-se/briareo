@@ -22,7 +22,7 @@ wheels = [
 
 [[package]]
 name = "briareo"
-version = "1.4.0"
+version = "1.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "pyobjc-framework-usernotifications", marker = "sys_platform == 'darwin'" },
