@@ -31,10 +31,11 @@ SAID = {
 def said(monkeypatch):
     now = dict(SAID)
 
-    def ask(server):
-        if server.id not in now:
+    def ask(server, path):
+        name = server.id if path == server.path else path
+        if name not in now:
             raise ConnectionRefusedError
-        return now[server.id]
+        return now[name]
 
     monkeypatch.setattr(module, "_ask", ask)
     monkeypatch.setattr(module, "claude_problem", lambda env: None)
@@ -87,6 +88,32 @@ def test_says_what_is_missing_when_it_opens(said):
     del said["ollama"]
     assert "Ollama is not running" in agent.problem({})
     assert "Ollama" in agent.failure("server_error") and "/login" not in agent.failure("authentication_failed")
+
+
+def told(agent):
+    line = agent.launch("/address")
+    inside = json.loads(line[line.index("--settings") + 1])["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]
+    assert inside == agent.environment("/address", {})["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]
+    return inside
+
+
+def test_claude_code_knows_how_much_fits(said):
+    agent = find("claude@ollama/qwen3:8b")
+    assert agent.problem({}) is None and told(agent) == "64000"  # it is not loaded, so nobody knows
+    said["/api/ps"] = {"models": [{"name": "qwen3:8b", "context_length": 32768}, {"name": "plain", "context_length": "x"}, {"name": []}, 7]}
+    assert agent.problem({}) is None and told(agent) == "32768"
+    assert [one.context for one in models(OLLAMA)] == [32768, 0]
+    said["/api/ps"]["models"][0]["context_length"] = 4096
+    assert "only 4,096" in agent.problem({}) and "settings of Ollama" in agent.problem({})
+    del said["/api/ps"]
+    assert agent.problem({}) is None and told(agent) == "64000"  # it has been given more, and is not loaded yet
+    assert "LM Studio, load it again" in find("claude@lmstudio/google/gemma").problem({})
+
+
+@pytest.mark.parametrize("strange", [[], None, 7, {}, {"models": 1}, {"models": {"a": 1}}])
+def test_the_models_are_there_without_their_context(said, strange):
+    said["/api/ps"] = strange
+    assert [one.context for one in models(OLLAMA)] == [0, 0]
 
 
 @pytest.mark.parametrize("id", ["claude@ollama/", "claude@ollama/--x", "claude@ollama/a b", "claude@other/a", "codex@ollama/a", "claude@ollama", "claude@ollama/" + "a" * 300, None, 7])

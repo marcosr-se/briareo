@@ -10,7 +10,7 @@ import http.client
 import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 from ..names import clean
 from .claude import ClaudeCode, claude_problem
@@ -20,6 +20,9 @@ TIMEOUT = 2  # seconds. If it is not running, the system says so at once
 MAX_ANSWER = 5_000_000
 MOST_MODELS = 100
 LEAST_CONTEXT = 25_000  # with less, what Claude Code says at the start hardly fits
+NO_CONTEXT = 14_000  # with less it does not fit at all: it is some 12,500, and there has to be room for the answer
+# If nobody says how much it reads at once. It is what they are told to give it, and Claude Code would take it for a million.
+USUAL_CONTEXT = 64_000
 # It ends up among the arguments of claude, and in the file of the conversations, which others can write.
 MODEL = re.compile(r"[A-Za-z0-9][\w.:/@+-]{0,199}", re.ASCII)
 PATIENCE = str(30 * 60 * 1000)  # milliseconds. A slow computer takes minutes to read what Claude Code says at the start
@@ -45,6 +48,8 @@ class Server:
     port: int
     path: str  # where it says which models you have
     read: Callable[[dict], Found | None]  # one of them, or None if it is of no use here
+    how: str  # to give a model more context
+    working: str = ""  # where it says how much context those that are loaded have, if it is apart
 
 
 def _number(value: object) -> int:
@@ -73,14 +78,17 @@ def _of_lm_studio(one: dict) -> Found | None:
                  not isinstance(can, dict) or can.get("trained_for_tool_use") is not False)
 
 
-SERVERS = (Server("ollama", "Ollama", 11434, "/api/tags", _of_ollama), Server("lmstudio", "LM Studio", 1234, "/api/v1/models", _of_lm_studio))
+SERVERS = (
+    Server("ollama", "Ollama", 11434, "/api/tags", _of_ollama, "In the settings of Ollama, move the context length to 64k or more", "/api/ps"),
+    Server("lmstudio", "LM Studio", 1234, "/api/v1/models", _of_lm_studio, "In LM Studio, load it again with a context length of 64,000 or more"),
+)
 
 
-def _ask(server: Server) -> object:
-    """What it says of its models. OSError or ValueError if it does not. No proxy, and it is not followed to any other place."""
+def _ask(server: Server, path: str) -> object:
+    """What it says there of its models. OSError or ValueError if it does not. No proxy, and it is not followed to any other place."""
     line = http.client.HTTPConnection(HOST, server.port, timeout=TIMEOUT)
     try:
-        line.request("GET", server.path)
+        line.request("GET", path)
         answer = line.getresponse()
         if answer.status != 200:
             raise ValueError("It did not say its models.")
@@ -91,22 +99,36 @@ def _ask(server: Server) -> object:
         line.close()
 
 
+def _contexts(server: Server) -> dict[str, int]:
+    """How much the models that are loaded read at once, where that is said apart. Without it they can be used all the same."""
+    try:
+        said = _ask(server, server.working) if server.working else None
+    except (OSError, ValueError):
+        return {}
+    loaded = said.get("models") if isinstance(said, dict) else None
+    return {one["name"]: _number(one.get("context_length")) for one in loaded if isinstance(one, dict) and isinstance(one.get("name"), str)} if isinstance(loaded, list) else {}
+
+
 def models(server: Server) -> list[Found] | None:
     """The models that you have there, or None if it is not running or is another program."""
     try:
-        said = _ask(server)
+        said = _ask(server, server.path)
     except (OSError, ValueError):
         return None
     if not isinstance(said, dict) or not isinstance(said.get("models"), list):
         return None
     found = [server.read(one) for one in said["models"] if isinstance(one, dict)]
-    return [one for one in found if one and isinstance(one.model, str) and MODEL.fullmatch(one.model)][:MOST_MODELS]
+    found = [one for one in found if one and isinstance(one.model, str) and MODEL.fullmatch(one.model)][:MOST_MODELS]
+    contexts = _contexts(server) if found else {}
+    return [replace(one, context=one.context or contexts.get(one.model, 0)) for one in found]
 
 
 @dataclass(frozen=True)
 class LocalClaude(ClaudeCode):
     server: Server
     found: Found
+    # How much context it had when it was going to open. It is asked then, because launch cannot wait for anybody.
+    seen: dict[str, int] = field(default_factory=dict, compare=False, repr=False)
 
     # Nothing of your subscription is spent, and how full Claude Code thinks that its context is would not be true.
     usage = ""
@@ -123,6 +145,7 @@ class LocalClaude(ClaudeCode):
             "ANTHROPIC_BASE_URL": f"http://{HOST}:{self.server.port}", "ANTHROPIC_AUTH_TOKEN": "local", "ANTHROPIC_API_KEY": "",
             **{f"ANTHROPIC_DEFAULT_{name}_MODEL": model for name in ("OPUS", "SONNET", "HAIKU", "FABLE")},
             "CLAUDE_CODE_SUBAGENT_MODEL": model, "CLAUDE_CODE_ATTRIBUTION_HEADER": "0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(self.seen.get("context") or self.found.context or USUAL_CONTEXT),  # to sum up in time
             **dict.fromkeys(ELSEWHERE, "0"), **WAITS,
         }
 
@@ -131,14 +154,17 @@ class LocalClaude(ClaudeCode):
             return problem
         if (found := models(self.server)) is None:
             return f"{self.server.name} is not running, so its models cannot answer. Open it and try again."
-        if self.found.model not in [one.model for one in found]:
+        if (now := next((one for one in found if one.model == self.found.model), None)) is None:
             return f"{self.server.name} no longer has {self.found.model}. Get it there again, or choose another model with New agent."
+        self.seen["context"] = now.context or USUAL_CONTEXT
+        if 0 < now.context < NO_CONTEXT:
+            return f"{now.model} has a context of only {now.context:,}, and what Claude Code says at the start does not fit. {self.server.how}, and try again."
         return None
 
     def failure(self, error: str) -> str:
         if error == "max_output_tokens":
             return super().failure(error)
-        return f"{self.found.model} did not answer well. Look in {self.server.name} whether it is running, and whether its context is of 64,000 or more."
+        return f"{self.found.model} did not answer well. Look whether {self.server.name} is running. If it is, its context may be too small. {self.server.how}."
 
     def launch(self, address: str, session: str = "", copy: str = "", safe: bool = False) -> list[str]:
         program, option, settings, *more = super().launch(address, session, copy, safe)

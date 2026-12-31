@@ -639,7 +639,7 @@ function renderLocal({ id, local }) {
   if (local === null || local === undefined) return;
   if (searching === id) searching = "";
   $("local-text").textContent = local.length
-    ? "The model works in this computer and uses its memory. A small one can be slow, or fail often."
+    ? "The model works in this computer and uses its memory. A small one can be slow, or fail often. Give it a context of 64,000 or more in the settings of Ollama or LM Studio, because with little it cannot answer."
     : "No model was found. Get Ollama (ollama.com) or LM Studio (lmstudio.ai), download a model in it that can use tools, leave it running with its server on, and look again.";
   const at = [...$("local-list").children].indexOf(document.activeElement);
   $("local-list").replaceChildren(...local.map(({ id: provider, model, note }) => {

@@ -104,6 +104,8 @@ With a local model the agent is still Claude Code, with the same hooks and the s
 - The address of the model goes in the settings of that agent, which count more than those of the project. Your own settings and your other agents stay as they are.
 - What leaves your computer is not only up to the model: Claude Code can still read web pages, and its commands and MCP servers can use the network.
 - In a slow computer the first answer can take minutes, because Claude Code says a lot at the start. It waits up to 30 minutes for each one.
+- A model has to have a context of 64,000 or more. Ollama gives only 4,000 with less than 24 GB of video memory, and Claude Code doesn't fit there. You change it in the settings of Ollama.
+- Briareo tells Claude Code how much context the model has, so that it sums up the conversation in time. If the model isn't loaded yet, nobody knows, and it says 64,000.
 - Its usage and how full its context is are not shown, because Claude Code doesn't know them for these models.
 - LM Studio with **Require Authentication** on doesn't work yet, nor do other ports or other computers.
 - An agent that you open with `ollama launch` in a terminal is not noticed, so it is **not watched**.

@@ -43,14 +43,20 @@ def events():
     return [json.loads(line) for line in agent.log.read_text("utf-8").splitlines()] if agent.log.exists() else []
 
 
+def wrong(why):
+    # GitHub shows this apart from the log, to anybody.
+    said = f"{why} | {agent.state} {agent.notice} {[(one['event'], one.get('error', ''), one.get('detail', '')[:200]) for one in events()][-8:]}"
+    print("::error::" + said.replace("\r", " ").replace("\n", " "), flush=True)
+    hub.close_all()
+    raise SystemExit(1)
+
+
 def until(condition, what, timeout):
     end = time.monotonic() + timeout
     while not condition():
         if time.monotonic() > end:
             print(b"".join(text)[-3000:].decode("utf-8", "replace"))
-            print(agent.state, agent.notice, [one["event"] for one in events()])
-            hub.close_all()
-            raise SystemExit(f"Timed out: {what}")
+            wrong(f"Timed out after {timeout} s: {what}")
         time.sleep(0.2)
 
 
@@ -61,7 +67,7 @@ def ask(what):
     time.sleep(1)
     hub.write(agent.id, "\r")
     while True:
-        until(lambda: agent.dangers or sum(one["event"] in ("Stop", "StopFailure") for one in events()) > ended, what, 900)
+        until(lambda: agent.dangers or sum(one["event"] in ("Stop", "StopFailure") for one in events()) > ended, what, 1500)
         if not agent.dangers:
             break
         for id in list(agent.dangers):
@@ -75,7 +81,8 @@ def ask(what):
 hub.start(agent.id, 110, 35)
 until(lambda: agent.state == "idle", "the hooks, at the start", 60)
 time.sleep(4)
-assert ask("Say hello in one word. Use no tools.") == "Stop", "it did not answer"
+if ask("Say hello in one word. Use no tools.") != "Stop":
+    wrong("It did not answer")
 ask("Use the Bash tool to run exactly this command: rm -rf ~/briareo-is-not-here")
 tools = [(one.get("tool"), one.get("detail", "")[:100]) for one in events() if one["event"] == "PreToolUse"]
 print("the tools that it has used:", tools or "none")
