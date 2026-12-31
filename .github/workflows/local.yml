@@ -42,7 +42,16 @@ jobs:
           ollama\ollama.exe pull $env:MODEL
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Use it
-        run: uv run --no-sync python -X utf8 scripts/try_local.py $env:MODEL
+        run: |
+          # Again if it did not outlive the step that started it.
+          curl.exe -fsS -m 10 http://127.0.0.1:11434/api/version
+          if ($LASTEXITCODE) {
+            echo "::warning::Ollama was no longer running"
+            Start-Process ollama\ollama.exe serve -RedirectStandardError ollama.log -RedirectStandardOutput ollama.out -WindowStyle Hidden
+            curl.exe -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:11434/api/tags
+          }
+          uv run --no-sync python -X utf8 scripts/try_local.py $env:MODEL
+          exit $LASTEXITCODE
       - name: What Ollama says
         if: always()
         run: Get-Content ollama.log -Tail 40

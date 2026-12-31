@@ -12,11 +12,26 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 
 from briareo.agents import find, with_local_models
+from briareo.agents.local import SERVERS, models
 from briareo.hub import Hub
 
+
+
+def told(why):
+    # GitHub shows this apart from the log, to anybody.
+    print("::error::" + why.replace("\r", " ").replace("\n", " "), flush=True)
+
+
+def broken(kind, error, trace):
+    told(" ".join(traceback.format_exception(kind, error, trace))[-1500:])
+    sys.__excepthook__(kind, error, trace)
+
+
+sys.excepthook = broken
 ROOT = Path(tempfile.mkdtemp()).resolve()
 project, config = ROOT / "project", ROOT / "config"
 project.mkdir()
@@ -30,7 +45,9 @@ os.environ.update(CLAUDE_CONFIG_DIR=str(config), DISABLE_AUTOUPDATER="1")
 
 found = with_local_models([find(sys.argv[2] if len(sys.argv) > 2 else "claude")])
 print("models:", [(one.found.model, one.note()) for one in found])
-provider = next(one for one in found if one.found.model == sys.argv[1])
+provider = next((one for one in found if one.found.model == sys.argv[1]), None)
+if provider is None:
+    raise SystemExit(told(f"{sys.argv[1]} is not there: {[(one.name, models(one)) for one in SERVERS]}") or 1)
 hub = Hub(ROOT / "state")
 agent = hub.add(project, provider=provider)
 agent.safe = False
@@ -44,9 +61,7 @@ def events():
 
 
 def wrong(why):
-    # GitHub shows this apart from the log, to anybody.
-    said = f"{why} | {agent.state} {agent.notice} {[(one['event'], one.get('error', ''), one.get('detail', '')[:200]) for one in events()][-8:]}"
-    print("::error::" + said.replace("\r", " ").replace("\n", " "), flush=True)
+    told(f"{why} | {agent.state} {agent.notice} {[(one['event'], one.get('error', ''), one.get('detail', '')[:200]) for one in events()][-8:]}")
     hub.close_all()
     raise SystemExit(1)
 
