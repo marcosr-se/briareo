@@ -66,6 +66,7 @@ def test_only_this_computer_answers_it(said):
     for one in (env, inside["env"]):
         assert one["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:1234" and one["ANTHROPIC_API_KEY"] == "" and one["CLAUDE_CODE_USE_BEDROCK"] == "0"
         assert {value for name, value in one.items() if name.endswith("_MODEL")} == {"google/gemma"}
+    assert inside["env"]["API_FORCE_IDLE_TIMEOUT"] == "0" and inside["env"]["API_TIMEOUT_MS"] == "1800000"  # a slow computer is waited for
     assert env["NO_PROXY"] == "a.example,127.0.0.1" and env["PATH"] == "/bin"
     theirs = CLAUDE.launch("/address")
     theirs = json.loads(theirs[theirs.index("--settings") + 1])

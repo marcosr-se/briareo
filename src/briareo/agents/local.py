@@ -22,6 +22,8 @@ MOST_MODELS = 100
 LEAST_CONTEXT = 25_000  # with less, what Claude Code says at the start hardly fits
 # It ends up among the arguments of claude, and in the file of the conversations, which others can write.
 MODEL = re.compile(r"[A-Za-z0-9][\w.:/@+-]{0,199}", re.ASCII)
+PATIENCE = str(30 * 60 * 1000)  # milliseconds. A slow computer takes minutes to read what Claude Code says at the start
+WAITS = {"API_FORCE_IDLE_TIMEOUT": "0", **dict.fromkeys(("API_TIMEOUT_MS", "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS", "CLAUDE_STREAM_IDLE_TIMEOUT_MS"), PATIENCE)}
 # What would take Claude Code to another place, whatever the address says.
 ELSEWHERE = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
 
@@ -121,7 +123,7 @@ class LocalClaude(ClaudeCode):
             "ANTHROPIC_BASE_URL": f"http://{HOST}:{self.server.port}", "ANTHROPIC_AUTH_TOKEN": "local", "ANTHROPIC_API_KEY": "",
             **{f"ANTHROPIC_DEFAULT_{name}_MODEL": model for name in ("OPUS", "SONNET", "HAIKU", "FABLE")},
             "CLAUDE_CODE_SUBAGENT_MODEL": model, "CLAUDE_CODE_ATTRIBUTION_HEADER": "0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-            **dict.fromkeys(ELSEWHERE, "0"),
+            **dict.fromkeys(ELSEWHERE, "0"), **WAITS,
         }
 
     def problem(self, env: dict[str, str]) -> str | None:

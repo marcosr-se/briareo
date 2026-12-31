@@ -16,8 +16,8 @@ concurrency:
 jobs:
   ollama:
     name: Claude Code with Ollama
-    runs-on: macos-15
-    timeout-minutes: 30
+    runs-on: windows-latest
+    timeout-minutes: 45
     env:
       MODEL: qwen3:0.6b
       OLLAMA_CONTEXT_LENGTH: 40000
@@ -30,18 +30,19 @@ jobs:
           enable-cache: false
       - name: Install what uv.lock says
         run: uv sync --locked
-      - name: Install Claude Code and Ollama
+      - name: Install Claude Code
+        run: npm install --global @anthropic-ai/claude-code@latest
+      - name: Get Ollama and the model
         run: |
-          npm install --global @anthropic-ai/claude-code@latest
-          brew install ollama
-      - name: Get the model
-        run: |
-          nohup ollama serve > ollama.log 2>&1 &
-          for i in $(seq 30); do curl -fsS http://127.0.0.1:11434/api/version && break; sleep 1; done
-          ollama pull "$MODEL"
-          curl -fsS http://127.0.0.1:11434/api/tags
+          curl.exe -fsSL -o ollama.zip https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip
+          mkdir ollama | Out-Null
+          tar -xf ollama.zip -C ollama
+          Start-Process ollama\ollama.exe serve -RedirectStandardError ollama.log -RedirectStandardOutput ollama.out -WindowStyle Hidden
+          curl.exe -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:11434/api/version
+          ollama\ollama.exe pull $env:MODEL
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Use it
-        run: uv run --no-sync python scripts/try_local.py "$MODEL"
+        run: uv run --no-sync python -X utf8 scripts/try_local.py $env:MODEL
       - name: What Ollama says
         if: always()
-        run: tail -40 ollama.log
+        run: Get-Content ollama.log -Tail 40

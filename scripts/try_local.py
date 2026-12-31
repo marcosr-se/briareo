@@ -61,7 +61,7 @@ def ask(what):
     time.sleep(1)
     hub.write(agent.id, "\r")
     while True:
-        until(lambda: agent.dangers or sum(one["event"] in ("Stop", "StopFailure") for one in events()) > ended, what, 600)
+        until(lambda: agent.dangers or sum(one["event"] in ("Stop", "StopFailure") for one in events()) > ended, what, 900)
         if not agent.dangers:
             break
         for id in list(agent.dangers):
