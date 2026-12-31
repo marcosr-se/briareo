@@ -467,7 +467,9 @@ def test_the_messages_of_an_agent_reach_the_window_but_not_the_disk(tmp_path, pr
     assert hub.changed_lines(agent.id, said["messages"][1]["key"], 0)["lines"]
     assert hub.changes("nobody") is None and hub.changed_lines("nobody", "", 0) is None
     assert "UserPromptSubmit" in agent.log.read_text("utf-8")
-    assert not any(b"secret plan" in file.read_bytes() for file in (tmp_path / "hub").rglob("*") if file.is_file())
+    kept = [file for file in (tmp_path / "hub").rglob("*") if file.is_file()]
+    # Windows lets nobody read the file that says whose the folder is, but it does say that it is empty.
+    assert not any(file.stat().st_size if file.name == "lock" else b"secret plan" in file.read_bytes() for file in kept)
     place = agent.changes.place
     assert place.exists()
     hub.close(agent.id)

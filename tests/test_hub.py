@@ -69,7 +69,10 @@ def printed(hub, page, agent, enough, timeout=8):
         output += base64.b64decode(hub.output(page, agent.id, 0.05))
         return enough(output)
 
-    until(collected, timeout)
+    try:
+        until(collected, timeout)
+    except AssertionError:
+        pytest.fail(f"timed out after {output[-500:]!r}, and the agent is {agent.state}")
     return output
 
 
