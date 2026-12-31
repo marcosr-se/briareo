@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import history, processes
-from .agents import CLAUDE, WATCHED, LocalClaude, Provider, custom, find, find_command, installed, named, notices_agents, shell, with_local_models
+from .agents import CLAUDE, KINDS, WATCHED, Local, Provider, custom, find, find_command, installed, named, notices_agents, shell, with_local_models
 from .card import rows
 from .channel import Refused
 from .changes import Album, Changes
@@ -162,7 +162,7 @@ class Choice:
     others: list[str] | None = None  # the names of the agents that are there, once there is a need to ask
     problem: str = ""  # why it cannot be an isolated copy, if it cannot
     root: str = ""  # the project it is in, which is what has a mode
-    local: list[LocalClaude] | None = None  # with the models of this computer, once you have asked for them
+    local: list[Local] | None = None  # with the models of this computer, once you have asked for them
 
 
 class Agent:
@@ -440,9 +440,9 @@ class Hub:
     def look_local(self, choice_id: str) -> None:
         """See which models there are in this computer. Only when you ask, so nobody else waits for it."""
         choice = self.choices.get(choice_id)
-        if choice is None or CLAUDE not in choice.providers:
+        if choice is None:
             return
-        found = with_local_models()
+        found = with_local_models(choice.providers)
         with self._lock:
             if self.choices.get(choice_id) is choice:
                 choice.local = found
@@ -618,8 +618,8 @@ class Hub:
         return [{"id": id, "folder": shown_path(choice.folder), "others": choice.others, "problem": choice.problem,
                  "error": choice.error, "provider": choice.provider.name if choice.provider else "",
                  "providers": [{"id": one.id, "name": one.name, "watched": one.watched, "safe": one.can_be_safe} for one in choice.providers],
-                 "can_be_local": CLAUDE in choice.providers,
-                 "local": None if choice.local is None else [{"id": one.id, "model": clean(one.found.model), "note": one.note()} for one in choice.local],
+                 "can_be_local": any(one.id in KINDS for one in choice.providers),
+                 "local": None if choice.local is None else [{"id": one.id, "agent": one.id.partition("@")[0], "model": clean(one.found.model), "note": one.note()} for one in choice.local],
                  # Only to who has none, because the others know already what an agent is.
                  "missing": [] if choice.providers else [{"id": one.id, "name": one.name, "about": one.about, "install": one.install} for one in WATCHED],
                  "safe": choice.root not in self._saved.standard(), "noticed": notices_agents(self._env or {})}

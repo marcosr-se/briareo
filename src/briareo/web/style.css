@@ -276,6 +276,9 @@ h2 { font-size: 19px; font-weight: 600; }
 #missing-list button { margin-right: 8px; padding: 5px 12px; font-size: 13px; }
 #local { margin-top: 12px; padding: 13px 16px; border: 1px solid var(--line); border-radius: 12px; }
 #local p { margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+#local-agents { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+#local-agents button { padding: 5px 12px; font-size: 13px; }
+#local-agents [aria-pressed=true] { border-color: var(--green); color: var(--green); }
 #local-list { max-height: 220px; overflow-y: auto; }
 #local-list button { display: block; width: 100%; margin-bottom: 6px; padding: 8px 12px; text-align: left; }
 #local-list b { display: block; font-weight: 600; overflow-wrap: anywhere; }

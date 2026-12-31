@@ -14,7 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from briareo.agents import with_local_models
+from briareo.agents import find, with_local_models
 from briareo.hub import Hub
 
 ROOT = Path(tempfile.mkdtemp()).resolve()
@@ -28,7 +28,7 @@ place = str(project).replace("\\", "/")
     "projects": {place: {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}), "utf-8")
 os.environ.update(CLAUDE_CONFIG_DIR=str(config), DISABLE_AUTOUPDATER="1")
 
-found = with_local_models()
+found = with_local_models([find(sys.argv[2] if len(sys.argv) > 2 else "claude")])
 print("models:", [(one.found.model, one.note()) for one in found])
 provider = next(one for one in found if one.found.model == sys.argv[1])
 hub = Hub(ROOT / "state")

@@ -635,14 +635,28 @@ function renderMode({ id, safe, providers }) {
 }
 // Claude Code with a model that you have in this computer. They are looked for when you ask, and again whenever you want.
 let searching = "";  // the folder that waits for them
-function renderLocal({ id, local }) {
+let localAgent = "";  // the one that will use the model
+function renderLocal({ id, local, providers }) {
   if (local === null || local === undefined) return;
   if (searching === id) searching = "";
   $("local-text").textContent = local.length
     ? "The model works in this computer and uses its memory. A small one can be slow, or fail often. Give it a context of 64,000 or more in the settings of Ollama or LM Studio, because with little it cannot answer."
     : "No model was found. Get Ollama (ollama.com) or LM Studio (lmstudio.ai), download a model in it that can use tools, leave it running with its server on, and look again.";
+  // Only the agents that can, which are those that have come with a model.
+  const agents = providers.filter(({ id: provider }) => local.some(({ agent }) => agent === provider));
+  if (!agents.some(({ id: provider }) => provider === localAgent)) localAgent = agents[0]?.id ?? "";
+  const chosen = $("local-agents").contains(document.activeElement);
+  $("local-agents").hidden = agents.length < 2;
+  $("local-agents").replaceChildren(...agents.map(({ id: provider, name }) => {
+    const button = document.createElement("button");
+    button.textContent = name;
+    button.setAttribute("aria-pressed", provider === localAgent);
+    button.onclick = () => { localAgent = provider; button.focus(); renderLocal({ id, local, providers }); };
+    return button;
+  }));
+  if (chosen) $("local-agents").querySelector("[aria-pressed=true]")?.focus();
   const at = [...$("local-list").children].indexOf(document.activeElement);
-  $("local-list").replaceChildren(...local.map(({ id: provider, model, note }) => {
+  $("local-list").replaceChildren(...local.filter(({ agent }) => agent === localAgent).map(({ id: provider, model, note }) => {
     const button = document.createElement("button");
     const [name, about] = ["b", "small"].map((tag) => document.createElement(tag));
     name.textContent = model;
@@ -713,7 +727,7 @@ function renderPicker() {
     ...providers.map(({ id: provider, name, watched, safe }) => row(name,
       watched ? `Briareo sees its commands and can stop them${safe ? "" : ". No safe mode"}` : "Briareo can't see or stop its commands",
       watched, () => call("pick", id, provider))),
-    ...(canBeLocal ? [row("Claude Code with a local model…", "It runs in this computer, with Ollama or LM Studio", true, () => lookLocal(id))] : []),
+    ...(canBeLocal ? [row("With a local model…", "It runs in this computer, with Ollama or LM Studio", true, () => lookLocal(id))] : []),
     row("Other command…", "Type the program to open", false, () => { $("local").hidden = true; $("picker-form").hidden = false; $("picker-command").focus(); }),
     row("Terminal", noticed ? "Your own shell. Agents that you open by name are noticed" : "Your own shell. Briareo doesn't notice the agents that you open in it", null, () => call("pick", id, "terminal")));
   $("picker-form").onsubmit = (event) => { event.preventDefault(); call("pick", id, "other", $("picker-command").value); };

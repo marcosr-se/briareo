@@ -78,6 +78,10 @@ def _command(address: str) -> str:
     return " ".join([short_path(program), *args])
 
 
+def in_arguments(settings: dict[str, object]) -> list[str]:
+    return [word for name, value in settings.items() for word in ("-c", f"{name}={_toml(value)}")]
+
+
 def settings_for(address: str, safe: bool = False) -> list[str]:
     """The arguments that connect it to Briareo."""
     settings, approved = {"features.hooks": True}, {}
@@ -92,7 +96,7 @@ def settings_for(address: str, safe: bool = False) -> list[str]:
     if safe:
         settings |= {"sandbox_mode": "workspace-write", "approval_policy": "on-request", "approvals_reviewer": "user",
                      "sandbox_workspace_write": {"network_access": False, "writable_roots": []}}
-    return [word for name, value in settings.items() for word in ("-c", f"{name}={_toml(value)}")]
+    return in_arguments(settings)
 
 
 def codex_problem(env: dict[str, str]) -> str | None:

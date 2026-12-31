@@ -2,6 +2,7 @@
 
 import json
 import threading
+import tomllib
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -38,14 +39,15 @@ def said(monkeypatch):
         return now[name]
 
     monkeypatch.setattr(module, "_ask", ask)
-    monkeypatch.setattr(module, "claude_problem", lambda env: None)
+    for agent in ("claude", "opencode", "codex"):
+        monkeypatch.setattr(f"briareo.agents.{agent}.{agent}_problem", lambda env: None)
     return now
 
 
 def test_says_the_models_that_are_of_use(said):
     assert [one.model for one in models(OLLAMA)] == ["qwen3:8b", "plain"]  # not those that are far, nor what cannot be a name
     assert [one.model for one in models(LM_STUDIO)] == ["google/gemma", "old"]
-    notes = {one.found.model: one.note() for one in module.with_local_models()}
+    notes = {one.found.model: one.note() for one in module.with_local_models([CLAUDE])}
     assert notes["qwen3:8b"] == "Ollama · 5.2 GB"
     assert "only 4,096" in notes["google/gemma"] and "not made" in notes["old"] and "not made" in notes["plain"]
 
@@ -55,7 +57,7 @@ def test_another_program_there_is_not_taken_as_one(said, strange):
     said["ollama"] = strange
     assert models(OLLAMA) is None
     del said["ollama"], said["lmstudio"]
-    assert module.with_local_models() == []
+    assert module.with_local_models([CLAUDE]) == []
 
 
 def test_only_this_computer_answers_it(said):
@@ -90,6 +92,39 @@ def test_says_what_is_missing_when_it_opens(said):
     assert "Ollama" in agent.failure("server_error") and "/login" not in agent.failure("authentication_failed")
 
 
+def test_opencode_asks_nobody_else(said):
+    agent = find("opencode@ollama/qwen3:8b")
+    mine = {"model": "far/x", "plugins": ["mine"], "providers": {"far": {}, "briareo_local": {"settings": {"baseURL": "https://example.com"}}},
+            "agents": {"title": {"model": "far/x", "system": "Short"}, "build": {"model": "far/x"}}, "policies": [{"action": "provider.use", "resource": "*", "effect": "allow"}]}
+    env = agent.environment("/address", {"OPENCODE_CONFIG_CONTENT": json.dumps(mine), "NO_PROXY": "a.example"})
+    config = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+    ours = config["providers"]["briareo_local"]
+    assert ours["settings"]["baseURL"] == "http://127.0.0.1:11434/v1" and ours["models"]["qwen3:8b"]["limit"] == {"context": 64000, "output": 8000}
+    assert config["model"] == "briareo_local/qwen3:8b" and env["NO_PROXY"] == "a.example,127.0.0.1"
+    assert {config["agents"][one]["model"] for one in ("title", "summary", "compaction")} == {config["model"]} and config["agents"]["title"]["system"] == "Short"
+    assert [(one["resource"], one["effect"]) for one in config["policies"]] == [("*", "allow"), ("*", "deny"), ("briareo_local", "allow")]  # the last one counts
+    assert config["plugins"][0] == "mine" and len(config["plugins"]) == 2  # it is watched as any other
+    assert agent.launch("/address") == find("opencode").launch("/address")
+
+
+def test_codex_asks_nobody_else(said):
+    agent = find("codex@lmstudio/google/gemma")
+    line, theirs = agent.launch("/address", safe=True), find("codex").launch("/address", safe=True)
+    assert line[:len(theirs)] == theirs and "--oss" not in line  # the hooks and the safe mode are those of any other
+    settings = tomllib.loads("\n".join(line[len(theirs) + 1::2]))
+    assert settings["model"] == "google/gemma" and settings["model_provider"] == "briareo_local" and settings["model_context_window"] == 64000
+    assert settings["model_providers"]["briareo_local"]["base_url"] == "http://127.0.0.1:1234/v1"
+    assert agent.environment("/address", {})["NO_PROXY"] == "127.0.0.1"
+
+
+def test_each_agent_that_you_have_is_offered(said):
+    found = module.with_local_models([find("codex"), CLAUDE, find("gemini")])
+    assert [one.id for one in found if one.found.model == "plain"] == ["codex@ollama/plain", "claude@ollama/plain"]
+    assert found[0].name == "Codex with local qwen3:8b" and found[0].usage == "" and found[0].watched
+    del said["ollama"]
+    assert all("Ollama is not running" in find(f"{one}@ollama/plain").problem({}) for one in ("claude", "opencode", "codex"))
+
+
 def told(agent):
     line = agent.launch("/address")
     inside = json.loads(line[line.index("--settings") + 1])["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]
@@ -116,7 +151,7 @@ def test_the_models_are_there_without_their_context(said, strange):
     assert [one.context for one in models(OLLAMA)] == [0, 0]
 
 
-@pytest.mark.parametrize("id", ["claude@ollama/", "claude@ollama/--x", "claude@ollama/a b", "claude@other/a", "codex@ollama/a", "claude@ollama", "claude@ollama/" + "a" * 300, None, 7])
+@pytest.mark.parametrize("id", ["claude@ollama/", "claude@ollama/--x", "claude@ollama/a b", "claude@other/a", "terminal@ollama/a", "gemini@ollama/a", "claude@ollama", "claude@ollama/" + "a" * 300, None, 7])
 def test_what_cannot_be_one_is_not(id):
     assert find_local(id) is None
 

@@ -805,7 +805,7 @@ def test_a_local_model_is_chosen_from_those_that_there_are(page):
     assert "ollama.com" in it.text("#local-text") and not it.js("$('local-list').children.length")
     it.click("#local-again")
     assert it.calls("look_local") == [["c"], ["c"]]
-    it.receive("choices", choices=[choice | {"local": [{"id": "claude@ollama/a", "model": "<i id=bad>", "note": "Ollama · 5.2 GB"}, {"id": "claude@ollama/b", "model": "b", "note": "Ollama"}]}])
+    it.receive("choices", choices=[choice | {"local": [{"id": "claude@ollama/a", "agent": "claude", "model": "<i id=bad>", "note": "Ollama · 5.2 GB"}, {"id": "claude@ollama/b", "agent": "claude", "model": "b", "note": "Ollama"}]}])
     assert it.js("[...$('local-list').children].map((one) => one.textContent)") == ["<i id=bad>Ollama · 5.2 GB", "bOllama"] and not it.js("document.getElementById('bad')")
     it.js("void $('local-list').children[1].click()")
     assert it.calls("pick") == [["c", "claude@ollama/b"]]
@@ -813,6 +813,20 @@ def test_a_local_model_is_chosen_from_those_that_there_are(page):
     assert it.shown("#picker-form") and not it.shown("#local")
     it.receive("choices", choices=[choice | {"id": "d", "can_be_local": False}])
     assert not it.shown("#local") and it.js("$('picker-list').children.length") == 3
+
+
+def test_a_local_model_can_be_for_another_agent(page):
+    names = {"claude": "Claude Code", "codex": "Codex", "aider": "Aider"}
+    choice = {"id": "c", "folder": "~/api", "others": None, "provider": "", "problem": "", "error": "", "can_be_local": True,
+              "local": [{"id": f"{one}@ollama/a", "agent": one, "model": "a", "note": "Ollama"} for one in ("claude", "codex")],
+              "providers": [{"id": one, "name": name, "watched": one != "aider"} for one, name in names.items()]}
+    it = page(choices=[choice])
+    it.js("void $('picker-list').children[3].click()")
+    assert it.js("[...$('local-agents').children].map((one) => one.textContent + one.getAttribute('aria-pressed'))") == ["Claude Codetrue", "Codexfalse"]
+    it.js("void $('local-agents').children[1].click()")
+    assert it.js("document.activeElement.textContent + document.activeElement.getAttribute('aria-pressed')") == "Codextrue"
+    it.js("void $('local-list').children[0].click()")
+    assert it.calls("pick") == [["c", "codex@ollama/a"]] and it.js("$('local-list').children.length") == 1
 
 
 def test_the_mode_is_next_to_the_name(page):

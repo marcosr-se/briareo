@@ -11,7 +11,7 @@ from ..names import clean
 from .base import Provider, find_command, find_program
 from .claude import CLAUDE
 from .codex import CODEX
-from .local import LocalClaude, find_local, with_local_models
+from .local import KINDS, Local, find_local, with_local_models
 from .opencode import OPENCODE
 from .terminal import notices, terminal
 
