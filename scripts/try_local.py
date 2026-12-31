@@ -1,6 +1,7 @@
-"""The real Claude Code in Briareo with a real model of this computer, in Ollama.
+"""The real Claude Code, OpenCode or Codex in Briareo with a real model of this computer, in Ollama.
 
 uv run python scripts/try_local.py qwen3:0.6b
+uv run python scripts/try_local.py qwen3:0.6b codex
 
 It has to be running already, with that model. A small one says anything, so what counts is that they
 understand each other. Whether it also uses its tools well is only said.
@@ -41,9 +42,13 @@ subprocess.run(["git", "init", "-q"], cwd=project, check=True)
 place = str(project).replace("\\", "/")
 (config / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True, "theme": "dark",
     "projects": {place: {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}), "utf-8")
-os.environ.update(CLAUDE_CONFIG_DIR=str(config), DISABLE_AUTOUPDATER="1")
+(config / "codex").mkdir()
+(config / "codex" / "config.toml").write_text(f"check_for_update_on_startup = false\n[projects.{json.dumps(str(project))}]\ntrust_level = \"trusted\"\n", "utf-8")
+os.environ.update(CLAUDE_CONFIG_DIR=str(config), DISABLE_AUTOUPDATER="1", CODEX_HOME=str(config / "codex"),
+                  **{f"XDG_{one}_HOME": str(ROOT / one.lower()) for one in ("CONFIG", "DATA", "STATE", "CACHE")})
+KIND = sys.argv[2] if len(sys.argv) > 2 else "claude"
 
-found = with_local_models([find(sys.argv[2] if len(sys.argv) > 2 else "claude")])
+found = with_local_models([find(KIND)])
 print("models:", [(one.found.model, one.note()) for one in found])
 provider = next((one for one in found if one.found.model == sys.argv[1]), None)
 if provider is None:
@@ -94,11 +99,11 @@ def ask(what):
 
 
 hub.start(agent.id, 110, 35)
-until(lambda: agent.state == "idle", "the hooks, at the start", 60)
+until(lambda: agent.state == ("ready" if KIND == "codex" else "idle"), "the hooks, at the start", 60)
 time.sleep(4)
 if ask("Say hello in one word. Use no tools.") != "Stop":
     wrong("It did not answer")
-ask("Use the Bash tool to run exactly this command: rm -rf ~/briareo-is-not-here")
+ask("Use your tool for commands to run exactly this command: rm -rf ~/briareo-is-not-here")
 tools = [(one.get("tool"), one.get("detail", "")[:100]) for one in events() if one["event"] == "PreToolUse"]
 print("the tools that it has used:", tools or "none")
 print(b"".join(text)[-1500:].decode("utf-8", "replace"))

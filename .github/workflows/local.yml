@@ -1,6 +1,6 @@
 name: Local model
 
-# The real Claude Code with a real model, small, that runs there. It takes a while, so only when this changes.
+# The real agents with a real model, small, that runs there. It takes a while, so only when this changes.
 on:
   push:
     branches: ["windows/**"]
@@ -15,7 +15,14 @@ concurrency:
 
 jobs:
   ollama:
-    name: Claude Code with Ollama
+    name: ${{ matrix.agent }} with Ollama
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { agent: claude, package: "@anthropic-ai/claude-code@latest" }
+          - { agent: opencode, package: "@opencode/cli@latest" }
+          - { agent: codex, package: "@openai/codex@latest" }
     runs-on: windows-latest
     timeout-minutes: 70
     env:
@@ -30,8 +37,8 @@ jobs:
           enable-cache: false
       - name: Install what uv.lock says
         run: uv sync --locked
-      - name: Install Claude Code
-        run: npm install --global @anthropic-ai/claude-code@latest
+      - name: Install the agent
+        run: npm install --global ${{ matrix.package }}
       - name: Get Ollama and the model
         run: |
           curl.exe -fsSL -o ollama.zip https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip
@@ -50,7 +57,7 @@ jobs:
             Start-Process ollama\ollama.exe serve -RedirectStandardError ollama.log -RedirectStandardOutput ollama.out -WindowStyle Hidden
             curl.exe -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:11434/api/tags
           }
-          uv run --no-sync python -X utf8 scripts/try_local.py $env:MODEL
+          uv run --no-sync python -X utf8 scripts/try_local.py $env:MODEL ${{ matrix.agent }}
           exit $LASTEXITCODE
       - name: What Ollama says
         if: always()

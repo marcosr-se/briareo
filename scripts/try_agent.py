@@ -230,7 +230,8 @@ def until(condition, what, timeout=60):
             print(agent.log.read_text("utf-8")[-3000:] if agent.log.exists() else "no log")
             print("offered", sorted(filter(None, offered)), "heard", heard, agent.state)
             hub.close_all()
-            raise SystemExit(f"Timed out: {what}")
+            print(f"::error::Timed out: {what}")  # GitHub shows this apart from the log, to anybody
+            raise SystemExit(1)
         time.sleep(0.05)
     return found
 
@@ -295,7 +296,7 @@ for tool, _ in COMMANDS:
 if KIND is not CODEX:  # it does not say it
     until(lambda: agent.name == SUBJECT, "the name of the conversation")
     print("its name:", agent.name)
-if KIND is CLAUDE:
+if AGENT is CLAUDE:  # a local model has none
     def effort():
         return agent.describe()["effort"]
     until(effort, "its effort")
