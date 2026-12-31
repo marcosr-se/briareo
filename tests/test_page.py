@@ -763,6 +763,19 @@ def test_a_double_click_in_the_list_renames_agents_and_terminals(page):
     assert it.calls("rename")[2:] == ([["b", "docs"]] if it.js("document.hasFocus()") else [])
 
 
+def test_a_long_name_is_not_seen_under_the_new_one(page):
+    it = page(info("a", name="Continuar con el proyecto de las cinco cabezas"), info("b"))
+    name, high = "agents.get('%s').button.querySelector('b')", "agents.get('a').row.offsetHeight"
+    before = it.js(high)
+    assert it.js(f"{name % 'a'}.offsetHeight > {name % 'b'}.offsetHeight")  # it takes two lines
+    it.js("void rename('a')")
+    assert it.js(f"(() => {{ const [field, name] = [document.querySelector('.naming'), {name % 'a'}].map((one) => one.getBoundingClientRect()); return field.top <= name.top && field.bottom >= name.bottom; }})()")
+    seen = "getComputedStyle(%s).visibility"
+    assert [it.js(seen % (name % id)) for id in "ab"] == ["hidden", "visible"] and it.js(high) == before
+    it.js("void document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+    assert it.js(seen % (name % "a")) == "visible" and it.js(high) == before
+
+
 def test_the_picker_says_what_safe_mode_does_and_changes_it(page):
     providers = [{"id": "claude", "name": "Claude Code", "watched": True, "safe": True}, {"id": "opencode", "name": "OpenCode", "watched": True, "safe": False}]
     choice = {"id": "c", "folder": "~/api", "others": None, "provider": "", "problem": "", "error": "", "safe": True, "providers": providers}

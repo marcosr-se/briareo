@@ -425,11 +425,13 @@ function rename(id) {
   if (row.querySelector(".naming")) return;
   const field = Object.assign(document.createElement("input"), { className: "naming", value: name, maxLength: 80, spellcheck: false, autocomplete: "off" });
   field.setAttribute("aria-label", `New name of ${name}`);
+  const shown = row.querySelector(".open > b");
   let over = false;
   const end = (keep) => {
     if (over) return;  // taking it away also takes the focus from it
     over = true;
     field.remove();
+    shown.style.visibility = "";
     if (keep && field.value !== name) call("rename", id, field.value);
   };
   field.onblur = () => { if (document.hasFocus()) end(true); };
@@ -440,6 +442,9 @@ function rename(id) {
     end(event.key === "Enter");
     agents.get(active)?.term.focus();
   };
+  // As high as the name, which can take two lines and goes on taking them, so that nothing moves in the list.
+  field.style.height = `${shown.offsetHeight + 2}px`;
+  shown.style.visibility = "hidden";
   row.append(field);
   field.focus();
   field.select();
