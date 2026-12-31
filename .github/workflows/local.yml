@@ -1,0 +1,47 @@
+name: Local model
+
+# The real Claude Code with a real model, small, that runs there. It takes a while, so only when this changes.
+on:
+  push:
+    branches: ["windows/**"]
+    paths: [src/briareo/agents/local.py, scripts/try_local.py, .github/workflows/local.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ollama:
+    name: Claude Code with Ollama
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      MODEL: qwen3:0.6b
+      OLLAMA_CONTEXT_LENGTH: 40000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Install what uv.lock says
+        run: uv sync --locked
+      - name: Install Claude Code and Ollama
+        run: |
+          npm install --global @anthropic-ai/claude-code@latest
+          brew install ollama
+      - name: Get the model
+        run: |
+          nohup ollama serve > ollama.log 2>&1 &
+          for i in $(seq 30); do curl -fsS http://127.0.0.1:11434/api/version && break; sleep 1; done
+          ollama pull "$MODEL"
+          curl -fsS http://127.0.0.1:11434/api/tags
+      - name: Use it
+        run: uv run --no-sync python scripts/try_local.py "$MODEL"
+      - name: What Ollama says
+        if: always()
+        run: tail -40 ollama.log
