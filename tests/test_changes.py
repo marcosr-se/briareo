@@ -271,6 +271,22 @@ def test_what_is_too_much_is_cut(project, look, monkeypatch):
     assert len(said["lines"]) == 4 and said["more"]
 
 
+def test_what_did_not_fit_is_not_a_change_later(project, look, monkeypatch):
+    monkeypatch.setattr(changes, "MOST_FILES", 8)
+    monkeypatch.setattr(changes, "MOST_COPIES", 25)
+    monkeypatch.setattr(changes, "MOST_LARGE", 3)
+    for n in range(10):
+        (project / f"new{n}").write_bytes(b"123456789\n")
+    seen = look(project)
+    seen.it._ask(project, "Look around", 1)
+    seen.it._end(True)
+    assert seen(0) == seen(1) == {} and seen.it.told()["more"]
+    (project / "new3").write_bytes(b"1\n")  # of this one there was only a note
+    (project / "new9").write_bytes(b"1\n")  # and this one is not looked at
+    (project / "a.txt").write_bytes(b"1\n")
+    assert list(seen()) == ["a.txt", "new3"]
+
+
 def test_a_large_file_is_not_copied(project, look, monkeypatch):
     monkeypatch.setattr(changes, "MOST_COPY", 1000)
     seen = look(project)
@@ -359,6 +375,8 @@ def test_a_file_in_the_place_of_a_folder(project, look):
     (project / "a.txt").mkdir()
     (project / "a.txt" / "in").write_bytes(b"x\n")
     assert {name: kind for name, (kind, _) in seen().items()} == {"sub": "new", "sub/c.txt": "deleted", "a.txt": "deleted", "a.txt/in": "new"}
+    assert seen.added("a.txt") == [] and seen.added("a.txt/in") == ["x"]
+    assert [line["text"] for line in seen.lines("a.txt")["lines"] if line["kind"] == "removed"] == ["one", "two", "three"]
 
 
 def test_says_why_it_cannot(tmp_path, project):

@@ -988,6 +988,22 @@ def test_what_you_read_of_the_changes_stays_when_the_agent_goes_on(page):
     assert not it.shown("#changes")
 
 
+def test_the_changes_are_up_to_date_with_no_message_open(page):
+    it = page(info("a", state="working"))
+    it.click("#changes-see")
+    it.until("!$('changes').hidden")
+    the_changes(it, a_message("all", ""), a_message("1", "Fix it", ("a.txt", "changed"), over=False), lines=LINES)
+    it.receive("agent", agent=info("a", state="idle"))
+    it.until("document.querySelector('#changes-one .added')")
+    assert it.shown("#changes-both") and it.text("#changes-none") == ""
+    it.js("void document.querySelector('#changes-list [aria-expanded=true]').click()")
+    assert "working" in it.text("#changes-list")
+    the_changes(it, a_message("all", ""), a_message("1", "Fix it", ("a.txt", "changed")), lines=LINES)
+    it.receive("agent", agent=info("a", state="working"))
+    it.until("!$('changes-list').textContent.includes('working')")
+    assert not it.js("document.querySelector('#changes-list .file')")
+
+
 def test_says_when_there_are_no_changes_to_see(page):
     it = page(info("a"))
     it.click("#changes-see")

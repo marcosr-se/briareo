@@ -952,10 +952,13 @@ async function readChanges() {
   let said = null;
   try { said = await ask("changes", agent); } catch (error) { console.error("changes", error); }
   if (!said || changing?.agent !== agent || changing.turn !== turn) return false;
-  const old = changing.messages && messageOf();
+  const known = changing.messages;
+  const old = known && messageOf();
   const path = old?.files[changing.file]?.path;
   Object.assign(changing, said);
-  if (!old) return true;
+  if (!known) return true;
+  if (!known.length) { openLast(); return true; }
+  if (!old) { redrawChanges(); return true; }
   const now = messageOf();
   if (now?.key === old.key) { redrawChanges(); return true; }
   const number = now ? now.files.findIndex((file) => file.path === path) : -1;
@@ -963,6 +966,8 @@ async function readChanges() {
   openMessage(now?.id ?? null);
   return true;
 }
+// The last message is what you have most probably come to see.
+const openLast = () => openMessage((changing.messages[1] ?? changing.messages[0])?.id ?? null);
 async function openChanges() {
   if (!active || changing) return;
   changing = { agent: active, messages: null, open: null, file: null, lines: undefined };
@@ -970,8 +975,7 @@ async function openChanges() {
   if (!await readChanges()) { if (changing === mine) changing = null; return; }
   $("changes").hidden = false;
   blockWork();
-  // The last message is what you have most probably come to see.
-  openMessage((changing.messages[1] ?? changing.messages[0])?.id ?? null);
+  openLast();
   focusChanges().focus();
 }
 function closeChanges() {

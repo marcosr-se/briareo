@@ -76,6 +76,9 @@ class _Desk:
         except FileNotFoundError:
             raise ValueError("Git was not found.") from None
         self.root, self.place, theirs = root, place, _bare(env, INERT)
+        # What did not fit in a photo has to be the same in the next ones, or it would pass for a change.
+        self._left: set[bytes] = set()  # the files that are in none
+        self._noted: dict[bytes, bytes] = {}  # those of which only the size and the date are
 
         def ask(*args: str) -> str:
             return _text(_run(self.git, theirs, "-C", str(root), *args)).removesuffix("\n")
@@ -133,7 +136,9 @@ class _Desk:
         if gone:  # one by one, because what is in their place could be a link to another folder
             self.run("update-index", "-z", "--index-info", given=b"".join(b"0 %s 0\t%s\0" % (self.none, name) for name in gone))
         new = [name for name in self.run("ls-files", "--others", "--exclude-standard", "-z").split(b"\0") if name and not name.endswith(b"/")]
-        names += new[:MOST_FILES]
+        new = [name for name in new if name not in self._left]
+        names = [name for name in names if name not in self._left] + new[:MOST_FILES]
+        self._left.update(new[MOST_FILES:])
         copied, large, left = [], [], MOST_COPIES
         for name in dict.fromkeys(names):
             try:
@@ -141,18 +146,22 @@ class _Desk:
             except (OSError, ValueError):
                 copied.append(name)  # it is gone, and git takes it away
                 continue
-            if stat.S_ISREG(seen.st_mode) and (seen.st_size > min(MOST_COPY, left) or not os.access(self.root / os.fsdecode(name), os.R_OK)):
-                large.append((name, b"\0%d %d" % (seen.st_size, seen.st_mtime_ns)))
+            note = b"\0%d %d" % (seen.st_size, seen.st_mtime_ns)
+            if stat.S_ISREG(seen.st_mode) and (seen.st_size > min(MOST_COPY, left) or self._noted.get(name) == note
+                                               or not os.access(self.root / os.fsdecode(name), os.R_OK)):
+                large.append((name, note))
             elif stat.S_ISREG(seen.st_mode) or stat.S_ISLNK(seen.st_mode) or stat.S_ISDIR(seen.st_mode):
                 left -= seen.st_size if stat.S_ISREG(seen.st_mode) else 0
                 copied.append(name)
         if copied:
             self.run("update-index", "--add", "--remove", "--replace", "-z", "--stdin", given=b"\0".join(copied) + b"\0")
+        self._left.update(name for name, _ in large[MOST_LARGE:])
+        self._noted = dict(large[:MOST_LARGE])
         if large:
-            notes = [self.run("hash-object", "-w", "--stdin", given=note).strip() for _, note in large[:MOST_LARGE]]
+            notes = [self.run("hash-object", "-w", "--stdin", given=note).strip() for note in self._noted.values()]
             self.run("update-index", "--add", "--replace", "-z", "--index-info",
                      given=b"".join(b"100644 %s 0\t%s\0" % (note, name) for (name, _), note in zip(large, notes)))
-        return _text(self.run("write-tree")).strip(), len(new) > MOST_FILES or len(large) > MOST_LARGE
+        return _text(self.run("write-tree")).strip(), bool(self._left)
 
     def size(self) -> int:
         total = 0
@@ -398,6 +407,10 @@ class Changes:
                 return None
             one, (before, after) = files[number], key.split("-")
             try:
-                return _lines(self._desk.run(*LOOK, "--unified=3", before, after, "--", one["path"], *([one["old"]] if one["old"] else [])))
+                # The file itself, because its name would also be that of a folder in its place, with all that is in it.
+                empty = _text(self._desk.run("hash-object", "-w", "--stdin")).strip()
+                old = empty if one["kind"] == "new" else f"{before}:{one['old'] or one['path']}"
+                new = empty if one["kind"] == "deleted" else f"{after}:{one['path']}"
+                return _lines(self._desk.run(*LOOK, "--unified=3", old, new, "--"))
             except ValueError:
                 return None
