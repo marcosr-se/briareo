@@ -12,6 +12,7 @@ import json
 import os
 import shlex
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -188,8 +189,13 @@ def checked(event: object) -> dict:
     return found
 
 
+_appending = threading.Lock()  # on Windows, two that write at the end at once can write over each other
+
+
 def append(log: Path, event: dict) -> None:
     """Keep an event in the log of its agent. It is only a record: Briareo does not read it."""
-    fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as file:
-        file.write(json.dumps(event, ensure_ascii=False) + "\n")
+    line = json.dumps(event, ensure_ascii=False) + "\n"
+    with _appending:
+        fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as file:
+            file.write(line)

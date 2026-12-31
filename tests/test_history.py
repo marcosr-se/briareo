@@ -1,4 +1,5 @@
 import json
+import threading
 import os
 
 import pytest
@@ -98,3 +99,14 @@ def test_the_page_gets_the_whole_command_with_what_cannot_be_seen(tmp_path):
         assert not hub.mark_harmless(None, True)
     finally:
         hub.close_all()
+
+
+def test_what_is_kept_at_the_same_time_stays_whole(tmp_path):
+    log, texts = tmp_path / "log", [str(number) * size for number, size in enumerate((1, 3000, 40, 900))]
+    writers = [threading.Thread(target=lambda text=text: [append(log, {"detail": text}) for _ in range(150)]) for text in texts]
+    for one in writers:
+        one.start()
+    for one in writers:
+        one.join()
+    kept = [json.loads(line)["detail"] for line in log.read_text("utf-8").splitlines()]
+    assert sorted(kept) == sorted(texts * 150)
