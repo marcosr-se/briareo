@@ -92,6 +92,7 @@ try:
     SendKeys.SendWait("{ESC}")
     second = subprocess.run([app / "Briareo.exe"], env=os.environ | {"LOCALAPPDATA": str(state)}, timeout=60)
     assert second.returncode == 0 and briareo.poll() is None
+    time.sleep(3)  # the second one ends before the first has come to the front, which would show the window that this closes
     SendKeys.SendWait("%{F4}")
     until(lambda: not user.IsWindowVisible(window), "putting it away")
     assert briareo.poll() is None, "closing the window has closed Briareo"
