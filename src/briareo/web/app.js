@@ -633,7 +633,7 @@ function renderMode({ id, safe, providers }) {
   $("set-safe").setAttribute("aria-checked", safe);
   $("set-safe").onclick = () => call("safe", id, !safe);
 }
-// Claude Code with a model that you have in this computer. They are looked for when you ask, and again whenever you want.
+// An agent with a model that you have in this computer. They are looked for when you ask, and again whenever you want.
 let searching = "";  // the folder that waits for them
 let localAgent = "";  // the one that will use the model
 function renderLocal({ id, local, providers }) {

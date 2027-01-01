@@ -12,7 +12,7 @@ It is for people who use coding agents in the terminal and want to have more tha
 - **It stops dangerous commands.** When an agent it watches wants to run something like `rm -rf ~` or `curl … | bash`, the agent waits and Briareo shows you the whole command until you press **Reject** or **Allow**.
 - **Do something else meanwhile.** You get a notification when an agent that it watches needs you or has finished. On a Mac, click it to go to that agent; macOS asks you the first time whether Briareo can send them.
 - **Any agent.** Briareo watches Claude Code, OpenCode and Codex. Any other opens too, always marked as **not watched**, because Briareo can't see or stop what it does.
-- **Local models.** Claude Code can also work with a model that runs on your computer, in Ollama or LM Studio, and Briareo watches it in the same way.
+- **Local models.** Claude Code, OpenCode and Codex can also work with a model that runs on your computer, in Ollama or LM Studio, and Briareo watches them in the same way.
 - **Private.** Briareo has no server and no account, and what it keeps stays on your computer. The only thing it asks the internet for is a newer version of itself, and you can turn that off. Each agent still talks to its own maker, as always.
 
 **It is a help, not a guarantee.** A command made to hide what it does can get past it. Read the [limits](#limits) before you trust it with something important.
