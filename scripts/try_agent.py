@@ -48,7 +48,7 @@ if KIND is OPENCODE:
 elif KIND is COPILOT:
     COMMANDS = [("powershell", POWERSHELL) if WINDOWS else ("bash", UNIX)]
 elif KIND is GROK:
-    COMMANDS = [("run_terminal_command", POWERSHELL if WINDOWS else UNIX)]
+    COMMANDS = [("Shell", POWERSHELL if WINDOWS else UNIX)]
 elif KIND is CODEX:
     COMMANDS = [("Bash", POWERSHELL if WINDOWS else UNIX)]
 else:
@@ -221,7 +221,8 @@ api_key = "x"
 api_backend = "chat_completions"
 context_window = 100000
 """, "utf-8")
-os.environ.update(GROK_HOME=str(ROOT / "grok"), GROK_DISABLE_AUTOUPDATER="1", XAI_API_KEY="x")
+os.environ.update(GROK_HOME=str(ROOT / "grok"), GROK_DISABLE_AUTOUPDATER="1", XAI_API_KEY="x",
+                  GROK_LOG_FILE=str(ROOT / "grok.log"), RUST_LOG="debug", GROK_HOOK_DEBUG="1")
 
 if LOCAL:
     AGENT = find_local(f"{sys.argv[1]}@ollama/{MODEL}")
@@ -269,6 +270,11 @@ def until(condition, what, timeout=60):
             seen = re.sub(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\\\)|.)|[\x00-\x09\x0b-\x1f]", " ", b"".join(text).decode("utf-8", "replace"))
             said = [f"Timed out: {what}", f"state {agent.state}, events {[event['event'] for event in events()][-12:]}, asked {asked_for[-8:]}",
                     f"offered {sorted(filter(None, offered))[:30]}", re.sub(r"\s{2,}", " | ", seen)[-2500:]]
+            if (own := ROOT / "grok.log").exists():
+                lines = [line[:400] for line in own.read_text("utf-8", "replace").splitlines() if re.search("hook|plugin", line, re.IGNORECASE)]
+                said.append("\n".join(["its log:", *lines[:12], "...", *lines[-25:]])[:12000])
+            left = [str(one.relative_to(ROOT)) for one in (ROOT / "grok").rglob("*") if one.is_file()][:60]
+            said.append(f"left in its folder: {left}")
             print("::error::" + "\n".join(said).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
             raise SystemExit(1)
         time.sleep(0.05)
