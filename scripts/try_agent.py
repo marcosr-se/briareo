@@ -15,6 +15,7 @@ It is rejected in Briareo, and the model has to hear so.
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -54,6 +55,7 @@ steps = []
 SUBJECT = "Fix the login page"
 LOCAL, MODEL = "local" in sys.argv, "stand-in:8b"
 models = set()  # those that it has asked for
+asked_for = []  # where the model has been looked for
 astray = []  # what has gone to the other place, where a project wants to take it
 
 
@@ -71,6 +73,7 @@ class Model(BaseHTTPRequestHandler):
         self.answer(json.dumps({"models": [{"name": MODEL}]}).encode(), "application/json")
 
     def do_POST(self):
+        asked_for.append(self.path)
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if "count_tokens" in self.path:
             return self.answer(b'{"input_tokens": 1}', "application/json")
@@ -242,7 +245,11 @@ def until(condition, what, timeout=60):
             print(agent.log.read_text("utf-8")[-3000:] if agent.log.exists() else "no log")
             print("offered", sorted(filter(None, offered)), "heard", heard, agent.state)
             hub.close_all()
-            print(f"::error::Timed out: {what}")  # GitHub shows this apart from the log, to anybody
+            # GitHub shows this apart from the log, to anybody.
+            seen = re.sub(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\\\)|.)|[\x00-\x09\x0b-\x1f]", " ", b"".join(text).decode("utf-8", "replace"))
+            said = [f"Timed out: {what}", f"state {agent.state}, events {[event['event'] for event in events()][-12:]}, asked {asked_for[-8:]}",
+                    f"offered {sorted(filter(None, offered))[:30]}", re.sub(r"\s{2,}", " | ", seen)[-2500:]]
+            print("::error::" + "\n".join(said).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
             raise SystemExit(1)
         time.sleep(0.05)
     return found
