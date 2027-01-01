@@ -96,6 +96,10 @@ class Provider:
             return f"{self.name} was not found. Install it and open it again."
         return None if os.path.isfile(self.argv[0]) else f"{self.name} is no longer in {self.argv[0]}."
 
+    def blinded(self, folder: str | os.PathLike[str], env: dict[str, str]) -> str | None:
+        """Why it could not be watched in that folder, or None if it can."""
+        return None
+
     def launch(self, address: str, session: str = "", copy: str = "", safe: bool = False) -> list[str]:
         """The command that starts it, resumes a session or works in a new copy with that name.
 

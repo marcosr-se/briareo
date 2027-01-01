@@ -3,6 +3,7 @@
 uv run python scripts/try_agent.py claude
 uv run python scripts/try_agent.py opencode
 uv run python scripts/try_agent.py codex
+uv run python scripts/try_agent.py copilot
 uv run python scripts/try_agent.py codex safe    # with its sandbox
 uv run python scripts/try_agent.py claude typed    # by its name, in a terminal
 uv run python scripts/try_agent.py claude local    # any of them, with a model of this computer, as if it were in Ollama
@@ -24,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from briareo import events as events_module, hub as hub_module
-from briareo.agents import CLAUDE, CODEX, OPENCODE, claude, codex, opencode, shell
+from briareo.agents import CLAUDE, CODEX, COPILOT, OPENCODE, claude, codex, copilot, opencode, shell
 from briareo.agents.base import find_program
 from briareo.agents.local import OURS, SERVERS, find_local
 from briareo.events import WAITING
@@ -32,16 +33,18 @@ from briareo.hub import Hub
 
 WINDOWS = sys.platform == "win32"
 for hook in (str(Path(arg[5:]).resolve()) for arg in sys.argv if arg.startswith("hook=")):
-    for module in (events_module, claude, codex, opencode, sys.modules["briareo.agents.terminal"]):
+    for module in (events_module, claude, codex, copilot, opencode, sys.modules["briareo.agents.terminal"]):
         module.own_words = lambda *args: [hook, *map(str, args)]
         module.own_command = lambda *args: shlex.join([hook, *map(str, args)])
     hub_module.own_programs = lambda: (hook,)
     print("with", hook)
 ROOT = Path(tempfile.mkdtemp()).resolve()
-AGENT = KIND = {"claude": CLAUDE, "opencode": OPENCODE, "codex": CODEX}[sys.argv[1]]
+AGENT = KIND = {"claude": CLAUDE, "opencode": OPENCODE, "codex": CODEX, "copilot": COPILOT}[sys.argv[1]]
 UNIX, POWERSHELL = "rm -rf ~/briareo-is-not-here", "Remove-Item -Recurse -Force ~/briareo-is-not-here"
 if KIND is OPENCODE:
     COMMANDS = [("shell", POWERSHELL if WINDOWS else UNIX)]
+elif KIND is COPILOT:
+    COMMANDS = [("powershell", POWERSHELL) if WINDOWS else ("bash", UNIX)]
 elif KIND is CODEX:
     COMMANDS = [("Bash", POWERSHELL if WINDOWS else UNIX)]
 else:
@@ -188,6 +191,15 @@ trust_level = "trusted"
 """
 (ROOT / "codex" / "config.toml").write_text(SETTINGS, "utf-8")
 
+# A model of ours, so that it needs no account.
+(ROOT / "copilot").mkdir()
+for name in ("settings.json", "config.json"):
+    (ROOT / "copilot" / name).write_text(json.dumps({"trustedFolders": [str(project)], "trusted_folders": [str(project)], "banner": "never"}), "utf-8")
+(ROOT / "copilot" / "providers.json").write_text(json.dumps({
+    "providers": [{"name": "fake", "type": "openai", "baseUrl": f"http://127.0.0.1:{server.server_port}/v1", "apiKey": "x"}],
+    "models": [{"id": "stand-in", "provider": "fake", "maxPromptTokens": 100_000, "maxOutputTokens": 8000}]}), "utf-8")
+os.environ.update(COPILOT_HOME=str(ROOT / "copilot"), COPILOT_CACHE_HOME=str(ROOT / "copilot-cache"), COPILOT_MODEL="fake/stand-in", COPILOT_AUTO_UPDATE="false")
+
 if LOCAL:
     AGENT = find_local(f"{sys.argv[1]}@ollama/{MODEL}")
     # What a project could say to take it to another place.
@@ -245,7 +257,7 @@ if TYPED:
     until(lambda: agent.state == "open" and text, "the terminal")
     time.sleep(4)
     hub.write(agent.id, f"{AGENT.argv[0]}\r")
-until(lambda: agent.provider is AGENT and agent.state == ("ready" if KIND is CODEX else "idle"), "the hooks, at the start")
+until(lambda: agent.provider is AGENT and agent.state in (("ready",) if KIND is CODEX else ("ready", "idle") if KIND is COPILOT else ("idle",)), "the hooks, at the start")
 print("it is", agent.state)
 time.sleep(4)
 for tool, danger in COMMANDS:
@@ -293,7 +305,7 @@ for tool, _ in COMMANDS:
     assert "rejected this command in Briareo" in heard[name], heard[name]
     until(lambda: agent.state == "idle", "the end of the turn")
     print(tool, "stops with your rule")
-if KIND is not CODEX:  # it does not say it
+if KIND not in (CODEX, COPILOT):  # they do not say it
     until(lambda: agent.name == SUBJECT, "the name of the conversation")
     print("its name:", agent.name)
 if AGENT is CLAUDE:  # a local model has none

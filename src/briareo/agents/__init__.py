@@ -11,14 +11,15 @@ from ..names import clean
 from .base import Provider, find_command, find_program
 from .claude import CLAUDE
 from .codex import CODEX
+from .copilot import COPILOT
 from .local import KINDS, Local, find_local, with_local_models
 from .opencode import OPENCODE
 from .terminal import notices, terminal
 
-WATCHED: tuple[Provider, ...] = (CLAUDE, OPENCODE, CODEX)
+WATCHED: tuple[Provider, ...] = (CLAUDE, OPENCODE, CODEX, COPILOT)
 # These open like any other program. Briareo only knows their names, to offer those you have.
 OTHERS = {
-    "agy": "Antigravity CLI", "aider": "Aider", "amp": "Amp", "copilot": "GitHub Copilot CLI",
+    "agy": "Antigravity CLI", "aider": "Aider", "amp": "Amp",
     "cursor-agent": "Cursor CLI", "gemini": "Gemini CLI", "qwen": "Qwen Code",
 }
 

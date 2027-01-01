@@ -723,7 +723,7 @@ class Hub:
             if not os.path.isdir(agent.folder):
                 problem = "Its folder is not there any more. If you moved it, choose it again with New agent."
             elif self.command is None:
-                problem = agent.provider.problem(env)
+                problem = agent.provider.problem(env) or agent.provider.blinded(agent.folder, env)
         with self._lock:
             if agent.id not in self.agents:
                 return  # closed in the meantime

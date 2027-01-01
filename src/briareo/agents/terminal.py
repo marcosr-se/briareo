@@ -80,7 +80,7 @@ def _opening(provider: Provider, address: str, args: Sequence[str]) -> tuple[lis
     """
     watched = provider.watched and provider.typed(args)
     env = dict(os.environ)
-    problem = provider.problem(env) if watched else None
+    problem = provider.problem(env) or provider.blinded(os.getcwd(), env) if watched else None
     safe = True
     try:
         with Line(address) as line:

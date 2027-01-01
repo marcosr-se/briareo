@@ -35,6 +35,7 @@ RULES = {
     "git-settings": (CRITICAL, "Changes the settings of git, which can make it run other programs later."),
     "codex-settings": (CRITICAL, "Changes the settings of Codex: what it runs by itself, or what it can do without asking."),
     "opencode-settings": (CRITICAL, "Changes the settings or plugins of OpenCode, which run as soon as you open it."),
+    "copilot-settings": (CRITICAL, "Changes the settings of GitHub Copilot: what it runs by itself, or what it can do without asking."),
     "ssh-access": (CRITICAL, "Changes who can enter this Mac, or what runs when somebody does."),
     "briareo-itself": (CRITICAL, "Stops Briareo, or changes it or what it stores, so it could stop warning you."),
     "keychain": (CRITICAL, "Reads the passwords in your keychain."),
@@ -158,7 +159,7 @@ _AGENTS = {name: re.compile(
     "opencode opencode-ai": r"--auto",
     "aider": r"--yes(?:-always)?",
     "cursor-agent": r"-f|--force",
-    "copilot": r"--allow-all(?:-tools)?",
+    "copilot": r"--allow-all(?:-(?:tools|paths|urls))?|--assisted-approval",
     "amp": r"--dangerously-allow-all",
 }.items() for name in names.split()}
 # Options whose next word says what they allow.
@@ -210,6 +211,7 @@ _PROTECTED = re.compile(r"""
     | (?P<claude_settings> (?:^|/)\.claude/settings[^/]*$ | (?:^|/)\.claude/hooks/ | ^~/\.claude\.json$ | ^~/\.claude/plugins/ | ^/program\ files/claudecode(?:/|$) )
     | (?P<codex_settings> (?:^|/)\.codex/(?:config\.toml$|[^/]+\.config\.toml$|hooks\.json$|(?:hooks|rules|agents)(?:/|$)) )
     | (?P<opencode_settings> (?:^|/)opencode\.jsonc?$ | (?:^|/)\.opencode(?:$|/(?:plugins?(?:/|$)|config\.json)) | ^~/\.config/opencode/(?:plugins?(?:/|$)|config\.json) )
+    | (?P<copilot_settings> (?:^|/)\.github/(?:copilot/settings[^/]*$|hooks(?:/|$)) | ^~/\.copilot/(?:(?:settings|config|mcp-config)\.json$|(?:hooks|installed-plugins)(?:/|$)) )
     | (?P<ssh_access> ^~/\.ssh/(?:authorized_keys2?|rc)$ )
     | (?P<briareo_itself> ^~?/applications/briareo\.app(?:/|$) | ^~/\.local/state/briareo(?:/|$) | ^(?:~/appdata/local(?:/programs)?|/program\ files)/briareo(?:/|$) )
     | (?P<disk> ^/dev/r?(?:disk|sd|hd|nvme) | ^/physicaldrive\d )""", re.VERBOSE)
@@ -280,7 +282,7 @@ def _program_name(word: str) -> str:
 
 def _agent_setting(name: str, args: list[str]) -> str:
     """The rule for changing the settings of an agent with its own command: what it will run later, or what it may do."""
-    rule = next((rule for start, rule in (("claude", "claude-settings"), ("codex", "codex-settings"), ("opencode", "opencode-settings")) if name.startswith(start)), "")
+    rule = next((rule for start, rule in (("claude", "claude-settings"), ("codex", "codex-settings"), ("opencode", "opencode-settings"), ("copilot", "copilot-settings")) if name.startswith(start)), "")
     words = _operands(args)
     # What goes before can be the value of an option.
     for at, (one, other) in enumerate(zip(words[:8], words[1:])):
@@ -1256,6 +1258,8 @@ class _Reader:
             return True
         if name[:8] == "opencode":
             return '"allow"' in self.variables.get("OPENCODE_PERMISSION", "")
+        if name == "copilot":
+            return self.variables.get("COPILOT_ALLOW_ALL", "").strip().lower() in ("true", "1", "yes", "on", "y")
         if name == "codex":
             return ("--disable", "hooks") in zip(args, args[1:])
         return name[:6] == "claude" and any(

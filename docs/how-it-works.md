@@ -40,6 +40,13 @@ What runs inside an agent can still send false events about that agent, but they
 - Whatever is not a clear yes, also a failure of the hook or nobody answering in nine minutes, means that the tool does not run.
 - Codex says nothing until your first message. Until then its agent is **ready**, and if Briareo still doesn't hear it after that, it says that it is not watched.
 
+### GitHub Copilot
+
+- Each one starts with a plugin of Briareo (`--plugin-dir`), only for that session. It only has hooks, and Briareo writes it among its own files. Your `~/.copilot` stays as it is.
+- If the hook fails, Copilot doesn't run the tool. If nobody answers in nine minutes, Briareo says no.
+- When you allow a command, Copilot can still ask you with its own permissions.
+- Like Codex, it is **ready** until your first message.
+
 ### Agents that are not watched
 
 An agent that is not watched is only a program in a terminal. Briareo doesn't read what it does and never counts it as "all good". It doesn't know which conversation it was in, so when you open it again you have to look for it there.
