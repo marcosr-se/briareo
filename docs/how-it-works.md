@@ -53,6 +53,7 @@ What runs inside an agent can still send false events about that agent, but they
 - The hook that checks is marked so that a failure of it is a no (`failClosed`). If nobody answers in nine minutes, Briareo says no.
 - The plugin has another name each time that Briareo opens, so that the settings of a project can't have it turned off.
 - When you allow a command, Grok can still ask you with its own permissions.
+- Like Codex, it is **ready** until your first message.
 
 ### Agents that are not watched
 

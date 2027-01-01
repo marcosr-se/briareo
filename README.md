@@ -27,7 +27,7 @@ You need macOS 13.3 or later, or Windows 11, and at least one coding agent, whic
 | [OpenCode](https://opencode.ai) | 2.6.7 |
 | [Codex](https://learn.chatgpt.com/docs/codex/cli) | 0.180.0 |
 | [GitHub Copilot CLI](https://docs.github.com/copilot/concepts/agents/about-copilot-cli) | 1.0.129 |
-| [Grok Build](https://docs.grok.com/build/overview) | 2.0.0 |
+| [Grok Build](https://docs.grok.com/build/overview) | 2.0.31 |
 
 Download Briareo from [Releases](https://github.com/marcosr-se/briareo/releases): `apple` for a Mac with an Apple chip (M1 or later), `intel` for the other Macs and `windows` for a PC. It isn't signed with a paid Apple account, nor signed on Windows, so the system warns you the first time.
 

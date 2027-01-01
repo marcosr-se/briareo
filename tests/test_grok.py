@@ -32,7 +32,7 @@ def tool(given, name="run_terminal_command", event="pre_tool_use", **more):
 
 def test_it_is_watched():
     assert GROK in WATCHED and find("grok") is GROK and named("grok") is GROK
-    assert GROK.about and GROK.install and GROK.website.startswith("https://") and not GROK.can_be_safe
+    assert GROK.about and GROK.install and GROK.website.startswith("https://") and not GROK.can_be_safe and not GROK.speaks_first
     assert not named("cursor-agent").watched  # the one before is another program
 
 
@@ -186,7 +186,7 @@ def test_only_a_yes_lets_it_run(ask):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a script of the shell")
-@pytest.mark.parametrize(("says", "wrong"), [("grok 2.1.0 (public 1.0.9)", None), ("grok 1.0.122", "too old"), ("hello", "could not read")])
+@pytest.mark.parametrize(("says", "wrong"), [("grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]", None), ("grok 1.0.122", "too old"), ("hello", "could not read")])
 def test_the_version(tmp_path, says, wrong):
     program = tmp_path / "grok"
     program.write_text(f"#!/bin/sh\necho '{says}'\n")

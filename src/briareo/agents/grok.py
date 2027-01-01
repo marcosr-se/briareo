@@ -29,7 +29,7 @@ from ..yours import apply
 from .base import Provider, find_command
 from .plugin import leave
 
-MINIMUM_VERSION = (2, 0, 0)  # the one before had neither --plugin-dir nor failClosed
+MINIMUM_VERSION = (2, 0, 31)  # the first one that Briareo has been tried with. Before the 2 there was no failClosed
 VERSION_TIMEOUT = 10
 HOOK_TIMEOUT, ANSWER_TIMEOUT = 600, 540
 HOOK_EVENTS = ("SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied",
@@ -224,6 +224,7 @@ class GrokBuild(Provider):
     install = "irm https://x.ai/cli/unified/install.ps1 | iex" if sys.platform == "win32" else "curl -fsSL https://x.ai/cli/unified/install.sh | bash"
     website = "https://docs.grok.com/build/overview"
     watched = True
+    speaks_first = False  # its session begins with your first message
     tells_questions = False
     # What answers a permission in its prompt: Enter, or the number of an option.
     answers = frozenset({"\r", *"123456789"})

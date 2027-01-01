@@ -300,7 +300,7 @@ if TYPED:
     until(lambda: agent.state == "open" and text, "the terminal")
     time.sleep(4)
     hub.write(agent.id, f"{AGENT.argv[0]}\r")
-until(lambda: agent.provider is AGENT and agent.state in (("ready",) if KIND is CODEX else ("ready", "idle") if KIND is COPILOT else ("idle",)), "the hooks, at the start")
+until(lambda: agent.provider is AGENT and agent.state in (("ready",) if KIND is CODEX else ("ready", "idle") if KIND in (COPILOT, GROK) else ("idle",)), "the hooks, at the start")
 print("it is", agent.state)
 time.sleep(4)
 for tool, danger in COMMANDS:
