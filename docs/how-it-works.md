@@ -47,6 +47,13 @@ What runs inside an agent can still send false events about that agent, but they
 - When you allow a command, Copilot can still ask you with its own permissions.
 - Like Codex, it is **ready** until your first message.
 
+### Grok Build
+
+- Each one starts with a plugin of Briareo (`--plugin-dir`), only for that session. It only has hooks, and Briareo writes it among its own files. Your `~/.grok` stays as it is.
+- The hook that checks is marked so that a failure of it is a no (`failClosed`). If nobody answers in nine minutes, Briareo says no.
+- The plugin has another name each time that Briareo opens, so that the settings of a project can't have it turned off.
+- When you allow a command, Grok can still ask you with its own permissions.
+
 ### Agents that are not watched
 
 An agent that is not watched is only a program in a terminal. Briareo doesn't read what it does and never counts it as "all good". It doesn't know which conversation it was in, so when you open it again you have to look for it there.

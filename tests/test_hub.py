@@ -1959,7 +1959,7 @@ def test_an_agent_installed_meanwhile_is_found_without_opening_briareo_again(tmp
         hub.open(tmp_path)
         id, choice = next(iter(hub.choices.items()))
         shown = hub.snapshot()["choices"][0]
-        assert shown["providers"] == [] and [one["id"] for one in shown["missing"]] == ["claude", "opencode", "codex", "copilot"]
+        assert shown["providers"] == [] and [one["id"] for one in shown["missing"]] == ["claude", "opencode", "codex", "copilot", "grok"]
         assert all(one["about"] and one["install"] for one in shown["missing"])
         hub.look_again(id)
         assert choice.providers == []

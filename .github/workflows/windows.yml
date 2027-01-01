@@ -24,7 +24,7 @@ jobs:
           - name: window
             files: tests/test_windows_window.py
           - name: rules
-            files: tests/test_rules.py tests/test_powershell.py tests/test_names.py tests/test_titles.py tests/test_yours.py tests/test_usage.py tests/test_signed.py tests/test_updates.py tests/test_install.py tests/test_presence.py tests/test_history.py tests/test_changes.py tests/test_local.py tests/test_copilot.py tests/test_mailbox.py
+            files: tests/test_rules.py tests/test_powershell.py tests/test_names.py tests/test_titles.py tests/test_yours.py tests/test_usage.py tests/test_signed.py tests/test_updates.py tests/test_install.py tests/test_presence.py tests/test_history.py tests/test_changes.py tests/test_local.py tests/test_copilot.py tests/test_grok.py tests/test_mailbox.py
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -78,6 +78,7 @@ jobs:
           - { agent: opencode, package: "@opencode/cli@latest" }
           - { agent: codex, package: "@openai/codex@latest" }
           - { agent: copilot, package: "@github/copilot@latest" }
+          - { agent: grok }
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -90,11 +91,20 @@ jobs:
       - name: Install what uv.lock says
         run: uv sync --locked
       - name: Install the agent
+        if: matrix.package
         run: npm install --global ${{ matrix.package }}
+      - name: Install the agent as its maker says
+        if: matrix.agent == 'grok'
+        run: |
+          Invoke-RestMethod https://x.ai/cli/unified/install.ps1 | Invoke-Expression
+          $place = Join-Path $HOME ".grok\bin"
+          $place | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          $version = (& (Join-Path $place "grok.exe") --version) -join " "
+          Write-Output "::notice::$version"
       - name: Use it
         run: uv run --no-sync python -X utf8 scripts/try_agent.py ${{ matrix.agent }}
       - name: Use it with a model of this computer
-        if: matrix.agent != 'copilot'
+        if: matrix.agent != 'copilot' && matrix.agent != 'grok'
         run: uv run --no-sync python -X utf8 scripts/try_agent.py ${{ matrix.agent }} local
       - name: Type its name in a terminal
         run: uv run --no-sync python -X utf8 scripts/try_agent.py ${{ matrix.agent }} typed

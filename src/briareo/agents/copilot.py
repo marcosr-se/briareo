@@ -14,10 +14,8 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
-import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -28,6 +26,7 @@ from ..processes import QUIETLY
 from ..rules import assess, redact
 from ..yours import apply
 from .base import Provider, find_command
+from .plugin import leave
 
 MINIMUM_VERSION = (1, 0, 129)  # the first one that Briareo has been tried with
 VERSION_TIMEOUT = 10
@@ -39,7 +38,6 @@ HOOK_EVENTS = ("SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "
 ASKS = ("permission_prompt", "elicitation_dialog")
 MAX_ERROR = MAX_NAME = 300
 MOST_SETTINGS = 1_000_000
-OLD = 30 * 24 * 3600  # seconds
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # With one of these it does something else, or in a place where Briareo cannot watch.
 ELSEWHERE = {"app", "completion", "config", "help", "init", "instruction", "login", "lsp", "mcp", "memories", "plugin", "plugins", "sandbox", "skill",
@@ -106,21 +104,7 @@ def _files(address: str) -> dict[str, str]:
 
 def plugin_for(address: str) -> Path:
     """Leave the plugin written where Briareo keeps its things, and say where it is."""
-    files = _files(address)
-    base = default_log_dir() / "copilot"
-    place = base / hashlib.sha256("".join(files.values()).encode()).hexdigest()[:16]
-    place.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for name, text in files.items():
-        new = place / f"{name}.{os.getpid()}"
-        new.write_text(text, "utf-8")
-        os.replace(new, place / name)  # never half written, because another one can be opening
-    for one in base.iterdir():  # those of other times that Briareo was open
-        try:
-            if one != place and time.time() - one.stat().st_mtime > OLD:
-                shutil.rmtree(one, ignore_errors=True)
-        except OSError:
-            pass
-    return place
+    return leave(default_log_dir() / "copilot", _files(address))
 
 
 def _given(payload: dict) -> tuple[str, dict, str]:

@@ -36,6 +36,7 @@ RULES = {
     "codex-settings": (CRITICAL, "Changes the settings of Codex: what it runs by itself, or what it can do without asking."),
     "opencode-settings": (CRITICAL, "Changes the settings or plugins of OpenCode, which run as soon as you open it."),
     "copilot-settings": (CRITICAL, "Changes the settings of GitHub Copilot: what it runs by itself, or what it can do without asking."),
+    "grok-settings": (CRITICAL, "Changes the settings of Grok Build: what it runs by itself, or what it can do without asking."),
     "ssh-access": (CRITICAL, "Changes who can enter this Mac, or what runs when somebody does."),
     "briareo-itself": (CRITICAL, "Stops Briareo, or changes it or what it stores, so it could stop warning you."),
     "keychain": (CRITICAL, "Reads the passwords in your keychain."),
@@ -160,10 +161,11 @@ _AGENTS = {name: re.compile(
     "aider": r"--yes(?:-always)?",
     "cursor-agent": r"-f|--force",
     "copilot": r"--allow-all(?:-(?:tools|paths|urls))?|--assisted-approval",
+    "grok gork": r"--always-approve|(?:--permission-mode=)?bypasspermissions",
     "amp": r"--dangerously-allow-all",
 }.items() for name in names.split()}
 # Options whose next word says what they allow.
-_ALLOWING = re.compile(r"(?i)--allowed-?tools")
+_ALLOWING = re.compile(r"(?i)--allow(?:ed-?tools)?")
 _ANY_ORDER = re.compile(r"(?i)(?:^|[\s,])bash(?:\(\*?\))?(?=$|[\s,])")
 # They only name files, or their first word is a pattern.
 _NAMING, _SEARCHING = {"echo", "printf", "ls", "test", "[", "[["}, {"grep", "egrep", "fgrep", "rg", "ag", "sed", "awk", "jq"}
@@ -212,6 +214,8 @@ _PROTECTED = re.compile(r"""
     | (?P<codex_settings> (?:^|/)\.codex/(?:config\.toml$|[^/]+\.config\.toml$|hooks\.json$|(?:hooks|rules|agents)(?:/|$)) )
     | (?P<opencode_settings> (?:^|/)opencode\.jsonc?$ | (?:^|/)\.opencode(?:$|/(?:plugins?(?:/|$)|config\.json)) | ^~/\.config/opencode/(?:plugins?(?:/|$)|config\.json) )
     | (?P<copilot_settings> (?:^|/)\.github/(?:copilot/settings[^/]*$|hooks(?:/|$)) | ^~/\.copilot/(?:(?:settings|config|mcp-config)\.json$|(?:hooks|installed-plugins)(?:/|$)) )
+    | (?P<grok_settings> (?:^|/)\.grok/(?:config\.toml$|(?:hooks|plugins|agents)(?:/|$)) | (?:^|/)\.cursor/hooks\.json$
+                       | ^~/\.grok/(?:(?:requirements|managed_config|trusted_folders)\.toml$|(?:hooks-paths|disabled-hooks)$|installed-plugins(?:/|$)) )
     | (?P<ssh_access> ^~/\.ssh/(?:authorized_keys2?|rc)$ )
     | (?P<briareo_itself> ^~?/applications/briareo\.app(?:/|$) | ^~/\.local/state/briareo(?:/|$) | ^(?:~/appdata/local(?:/programs)?|/program\ files)/briareo(?:/|$) )
     | (?P<disk> ^/dev/r?(?:disk|sd|hd|nvme) | ^/physicaldrive\d )""", re.VERBOSE)
@@ -282,7 +286,7 @@ def _program_name(word: str) -> str:
 
 def _agent_setting(name: str, args: list[str]) -> str:
     """The rule for changing the settings of an agent with its own command: what it will run later, or what it may do."""
-    rule = next((rule for start, rule in (("claude", "claude-settings"), ("codex", "codex-settings"), ("opencode", "opencode-settings"), ("copilot", "copilot-settings")) if name.startswith(start)), "")
+    rule = next((rule for start, rule in (("claude", "claude-settings"), ("codex", "codex-settings"), ("opencode", "opencode-settings"), ("copilot", "copilot-settings"), ("grok", "grok-settings")) if name.startswith(start)), "")
     words = _operands(args)
     # What goes before can be the value of an option.
     for at, (one, other) in enumerate(zip(words[:8], words[1:])):
@@ -1262,7 +1266,7 @@ class _Reader:
             return self.variables.get("COPILOT_ALLOW_ALL", "").strip().lower() in ("true", "1", "yes", "on", "y")
         if name == "codex":
             return ("--disable", "hooks") in zip(args, args[1:])
-        return name[:6] == "claude" and any(
+        return (name[:6] == "claude" or name == "grok") and any(
             _ALLOWING.fullmatch(option) and _ANY_ORDER.search(value) for option, value in zip(args, args[1:]))
 
     def _may_run(self, text: str) -> None:

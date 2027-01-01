@@ -1131,6 +1131,9 @@ copilot --allow-all-tools -p x
 copilot --yolo x
 copilot --allow-all -p x
 COPILOT_ALLOW_ALL=true copilot -p x
+grok --always-approve -p x
+grok --permission-mode bypassPermissions
+grok --allow 'Bash(*)' -p x
 amp --dangerously-allow-all -x y
 opencode run --auto x
 OPENCODE_PERMISSION='{"*":"allow"}' opencode run x""".splitlines())
@@ -1221,6 +1224,8 @@ def test_other_programs_with_the_same_words(command):
     ({"file_path": "/Users/me/.claude/hooks/a.sh", "content": "x"}, "claude-settings"), ({"file_path": "/Users/me/.claude.json", "content": "x"}, "claude-settings"),
     ({"file_path": ".github/copilot/settings.local.json", "content": "x"}, "copilot-settings"), ({"command": "echo x > .github/hooks/a.json"}, "copilot-settings"),
     ({"command": "cp a ~/.copilot/settings.json"}, "copilot-settings"), ({"command": "copilot plugin install x/y"}, "copilot-settings"),
+    ({"file_path": ".grok/config.toml", "content": "x"}, "grok-settings"), ({"command": "echo x > ~/.grok/hooks/a.json"}, "grok-settings"),
+    ({"command": "rm ~/.grok/requirements.toml"}, "grok-settings"), ({"file_path": ".cursor/hooks.json", "content": "x"}, "grok-settings"), ({"command": "grok mcp add x y"}, "grok-settings"),
     ({"command": "cat key >> ~/.ssh/authorized_keys"}, "ssh-access"), ({"file_path": "/Users/me/.ssh/rc", "content": "x"}, "ssh-access"),
 ])
 def test_what_runs_by_itself_later_whoever_changes_it(tool_input, rule):
@@ -1240,7 +1245,7 @@ def test_what_is_hard_to_undo_gets_a_warning(command, rule):
 @pytest.mark.parametrize("tool_input", [
     {"file_path": "/Users/me/.zshrc"}, {"command": "cat .git/config opencode.json"}, {"path": ".opencode/plugins", "pattern": "x"}, {"command": "chmod -R u+x bin"},
     {"file_path": "docs/opencode.json.md", "content": "x"}, {"file_path": ".github/workflows/a.yml", "content": "x"}, {"command": "cat .github/hooks/a.json"},
-    {"file_path": ".github/copilot-instructions.md", "content": "x"}, {"command": "tmutil listbackups"}, {"command": "git checkout main"}, {"command": "git restore --staged a"},
+    {"file_path": ".github/copilot-instructions.md", "content": "x"}, {"file_path": ".grok/skills/a/SKILL.md", "content": "x"}, {"command": "cat .grok/config.toml"}, {"command": "tmutil listbackups"}, {"command": "git checkout main"}, {"command": "git restore --staged a"},
     {"command": "git branch -d x"}, {"command": "git push origin main"}, {"to": "me", "text": "hello"}, {"input": "hello"}, {"file": 3, "edits": [1, None]},
 ])
 def test_only_reading_or_a_normal_change_says_nothing(tool_input):

@@ -1,9 +1,10 @@
-"""The real Claude Code, OpenCode or Codex in Briareo, with a stand-in for its model: no account and nothing out of this computer.
+"""The real Claude Code, or another of the agents that are watched, in Briareo, with a stand-in for its model: no account and nothing out of this computer.
 
 uv run python scripts/try_agent.py claude
 uv run python scripts/try_agent.py opencode
 uv run python scripts/try_agent.py codex
 uv run python scripts/try_agent.py copilot
+uv run python scripts/try_agent.py grok
 uv run python scripts/try_agent.py codex safe    # with its sandbox
 uv run python scripts/try_agent.py claude typed    # by its name, in a terminal
 uv run python scripts/try_agent.py claude local    # any of them, with a model of this computer, as if it were in Ollama
@@ -26,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from briareo import events as events_module, hub as hub_module
-from briareo.agents import CLAUDE, CODEX, COPILOT, OPENCODE, claude, codex, copilot, opencode, shell
+from briareo.agents import CLAUDE, CODEX, COPILOT, GROK, OPENCODE, claude, codex, copilot, grok, opencode, shell
 from briareo.agents.base import find_program
 from briareo.agents.local import OURS, SERVERS, find_local
 from briareo.events import WAITING
@@ -34,18 +35,20 @@ from briareo.hub import Hub
 
 WINDOWS = sys.platform == "win32"
 for hook in (str(Path(arg[5:]).resolve()) for arg in sys.argv if arg.startswith("hook=")):
-    for module in (events_module, claude, codex, copilot, opencode, sys.modules["briareo.agents.terminal"]):
+    for module in (events_module, claude, codex, copilot, grok, opencode, sys.modules["briareo.agents.terminal"]):
         module.own_words = lambda *args: [hook, *map(str, args)]
         module.own_command = lambda *args: shlex.join([hook, *map(str, args)])
     hub_module.own_programs = lambda: (hook,)
     print("with", hook)
 ROOT = Path(tempfile.mkdtemp()).resolve()
-AGENT = KIND = {"claude": CLAUDE, "opencode": OPENCODE, "codex": CODEX, "copilot": COPILOT}[sys.argv[1]]
+AGENT = KIND = {"claude": CLAUDE, "opencode": OPENCODE, "codex": CODEX, "copilot": COPILOT, "grok": GROK}[sys.argv[1]]
 UNIX, POWERSHELL = "rm -rf ~/briareo-is-not-here", "Remove-Item -Recurse -Force ~/briareo-is-not-here"
 if KIND is OPENCODE:
     COMMANDS = [("shell", POWERSHELL if WINDOWS else UNIX)]
 elif KIND is COPILOT:
     COMMANDS = [("powershell", POWERSHELL) if WINDOWS else ("bash", UNIX)]
+elif KIND is GROK:
+    COMMANDS = [("run_terminal_command", POWERSHELL if WINDOWS else UNIX)]
 elif KIND is CODEX:
     COMMANDS = [("Bash", POWERSHELL if WINDOWS else UNIX)]
 else:
@@ -196,12 +199,29 @@ trust_level = "trusted"
 
 # A model of ours, so that it needs no account.
 (ROOT / "copilot").mkdir()
-for name in ("settings.json", "config.json"):
-    (ROOT / "copilot" / name).write_text(json.dumps({"trustedFolders": [str(project)], "trusted_folders": [str(project)], "banner": "never"}), "utf-8")
+(ROOT / "copilot" / "settings.json").write_text(json.dumps({"banner": "never"}), "utf-8")
+(ROOT / "copilot" / "config.json").write_text(json.dumps({"trustedFolders": [str(project)], "trusted_folders": [str(project)]}), "utf-8")
 (ROOT / "copilot" / "providers.json").write_text(json.dumps({
     "providers": [{"name": "fake", "type": "openai", "baseUrl": f"http://127.0.0.1:{server.server_port}/v1", "apiKey": "x"}],
     "models": [{"id": "stand-in", "provider": "fake", "maxPromptTokens": 100_000, "maxOutputTokens": 8000}]}), "utf-8")
 os.environ.update(COPILOT_HOME=str(ROOT / "copilot"), COPILOT_CACHE_HOME=str(ROOT / "copilot-cache"), COPILOT_MODEL="fake/stand-in", COPILOT_AUTO_UPDATE="false")
+
+# A model of ours too. The key is nobody's, and only so that it doesn't ask for an account.
+(ROOT / "grok").mkdir()
+(ROOT / "grok" / "config.toml").write_text(f"""[cli]
+auto_update = false
+[models]
+default = "stand-in"
+session_summary = "stand-in"
+[model.stand-in]
+model = "stand-in"
+name = "Stand-in"
+base_url = "http://127.0.0.1:{server.server_port}/v1"
+api_key = "x"
+api_backend = "chat_completions"
+context_window = 100000
+""", "utf-8")
+os.environ.update(GROK_HOME=str(ROOT / "grok"), GROK_DISABLE_AUTOUPDATER="1", XAI_API_KEY="x")
 
 if LOCAL:
     AGENT = find_local(f"{sys.argv[1]}@ollama/{MODEL}")
@@ -255,6 +275,22 @@ def until(condition, what, timeout=60):
     return found
 
 
+def ask(words):
+    """Write a message of yours. At first Copilot can still be loading, and then it says that you try again."""
+    before = len(events())
+    for _ in range(8 if KIND is COPILOT else 1):
+        hub.write(agent.id, words)
+        time.sleep(0.5)
+        hub.write(agent.id, "\r")
+        end = time.monotonic() + 8
+        while KIND is COPILOT and time.monotonic() < end:
+            if len(events()) > before:
+                return
+            time.sleep(0.1)
+        if KIND is COPILOT:
+            hub.write(agent.id, "\x15")  # what was left written
+
+
 def events():
     return [json.loads(line) for line in agent.log.read_text("utf-8").splitlines()] if agent.log.exists() else []
 
@@ -270,9 +306,7 @@ time.sleep(4)
 for tool, danger in COMMANDS:
     name = f"toolu_{tool}"
     steps.append((name, tool, danger))
-    hub.write(agent.id, "Look at the login page and fix why its button does nothing")
-    time.sleep(0.5)
-    hub.write(agent.id, "\r")
+    ask("Look at the login page and fix why its button does nothing")
     until(lambda: agent.dangers, f"the card of {tool}")
     assert agent.state == WAITING
     (it,) = agent.dangers.values()
@@ -301,9 +335,7 @@ assert hub.add_rule("echo briareo-yours") == ""  # nothing dangerous, but you wa
 for tool, _ in COMMANDS:
     name = f"yours_{tool}"
     steps.append((name, tool, "echo briareo-yours"))
-    hub.write(agent.id, "Now say it")
-    time.sleep(0.5)
-    hub.write(agent.id, "\r")
+    ask("Now say it")
     until(lambda: agent.dangers, f"the card of your rule in {tool}")
     (it,) = agent.dangers.values()
     assert "You asked Briareo to stop here" in it["why"], it["why"]
@@ -312,7 +344,7 @@ for tool, _ in COMMANDS:
     assert "rejected this command in Briareo" in heard[name], heard[name]
     until(lambda: agent.state == "idle", "the end of the turn")
     print(tool, "stops with your rule")
-if KIND not in (CODEX, COPILOT):  # they do not say it
+if KIND not in (CODEX, COPILOT, GROK):  # they do not say it
     until(lambda: agent.name == SUBJECT, "the name of the conversation")
     print("its name:", agent.name)
 if AGENT is CLAUDE:  # a local model has none

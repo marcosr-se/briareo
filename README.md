@@ -2,7 +2,7 @@
 
 # `>briareo_`
 
-A desktop app for macOS and Windows that runs several coding agents side by side, such as Claude Code, OpenCode, Codex and GitHub Copilot, and stops their dangerous commands until you answer.
+A desktop app for macOS and Windows that runs several coding agents side by side, such as Claude Code, OpenCode, Codex, GitHub Copilot and Grok Build, and stops their dangerous commands until you answer.
 
 <img src="assets/screenshot.png" alt="Three example agents side by side, and Briareo stopping a dangerous command of one of them until you answer">
 
@@ -11,7 +11,7 @@ It is for people who use coding agents in the terminal and want to have more tha
 - **See them all at once.** Up to four agents in sight, each in its own folder, and a list that says who is working, who has finished and who needs you.
 - **It stops dangerous commands.** When an agent it watches wants to run something like `rm -rf ~` or `curl … | bash`, the agent waits and Briareo shows you the whole command until you press **Reject** or **Allow**.
 - **Do something else meanwhile.** You get a notification when an agent that it watches needs you or has finished. On a Mac, click it to go to that agent; macOS asks you the first time whether Briareo can send them.
-- **Any agent.** Briareo watches Claude Code, OpenCode, Codex and GitHub Copilot. Any other opens too, always marked as **not watched**, because Briareo can't see or stop what it does.
+- **Any agent.** Briareo watches Claude Code, OpenCode, Codex, GitHub Copilot and Grok Build, which is the new name of Cursor's agent for the terminal. Any other opens too, always marked as **not watched**, because Briareo can't see or stop what it does.
 - **Local models.** Claude Code, OpenCode and Codex can also work with a model that runs on your computer, in Ollama or LM Studio, and Briareo watches them in the same way.
 - **Private.** Briareo has no server and no account, and what it keeps stays on your computer. The only thing it asks the internet for is a newer version of itself, and you can turn that off. Each agent still talks to its own maker, as always.
 
@@ -27,6 +27,7 @@ You need macOS 13.3 or later, or Windows 11, and at least one coding agent, whic
 | [OpenCode](https://opencode.ai) | 2.6.7 |
 | [Codex](https://learn.chatgpt.com/docs/codex/cli) | 0.180.0 |
 | [GitHub Copilot CLI](https://docs.github.com/copilot/concepts/agents/about-copilot-cli) | 1.0.129 |
+| [Grok Build](https://docs.grok.com/build/overview) | 2.0.0 |
 
 Download Briareo from [Releases](https://github.com/marcosr-se/briareo/releases): `apple` for a Mac with an Apple chip (M1 or later), `intel` for the other Macs and `windows` for a PC. It isn't signed with a paid Apple account, nor signed on Windows, so the system warns you the first time.
 
@@ -107,7 +108,7 @@ In a terminal on Windows, `Ctrl+C` copies if something is selected and otherwise
 
 ## Safe mode
 
-On a Mac, Claude Code and Codex open in **safe mode**: the commands they run can only change files in the project, apart from temporary files and some downloads. It is the sandbox of each agent, which Briareo turns on without changing your settings. The window shows **Safe** or **Standard** next to the name. OpenCode and GitHub Copilot have no safe mode in Briareo, and on Windows there is none for any agent.
+On a Mac, Claude Code and Codex open in **safe mode**: the commands they run can only change files in the project, apart from temporary files and some downloads. It is the sandbox of each agent, which Briareo turns on without changing your settings. The window shows **Safe** or **Standard** next to the name. OpenCode, GitHub Copilot and Grok Build have no safe mode in Briareo, and on Windows there is none for any agent.
 
 In safe mode some things fail: `git worktree add`, changing the configuration of git or, usually, using your SSH keys, as in `git push`. Do them in your own terminal, or turn safe mode off for that project. The change counts from the next agent that you open or resume there. [More about safe mode](docs/how-it-works.md#safe-mode).
 
@@ -128,7 +129,7 @@ In safe mode some things fail: `git worktree add`, changing the configuration of
 
 - Deleting your home folder, one of its main folders, those of the system, or a folder that contains the project.
 - Running what has just been downloaded or decoded, opening a reverse shell, or erasing a disk.
-- Changing what runs by itself later: the startup files of your shell, `LaunchAgents`, git hooks, the settings of git that make it run other programs, and those of Claude Code, OpenCode, Codex and GitHub Copilot, also with their own commands, such as `claude mcp add`. Also who can enter your computer with SSH, and Briareo itself and what it stores.
+- Changing what runs by itself later: the startup files of your shell, `LaunchAgents`, git hooks, the settings of git that make it run other programs, and those of Claude Code, OpenCode, Codex, GitHub Copilot and Grok Build, also with their own commands, such as `claude mcp add`. Also who can enter your computer with SSH, and Briareo itself and what it stores.
 - Reading passwords from your keychain, or starting another agent in a way that it does not ask before running commands.
 - On Windows, also pressing keys in other windows, starting a program apart from the agent, changing where programs are looked for, and turning off its protections.
 
@@ -158,6 +159,15 @@ Other risky commands only get a warning, and so does a command that Briareo coul
 - With the sandbox of Copilot on, its hooks run inside it. If they can't reach Briareo, its tools don't run.
 - It doesn't tell when you stop it with Esc, so it can go on as working in the list until your next message.
 
+**Grok Build:**
+
+- Briareo has not been tried yet with an account of it. If something fails with yours, [say it](https://github.com/marcosr-se/briareo/issues).
+- The older programs, `cursor-agent` and Grok 1, open as not watched or ask you to update them.
+- If your organisation only lets its own hooks run, or you share one process among sessions (`use_leader`), Briareo would be blind. It doesn't open it, and says which file it is.
+- What you send to the cloud runs there, where Briareo can't see it.
+- It only tells the beginning of what is very long (128 KB), so that does not run.
+- You can turn off the hooks of Briareo inside Grok, in `/hooks`. From then on that session isn't watched, and Briareo may not notice.
+
 **Safe mode only limits the commands that the agent runs.**
 
 - In Claude Code it doesn't limit what they read, except for some places with credentials, nor Claude's own tools to edit files, MCP servers, the hooks of the project or what you type after `!`. Anthropic says that it isn't a security boundary: for code that you don't trust, use a container or a virtual machine.
@@ -165,7 +175,7 @@ Other risky commands only get a warning, and so does a command that Briareo coul
 
 **Credentials.** The card shows them as they are, so that nothing in the command is hidden from you. The log hides the most recognisable ones, but it cannot catch them all.
 
-**If you don't answer** within nine minutes, a dangerous command is never approved for you. In OpenCode, Codex and GitHub Copilot it does not run. In Claude Code, its own permission prompt takes over, after only one minute if the screen is locked or off so that it can reach your phone, or it does not run if it comes from a skill, because there is no prompt there.
+**If you don't answer** within nine minutes, a dangerous command is never approved for you. In OpenCode, Codex, GitHub Copilot and Grok Build it does not run. In Claude Code, its own permission prompt takes over, after only one minute if the screen is locked or off so that it can reach your phone, or it does not run if it comes from a skill, because there is no prompt there.
 
 ## What it keeps
 
