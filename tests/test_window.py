@@ -12,6 +12,15 @@ from briareo import window
 from briareo.events import ASKING, FINISHED
 
 
+@pytest.fixture(autouse=True)
+def nothing_is_said_on_screen(monkeypatch):
+    """A real alert would wait for somebody to close it, and the tests with it."""
+    def say(problem):
+        raise AssertionError(problem)
+
+    monkeypatch.setattr(window, "_say", say)
+
+
 @pytest.fixture
 def sent(monkeypatch):
     """The commands that notify would have run. Nothing is shown on screen."""
